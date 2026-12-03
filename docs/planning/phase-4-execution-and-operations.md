@@ -1,29 +1,10 @@
 # Phase 4 — ML Runtime, Execution, and Operations
 
-Status: Planning
+Status: Historical
 
-> **Objective:** Evaluate a learned signal selector against deterministic EV routing, validate sustained paper runtime behavior, and define remaining risk/operations gates. Demo/live execution is a separate, explicit decision.
+> This candle-close ML and API-execution plan is superseded. IQ's active design runs Pocket Auto 3's event-driven engine and uses the Chrome extension as its execution boundary, with broker-reported settlement. See [Tick Runtime Rebuild](tick-runtime-rebuild.md).
 
-> **State:** Candle-close runtime inference, manifest-validated `.joblib` loading, paper decisions, basic runtime gates, and decision/trade JSONL journals are implemented. The learned selector, sustained independent-feed validation, demo adapter, complete risk layer, and kill switch remain open. See [Streaming Runtime and Store](../system/16_STREAMING_RUNTIME_AND_STORE.md).
-
----
-
-## Scope
-
-- Paper trading first.
-- Runtime artifact validation and inference parity on independent captures.
-- Evaluate a learned direction/horizon/no-trade selector against the existing deterministic EV router.
-- Shadow predictions before any paper orders; retain deterministic payout/risk/execution hard gates.
-- Demo-account execution second.
-- Risk manager and kill switch.
-- Trade journal.
-- Monitoring and alerts.
-- Operational runbook.
-- Live readiness review.
-
----
-
-## Tasks
+The remaining sections record the previous design and are not an active checklist.
 
 ### Paper trading
 

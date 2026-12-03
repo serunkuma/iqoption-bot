@@ -68,13 +68,7 @@ Planned: domain primitives, market-data bridge rationale, trading philosophy, op
 
 ## Planning — How We’re Building It
 
-- [Roadmap](planning.md) — Vision, phases, milestones, risks, decision points
-- [Phase 1: Tick Capture Hardening](planning/phase-1-tick-capture-hardening.md)
-- [Phase 2: Analytical Layer](planning/phase-2-candles-and-amt-features.md)
-- [Phase 3: ML Pipeline and Validation](planning/phase-3-ml-pipeline-and-validation.md)
-- [Phase 4: ML Runtime, Execution, and Operations](planning/phase-4-execution-and-operations.md)
-- [Streaming Runtime and Store Migration](planning/streaming-runtime-and-store.md) — Historical record of the move to candle-close streaming, its deviations, and what remains
-- [ML Runtime and Signal Selection](planning/ml-runtime-and-signal-selection.md) — current versus target architecture, `.joblib` runtime contract, learned selector, and open decisions
+- [Tick Runtime Rebuild](planning/tick-runtime-rebuild.md) — agreed runner rebuild around Pocket Auto v3 and implementation phases
 
 **Use when:** You need to know what comes next or what “done” means.
 
@@ -86,6 +80,13 @@ Planned: domain primitives, market-data bridge rationale, trading philosophy, op
 - [AMT on OTC — Reality Check](research/AMT_ON_OTC.md) — Why AMT on OTC is a hypothesis and what to test
 - [PoC Validation — 2026-11-18](research/POC_VALIDATION_2026-11-18.md) — What the first live capture proved and did not prove
 - [AMT Reference Implementation Review — 2026-11-18](research/AMT_REFERENCE_IMPLEMENTATION_2026-11-18.md) — Review of the external reference implementation
+- [Legacy IQ Roadmap](planning.md) — Former AMT/ML roadmap
+- [Phase 1: Tick Capture Hardening](planning/phase-1-tick-capture-hardening.md) — Former receiver/store plan
+- [Phase 2: Analytical Layer](planning/phase-2-candles-and-amt-features.md) — Retired IQ candle/AMT implementation plan
+- [Phase 3: ML Pipeline and Validation](planning/phase-3-ml-pipeline-and-validation.md) — Retired IQ training plan; training now belongs to Pocket Auto 3
+- [Phase 4: ML Runtime, Execution, and Operations](planning/phase-4-execution-and-operations.md) — Former candle-close runtime and execution plan
+- [Streaming Runtime and Store Migration](planning/streaming-runtime-and-store.md) — Historical record of the former IQ streaming implementation
+- [ML Runtime and Signal Selection](planning/ml-runtime-and-signal-selection.md) — Historical IQ-specific ML runtime design
 
 **Use when:** You are investigating why a decision was made or what failed.
 
@@ -116,18 +117,18 @@ If a doc lacks a status label, treat it as incomplete.
 | Topic | Doc |
 |-------|-----|
 | New to the project | [00_ORIENTATION.md](00_ORIENTATION.md) |
-| What exists today | [system/01_OVERVIEW.md](system/01_OVERVIEW.md) |
+| Rebuild status | [../AGENTS.md#rebuild-status](../AGENTS.md#rebuild-status) |
 | How to run each command | [system/11_RUNTIME_AND_ENTRYPOINT.md](system/11_RUNTIME_AND_ENTRYPOINT.md) |
 | Streaming runtime and store | [system/16_STREAMING_RUNTIME_AND_STORE.md](system/16_STREAMING_RUNTIME_AND_STORE.md) |
 | Every config key | [system/03_CONFIGURATION.md](system/03_CONFIGURATION.md) |
-| Target runtime ML and learned signal selection | [planning/ml-runtime-and-signal-selection.md](planning/ml-runtime-and-signal-selection.md) |
+| Active rebuild plan | [planning/tick-runtime-rebuild.md](planning/tick-runtime-rebuild.md) |
 | What one tick means | [data/01_TICK_STREAM.md](data/01_TICK_STREAM.md) |
 | Tick table and sequence | [data/07_TICK_STORE.md](data/07_TICK_STORE.md) |
 | When a snapshot is valid | [data/08_SNAPSHOTS_AND_CONTINUITY.md](data/08_SNAPSHOTS_AND_CONTINUITY.md) |
 | The 16 model inputs | [data/09_MODEL_INPUTS.md](data/09_MODEL_INPUTS.md) |
 | How POC/VAH/VAL are computed | [data/04_TPO_VALUE_AREA.md](data/04_TPO_VALUE_AREA.md) |
 | Payout breakeven and EV | [data/06_LABELS_PAYOUTS_AND_EV.md](data/06_LABELS_PAYOUTS_AND_EV.md) |
-| How models are trained | [system/12_MODEL_SUITE.md](system/12_MODEL_SUITE.md) |
+| Planned data/train/export/import workflow | [planning/tick-runtime-rebuild.md](planning/tick-runtime-rebuild.md) |
 | How a trade is chosen | [system/13_SIGNAL_ROUTER.md](system/13_SIGNAL_ROUTER.md) |
 | How a trade resolves | [system/14_EXECUTION_AND_RESOLUTION.md](system/14_EXECUTION_AND_RESOLUTION.md) |
 | What the reports contain | [system/15_REPORTS_AND_DIAGNOSTICS.md](system/15_REPORTS_AND_DIAGNOSTICS.md) |

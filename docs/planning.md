@@ -1,8 +1,8 @@
 # Project Roadmap — IQ Option Bot
 
-Status: Current
+Status: Historical
 
-> The build order was: make the tick stream trustworthy, build the analytical layer, build and validate a model, then add execution and operations. The first three layers now exist as code; validation on real data has not happened, and execution is paper-only.
+> This roadmap describes the previous IQ-specific AMT/ML build. The active direction is now the tick-runtime rebuild in [Tick Runtime Rebuild](planning/tick-runtime-rebuild.md); the implementation status and sequence below are historical context until that plan supersedes them.
 
 ---
 

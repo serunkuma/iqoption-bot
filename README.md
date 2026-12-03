@@ -1,14 +1,10 @@
 # IQ Option Bot
 
-Status: Current
+Status: Planning
 
-> **Current status: a local streaming and offline research system with paper-only decisions.** The browser extension forwards IQ Option WebSocket frames to `runner.py serve`, which stores accepted events and closed candles in hourly Parquet parts. When given a compatible model artifact, `serve` computes candle-close features and records paper decisions; it does not place orders.
->
-> There is no broker execution, learned signal selector, complete risk manager, or multi-instrument support. The pipeline has never demonstrated an edge on real data. Do not use it with real money.
+> **Rebuild in progress:** The previous root `runner.py` and singular `engine/` implementation have been removed from the working tree. The extension and receiver remain, but the replacement runner is not implemented yet. The agreed tick-by-tick design is in the [rebuild plan](docs/planning/tick-runtime-rebuild.md). The legacy commands and architecture below are not currently runnable.
 
----
-
-## What It Does Today
+## Legacy Implementation (Not Runnable)
 
 - A Chrome Manifest V3 extension runs on `*.iqoption.com`, observes the page's WebSocket traffic, and forwards matching frames to `ws://localhost:8765`.
 - `components/receiver.py` validates each frame, stamps `received_at`, buffers 500 raw messages per `active_id`, and forwards accepted events to the stream store.
@@ -34,7 +30,7 @@ The capture console has been manually verified to show live prices. Everything d
 - No learned selector, rule-based baseline, drift monitoring, or per-fold/per-session report breakdowns.
 - No evidence of positive expected value after payout.
 
-## Quick Start
+## Legacy Quick Start (Not Runnable)
 
 ### 1. Create the environment
 
@@ -109,7 +105,7 @@ The first command runs the unit suite. The second validates documentation status
 
 Press `Ctrl+C` in the receiver terminal.
 
-## Architecture
+## Legacy Architecture (Not Current)
 
 ```text
 IQ Option Traderoom (browser)

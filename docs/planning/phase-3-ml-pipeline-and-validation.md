@@ -1,45 +1,11 @@
 # Phase 3 — ML Pipeline and Validation
 
-Status: Current
+Status: Historical
 
-> **Objective:** Build a reproducible, payout-aware ML pipeline, validate the AMT hypothesis out of sample, and make an explicit go/no-go decision.
+> IQ Option will not train ML models. Training and model creation remain in Pocket Auto 3. This IQ-specific ML plan is retired; the active IQ responsibilities are training-workflow documentation, native-format data export, and versioned artifact import in [Tick Runtime Rebuild](tick-runtime-rebuild.md).
 
----
+The remaining sections record the previous implementation and are not an active checklist.
 
-## Scope
-
-- Build labels and expected-value math.
-- Build versioned datasets.
-- Train one calibrated classifier per horizon.
-- Calibrate probabilities on data the model did not see.
-- Run purged walk-forward validation.
-- Compare against a rule-based baseline.
-- Produce a go/no-go report.
-
-Out of scope: live execution.
-
----
-
-## Status
-
-The pipeline is built and tested. Validation on real captures is the remaining gate.
-
-Training and held-out offline evaluation are implemented. Timestamped `.joblib` suites with manifests are produced; runtime loading validates compatibility and fails closed. Candle-close inference and paper decisions exist, but real-capture validation, sustained runtime/offline parity, and a learned selector remain open. See [ML Runtime and Signal Selection](ml-runtime-and-signal-selection.md).
-
-| Component | Status | Location |
-|-----------|--------|----------|
-| Snapshot labels and timed exits | Done | `engine/domain/labels.py`, `engine/sampler.py` |
-| EV and breakeven | Done | `engine/router.py` |
-| Purged walk-forward | Done | `engine/models.py` |
-| Calibration (isotonic/Platt) | Done | `engine/models.py` |
-| Held-out evaluation table | Done | `engine/models.py` |
-| Router with reason codes | Done | `engine/router.py` |
-| Paper backtest | Done | `engine/backtest.py` |
-| JSON/Markdown reports | Done | `engine/reports.py` |
-| Rule-based baseline | Not started | — |
-| Two-stage regime model | Research only | [ML pipeline](../system/08_ML_PIPELINE.md) |
-| Real-capture validation | Not started | — |
-| Go/no-go decision | Not started | — |
 
 ---
 

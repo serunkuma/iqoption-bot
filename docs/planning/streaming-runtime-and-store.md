@@ -2,10 +2,10 @@
 
 Status: Historical
 
-> This document records the migration from file-first, `:30` snapshots to a
-> candle-close streaming runtime. The implementation is current; this plan is
-> kept for context. The authoritative behaviour is in
-> [Streaming Runtime and Store](../system/16_STREAMING_RUNTIME_AND_STORE.md).
+> This document records the former IQ-specific stream-store and candle-close
+> runtime. That implementation has been removed from the working tree; this
+> page is historical, not an operating specification. The active design is in
+> [Tick Runtime Rebuild](tick-runtime-rebuild.md).
 
 ---
 

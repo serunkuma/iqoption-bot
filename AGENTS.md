@@ -4,6 +4,12 @@ Status: Current
 
 > **This file is the single source of truth for any AI agent or developer working in this repository.** Read it fully before making changes. Keep it current when architecture, commands, or decisions change.
 
+## Rebuild Status
+
+The previous root `runner.py` and singular `engine/` implementation have been intentionally removed from the working tree. Do not restore or rely on their old commands or candle-close architecture. The receiver and Chrome extension remain the IQ tick-feed boundary. The target is a tick-by-tick runner that reuses Pocket Auto v3's `manual` or `trained` event engine through IQ-owned adapters. IQ owns collection/export, static manual calibration, artifact import, extension-mediated execution, and broker-reported trade resolution; model training stays in Pocket Auto 3. The first runnable path is signal-only. See [the rebuild plan](docs/planning/tick-runtime-rebuild.md). IQ-owned Python code will use `iqoption_bot/engines/` to avoid colliding with Pocket Auto's top-level `engines` package. The existing `tools/` directory remains; it is not the former runtime engine.
+
+Sections below that describe the deleted implementation are legacy reference until replaced by the rebuild.
+
 ---
 
 ## 1. What This System Does

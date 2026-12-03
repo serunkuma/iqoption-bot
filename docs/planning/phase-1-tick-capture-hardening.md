@@ -1,16 +1,16 @@
 # Phase 1 — Tick Capture Hardening
 
-Status: Current
+Status: Historical
 
-> **Objective:** Turn the live tick-capture proof of concept into a trustworthy ingestion layer with a verified contract, persistence, quality metrics, and configuration.
+> This plan belongs to the retired IQ-specific analytical pipeline. The existing extension and receiver already provide tick-by-tick input. The IQ-specific collector and Pocket Auto training export remain active work in [Tick Runtime Rebuild](tick-runtime-rebuild.md).
 
-> **State:** The stream store persists sequenced events and finalized candles in hourly Parquet parts, with state recovery and replay checks. Frame semantics and real-feed quality remain open. The earlier daily JSONL design below is historical; current stream behavior is specified in [Streaming Runtime and Store](../system/16_STREAMING_RUNTIME_AND_STORE.md).
+> The checkboxes below are a historical implementation record, not the active IQ task list.
 
 ---
 
 ## Scope
 
-- Verify what one intercepted frame actually represents.
+- Preserve the confirmed contract: each accepted `candle-generated` message represents one price tick; the event name is a naming convention.
 - Record receipt time and event time.
 - Persist accepted event records and finalized candles.
 - Add data-quality checks and counters.
@@ -32,7 +32,7 @@ Out of scope: candle aggregation, AMT features, ML, execution.
 - [x] Stamp `received_at` on every accepted frame.
 - [x] Document the timestamp decision in [Tick Stream Contract](../data/01_TICK_STREAM.md).
 - [ ] Confirm that `at` can stay ignored without losing information.
-- [ ] Confirm whether a frame is a tick or a partial candle by comparing `close` with subsequent prices.
+- [x] Confirm with the project owner that accepted `candle-generated` messages represent individual price ticks; the event name is a naming convention (2026-12-03).
 
 ### Persistence
 
@@ -93,7 +93,7 @@ Out of scope: candle aggregation, AMT features, ML, execution.
 
 ## Acceptance Criteria
 
-- [ ] The meaning of one frame is documented and agreed.
+- [x] Project owner confirmed the per-tick meaning of accepted frames; see [Tick Runtime Rebuild](tick-runtime-rebuild.md).
 - [ ] `at` semantics are documented.
 - [x] A stream-store restart recovers persisted sequence/state; rolling features warm up again.
 - [x] Persisted events can be replayed to compare rebuilt and recorded candles.

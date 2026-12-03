@@ -1,29 +1,12 @@
 # Phase 2 — Analytical Layer
 
-Status: Current
+Status: Historical
 
-> **Objective:** Build the analytical layer: whole-minute bucketing, candle-close decisions, rolling TPO/Value Area profiles, `amt-v4` diagnostics with a `core16-v2` model vector, `snapshot-horizon-v1` labels, and a rule-based baseline.
+> This IQ-specific candle/AMT feature plan is retired. IQ will use Pocket Auto 3's event-driven signal engine rather than recreate this feature and label pipeline. IQ-owned collection/export remains active work in [Tick Runtime Rebuild](tick-runtime-rebuild.md).
 
----
+The remaining sections record the previous implementation and are not an active checklist.
 
-## Scope
-
-- Build whole-minute bucketing and the continuity gate.
-- Define the active-instrument configuration.
-- Add durable storage for ticks, features, labels, and datasets.
-- Implement TPO/Value Area.
-- Implement the `amt-v4` feature table and the `core16-v2` model vector.
-- Implement snapshot-horizon labels with delayed entry.
-- Build a rule-based AMT baseline.
-- Evaluate weekday vs weekend behaviour.
-
-Out of scope: model training, execution.
-
----
-
-## Status
-
-The candle-close offline path and streaming candle persistence are implemented and tested. Snapshots are not persisted separately, and the rule-based baseline is still open. See [Streaming Runtime and Store](../system/16_STREAMING_RUNTIME_AND_STORE.md) for the current runtime contract.
+The candle-close offline path and streaming candle persistence were implemented and tested in the retired IQ-specific engine. They are historical context, not the current runtime contract.
 
 | Component | Status | Location |
 |-----------|--------|----------|

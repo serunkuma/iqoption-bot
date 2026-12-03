@@ -1,8 +1,10 @@
 # RUNBOOK: Operating IQ Option Bot
 
-Status: Current
+Status: Planning
 
-> **Scope:** This runbook covers streaming capture, offline build/train/backtest, runtime model checks, and replay. `serve` can record runtime paper decisions, but the project has no broker order path.
+> **Rebuild in progress:** The previous root `runner.py` and singular `engine/` implementation have been removed from the working tree. Do not follow commands in this legacy runbook until the new tick runtime is implemented. See the [tick-runtime rebuild plan](docs/planning/tick-runtime-rebuild.md).
+
+> **Legacy scope:** The commands below describe the former capture, offline build/train/backtest, and candle-close paper runtime. The first replacement slice is signal-only and does not place orders.
 
 ---
 

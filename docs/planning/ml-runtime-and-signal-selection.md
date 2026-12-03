@@ -1,8 +1,8 @@
 # ML Runtime and Signal Selection
 
-Status: Planning
+Status: Historical
 
-> This document tracks the remaining learned-selector and readiness work. Candle-close inference, a deterministic EV router, and paper-only runtime decisions are implemented; none of that establishes an edge or authorizes broker execution.
+> This document describes the retired IQ-specific feature/model/EV-router design. IQ will run Pocket Auto 3's `manual` or `trained` event engine instead; training stays in Pocket Auto 3. The current IQ integration plan is [Tick Runtime Rebuild](tick-runtime-rebuild.md).
 
 ## Purpose
 
