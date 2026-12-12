@@ -6,7 +6,7 @@ from typing import Optional, Protocol
 
 from pocket_core.contracts import Signal
 
-from iqoption_bot.engines.execution.models import PaperTrade, Settlement
+from engines.execution.models import PaperTrade, Settlement
 
 
 class ExecutionEngine(Protocol):

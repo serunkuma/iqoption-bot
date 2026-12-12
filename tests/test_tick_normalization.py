@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from datetime import datetime
 
-from iqoption_bot.engines.market.ticks import (
+from engines.market.ticks import (
     TickRejected,
     normalize_tick,
     parse_received_at,

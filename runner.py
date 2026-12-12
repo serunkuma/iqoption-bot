@@ -24,17 +24,17 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 
 from components import receiver
-from iqoption_bot.engines.execution.paper import PaperExecutionEngine
-from iqoption_bot.engines.market.feed import ReceiverFeed
-from iqoption_bot.engines.market.ticks import TickRejected, normalize_tick
-from iqoption_bot.engines.signal.calibration import resolve_calibration
-from iqoption_bot.engines.signal.packages import resolve_trained_package
-from iqoption_bot.engines.signal.runtime import EventSignalRuntime
-from iqoption_bot.engines.storage.candidates import build_candidate_ledger
-from iqoption_bot.engines.storage.journals import RunJournals
-from iqoption_bot.engines.storage.runs import RunStore
-from iqoption_bot.engines.telemetry.status import StatusReporter
-from iqoption_bot.settings import Settings, SettingsError, load_settings
+from engines.execution.paper import PaperExecutionEngine
+from engines.market.feed import ReceiverFeed
+from engines.market.ticks import TickRejected, normalize_tick
+from engines.signal.calibration import resolve_calibration
+from engines.signal.packages import resolve_trained_package
+from engines.signal.runtime import EventSignalRuntime
+from engines.storage.candidates import build_candidate_ledger
+from engines.storage.journals import RunJournals
+from engines.storage.runs import RunStore
+from engines.telemetry.status import StatusReporter
+from settings import Settings, SettingsError, load_settings
 from pocket_core.contracts import Signal
 
 ROOT = Path(__file__).resolve().parent

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Mapping
 
-from iqoption_bot.engines.storage.runs import RunStore
+from engines.storage.runs import RunStore
 
 
 def _format_fields(fields: Mapping[str, Any]) -> str:

@@ -8,12 +8,16 @@ Status: Current
 
 ## Commands
 
+`runner.py` is the live-lane entry point. Data acquisition runs through `tools`.
+
 | Command | Purpose | Writes |
 |---|---|---|
-| `paper` | Start the receiver, event runtime, and paper execution | `data/runs/{run_id}/`, ledger, chain memory |
-| `check` | Validate settings, calibration, and the event package | nothing |
-| `asset-discover` | Print observed `active_id` identities | nothing |
-| `replay` | Feed a JSONL tick fixture through the paper runtime | isolated `--data-root` |
+| `runner.py paper` | Start the receiver, event runtime, and paper execution (on hold) | `data/runs/{run_id}/`, ledger, chain memory |
+| `runner.py check` | Validate settings, calibration, and the event package | nothing |
+| `runner.py asset-discover` | Print observed `active_id` identities | nothing |
+| `runner.py replay` | Feed a JSONL tick fixture through the paper runtime | isolated `--data-root` |
+| `tools history_data record` | Capture live ticks to CSV | `data/history/` |
+| `tools history_data status` | Summarise captured data | nothing |
 
 Global flags:
 
@@ -89,7 +93,7 @@ Replay is a validation tool. It is not a production warmup path.
 ## Wire Rules
 
 1. `runner.py` may import every component; no component imports `runner`.
-2. `components/` is upstream of `iqoption_bot/`; the engine installs a sink.
+2. `components/` is upstream of `engines/`; the engine installs a sink.
 3. `pocket_core/` is imported, never edited.
 4. Components exchange dataclasses, never private state.
 5. Every write goes under `settings.storage` or the replay `--data-root`.

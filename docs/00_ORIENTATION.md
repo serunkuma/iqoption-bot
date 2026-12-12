@@ -107,7 +107,7 @@ runner.py                  entry point
 settings.json              configuration
 pocket_core/               vendored Data + Signal engine (generated; never edit)
 iqoption_api/              planned broker history + execution
-iqoption_bot/engines/      market, signal, execution, risk, storage, telemetry
+engines/      market, signal, execution, risk, storage, telemetry
 components/receiver.py     tick-feed boundary
 chrome-extension/          MV3 capture extension
 data/                      local artifacts (gitignored)

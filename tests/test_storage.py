@@ -7,9 +7,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from iqoption_bot.engines.storage.candidates import build_candidate_ledger
-from iqoption_bot.engines.storage.journals import RunJournals
-from iqoption_bot.engines.storage.runs import RunStore
+from engines.storage.candidates import build_candidate_ledger
+from engines.storage.journals import RunJournals
+from engines.storage.runs import RunStore
 from tests.paper_helpers import write_settings
 
 

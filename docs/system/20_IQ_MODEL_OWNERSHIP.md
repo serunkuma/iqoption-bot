@@ -10,7 +10,7 @@ Status: Planning
 
 Pocket Auto v3 trained on a different broker's data. IQ's tick stream has different cadence, different gaps, and a synthetic OTC instrument. A model trained elsewhere would be a model for a different market.
 
-So IQ owns the whole lifecycle: features, labels, splits, calibration, artifacts, and promotion.
+So IQ owns the lifecycle it needs: **labels, splits, calibration, artifacts, and promotion.** Feature construction is a concept IQ reuses from the vendored engine; it is pinned by version, never reimplemented.
 
 ---
 

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from iqoption_bot.engines.signal.runtime import EventSignalRuntime
+from engines.signal.runtime import EventSignalRuntime
 from pocket_core.contracts import TickData
 from pocket_core.signal.event_driven.calibration import EventDrivenCalibration
 from tests.paper_helpers import make_signal, write_settings

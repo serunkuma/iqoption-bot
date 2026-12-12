@@ -26,7 +26,9 @@
     "ledger_root": "data/event_ledger",
     "chain_root": "data/event_memory",
     "model_root": "data/signal_models",
-    "manifest_root": "data/models"
+    "manifest_root": "data/models",
+    "history_root": "data/history",
+    "datasets_root": "data/event_datasets"
   },
   "telemetry": {
     "heartbeat_seconds": 5.0

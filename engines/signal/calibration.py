@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pocket_core.signal.event_driven.calibration import EventDrivenCalibration
 
-from iqoption_bot.settings import Settings, SettingsError
+from settings import Settings, SettingsError
 
 
 def resolve_calibration(settings: Settings) -> EventDrivenCalibration:

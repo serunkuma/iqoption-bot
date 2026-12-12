@@ -27,7 +27,7 @@ Any other frame type is ignored. Widening this allowlist is part of the planned 
 
 ## 2. Receiver → TickData
 
-`iqoption_bot/engines/market/ticks.py::normalize_tick` rejects a frame with a reason code:
+`engines/market/ticks.py::normalize_tick` rejects a frame with a reason code:
 
 | Reason | Cause |
 |---|---|
@@ -61,7 +61,7 @@ The broker `at` field is preserved in the raw record but never used as the event
 
 ## 4. Vendored Engine Surface
 
-`iqoption_bot/engines/signal/runtime.py` uses:
+`engines/signal/runtime.py` uses:
 
 | Call | Purpose |
 |---|---|

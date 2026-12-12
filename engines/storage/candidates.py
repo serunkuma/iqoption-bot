@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pocket_core.signal.event_driven.ledger import CandidateLedger
 
-from iqoption_bot.settings import Settings
+from settings import Settings
 
 
 def build_candidate_ledger(

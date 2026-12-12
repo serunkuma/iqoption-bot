@@ -7,8 +7,8 @@ from collections import Counter
 from typing import Any, Mapping, Optional
 
 from components import receiver
-from iqoption_bot.engines.market.ticks import TickRejected, normalize_tick
-from iqoption_bot.settings import Settings
+from engines.market.ticks import TickRejected, normalize_tick
+from settings import Settings
 from pocket_core.contracts import TickData
 
 

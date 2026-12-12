@@ -33,7 +33,7 @@ Status: Current
 - [Labels, Payouts, and EV](data/06_LABELS_PAYOUTS_AND_EV.md) — Blitz expiry labels, breakeven, payout arithmetic
 - [Model Inputs](data/09_MODEL_INPUTS.md) — The vendored event feature schema and its pin
 - [Broker History](data/10_BROKER_HISTORY.md) — Planned: history frames, pagination, provenance, fixture pinning
-- [Dataset Store](data/11_DATASET_STORE.md) — Planned: layout, partitioning, dedupe, provenance
+- [Dataset Store](data/11_DATASET_STORE.md) — CSV tick capture, atomic parts, dedupe, provenance
 - [AMT Feature Specification](data/05_AMT_FEATURE_SPEC.md) — Historical: the removed AMT feature stack
 - [Tick Store](data/07_TICK_STORE.md) — Historical: the removed batch tick table
 - [Snapshots and Continuity](data/08_SNAPSHOTS_AND_CONTINUITY.md) — Historical: the removed candle-close sampler
@@ -100,7 +100,8 @@ Status: Current
 
 - [README](../README.md) — Project overview and quick start
 - [AGENTS.md](../AGENTS.md) — Single source of truth for agents and developers
-- [RUNBOOK.md](../RUNBOOK.md) — Operating the paper lane
+- [RUNBOOK.md](../RUNBOOK.md) — Operating capture and the paper lane
+- [Tools](../tools/README.md) — CLI hub and tool conventions
 
 **Use when:** You are setting up, running, or operating the system.
 
@@ -122,6 +123,8 @@ A `Current` doc must not reference removed code. The checker enforces this.
 |-------|-----|
 | New to the project | [00_ORIENTATION.md](00_ORIENTATION.md) |
 | The canonical vocabulary | [../AGENTS.md](../AGENTS.md) |
+| Capture ticks now | [../tools/README.md](../tools/README.md) |
+| Captured data layout | [data/11_DATASET_STORE.md](data/11_DATASET_STORE.md) |
 | Every settings key | [system/03_CONFIGURATION.md](system/03_CONFIGURATION.md) |
 | How to run each command | [system/11_RUNTIME_AND_ENTRYPOINT.md](system/11_RUNTIME_AND_ENTRYPOINT.md) |
 | Active build plan | [planning/active-build-plan.md](planning/active-build-plan.md) |

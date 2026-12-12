@@ -47,7 +47,7 @@ iqoption_api/
 
 ### Dependency rules
 
-- `iqoption_api/` must not import `pocket_core` or `iqoption_bot`.
+- `iqoption_api/` must not import `pocket_core` or `engines`.
 - `selenium` is never imported at module scope; it is only needed by the CDP transport.
 - `websockets` (already pinned) is the only hard dependency.
 

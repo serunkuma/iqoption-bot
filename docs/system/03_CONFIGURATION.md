@@ -2,7 +2,7 @@
 
 Status: Current
 
-> One typed JSON document, `settings.json`, configures the lane. `iqoption_bot/settings.py` validates it at startup; an unknown key, a wrong type, or an unsafe mode raises `SettingsError` and the command exits `2`.
+> One typed JSON document, `settings.json`, configures the lane. `settings.py` validates it at startup; an unknown key, a wrong type, or an unsafe mode raises `SettingsError` and the command exits `2`.
 
 ---
 
@@ -77,12 +77,14 @@ Paper mode fails closed when `payout` is `null`, because profit and breakeven ar
 
 | Key | Default | Meaning |
 |---|---|---|
-| `data_root` | `data` | Base for local artifacts |
-| `run_root` | `data/runs` | Per-run journals and metadata |
-| `ledger_root` | `data/event_ledger` | Vendored candidate ledger |
-| `chain_root` | `data/event_memory` | Vendored chain memory |
-| `model_root` | `data/signal_models` | Imported or trained packages |
-| `manifest_root` | `data/models` | Manifests |
+| `storage` | `data_root` | `data` | Base for local artifacts |
+| `storage` | `run_root` | `data/runs` | Per-run journals and metadata |
+| `storage` | `ledger_root` | `data/event_ledger` | Vendored candidate ledger |
+| `storage` | `chain_root` | `data/event_memory` | Vendored chain memory |
+| `storage` | `model_root` | `data/signal_models` | Imported or trained packages |
+| `storage` | `manifest_root` | `data/models` | Manifests |
+| `storage` | `history_root` | `data/history` | Captured tick CSV |
+| `storage` | `datasets_root` | `data/event_datasets` | Exported training frames |
 
 All paths are repository-relative unless absolute. `data/` is gitignored.
 

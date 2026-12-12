@@ -10,7 +10,7 @@ from typing import Any, Mapping
 from pocket_core.signal.event_driven.calibration import EventDrivenCalibration
 from pocket_core.signal.event_driven.package_inference import TrainedPackageEngine
 
-from iqoption_bot.settings import Settings, SettingsError
+from settings import Settings, SettingsError
 
 
 @dataclass(frozen=True)

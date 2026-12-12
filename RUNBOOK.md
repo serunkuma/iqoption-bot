@@ -17,7 +17,61 @@ Status: Current
 
 ---
 
-## Paper Lane
+## Data Collection (Active)
+
+Paper trading is on hold until an IQ-trained artifact exists, so tick capture has its own tool.
+
+### 1. Pin the asset id
+
+```powershell
+.\.venv\Scripts\python.exe runner.py asset-discover
+```
+
+Copy the printed `active_id` into `settings.json` as `asset.active_id`. Do not run this at the same time as the recorder; both bind port `8765`.
+
+### 2. Capture ticks
+
+```powershell
+.\.venv\Scripts\python.exe -m tools history_data record
+```
+
+Expected log lines:
+
+```text
+[START] capture run=... asset=BTCUSD_otc active_id=... root=...\data\history receiver=127.0.0.1:8765
+Waiting for the extension on ws://127.0.0.1:8765 (Ctrl+C to stop)
+[CAPTURE] frames=... accepted=... buffered=... parts=... rows=...
+```
+
+With the extension loaded and an IQ Option page open, `accepted` should climb in step with the platform's ticks.
+
+Parts land at `data/history/BTCUSD_otc/2026-12-12/part-0000.csv`. A part is written every `--flush-rows` rows (default 10 000) or `--flush-seconds` seconds (default 60).
+
+### 3. Check what was captured
+
+```powershell
+.\.venv\Scripts\python.exe -m tools history_data status
+```
+
+```text
+history root : ...\data\history
+parts      : 4
+rows       : 38120
+span_hours : 6.41
+asset      : BTCUSD_otc rows=38120
+```
+
+### 4. Stop
+
+Press `Ctrl+C`. The open buffer is flushed before exit; a partial part is never left behind.
+
+Captured ticks cannot be backfilled, so treat every missed session as lost training data.
+
+---
+
+## Paper Lane (On Hold)
+
+> **On hold.** Paper trading is parked until an IQ-trained artifact exists. The lane still runs; it is simply not the active workstream.
 
 ### 1. Pre-flight
 

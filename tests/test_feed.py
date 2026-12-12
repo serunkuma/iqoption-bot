@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from components import receiver
-from iqoption_bot.engines.market.feed import ReceiverFeed
+from engines.market.feed import ReceiverFeed
 from tests.paper_helpers import write_settings
 
 

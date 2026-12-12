@@ -142,7 +142,7 @@ class StaleReferenceTest(unittest.TestCase):
         self.assertTrue(check_docs(self.root).ok)
 
     def test_current_doc_without_stale_references_is_clean(self) -> None:
-        self.guide("Current", "Ticks are consumed by `iqoption_bot/engines/market/`.")
+        self.guide("Current", "Ticks are consumed by `engines/market/`.")
         self.assertTrue(check_docs(self.root).ok)
 
 

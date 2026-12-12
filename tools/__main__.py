@@ -1,0 +1,60 @@
+"""IQ Option Bot tools hub.
+
+Every user-facing operation that is not the live trading lane lives here::
+
+    python -m tools history_data record
+    python -m tools history_data status
+
+``runner.py`` remains the entry point for the live lane. Tools are small,
+single-purpose packages with their own ``cli.py`` and ``README.md``.
+"""
+
+from __future__ import annotations
+
+import importlib
+import sys
+from typing import Sequence
+
+COMMANDS: dict[str, str] = {
+    "history_data": "tools.history_data.cli",
+}
+
+DESCRIPTIONS: dict[str, str] = {
+    "history_data": "Capture and inspect tick data under data/history",
+}
+
+
+def usage() -> str:
+    lines = ["usage: python -m tools <command> [args]", "", "commands:"]
+    width = max(len(name) for name in COMMANDS)
+    for name in sorted(COMMANDS):
+        lines.append(f"  {name:<{width}}  {DESCRIPTIONS.get(name, '')}")
+    lines.append("")
+    lines.append("run `python -m tools <command> --help` for details")
+    return "\n".join(lines)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+
+    if not args or args[0] in ("-h", "--help", "help"):
+        print(usage())
+        return 0 if args else 2
+
+    command = args[0]
+    module_name = COMMANDS.get(command)
+    if module_name is None:
+        print(f"unknown command: {command}", file=sys.stderr)
+        print(usage(), file=sys.stderr)
+        return 2
+
+    module = importlib.import_module(module_name)
+    entry = getattr(module, "main", None)
+    if entry is None:
+        print(f"tools/{command} has no main()", file=sys.stderr)
+        return 2
+    return int(entry(args[1:]))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

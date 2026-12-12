@@ -20,17 +20,33 @@ IQ trains **its own models on its own data**. No Pocket-trained artifact is impo
 > [!WARNING]
 > Not a working trading bot. There is no broker execution, no complete risk manager, no kill switch, and no demonstrated edge on real data.
 
-## Paper Lane
+## Data Collection (Active)
+
+Paper trading is on hold until an IQ-trained artifact exists. Tick capture runs through the data-history tool.
 
 ```powershell
-# Discover the IQ active_id, then set asset.active_id and execution.payout in settings.json
+# Discover the IQ active_id once, then pin it in settings.json
 .\.venv\Scripts\python.exe runner.py asset-discover
 
+# Capture live ticks to data/history/{asset}/{date}/part-NNNN.csv
+.\.venv\Scripts\python.exe -m tools history_data record
+
+# Rows, span, parts, asset totals
+.\.venv\Scripts\python.exe -m tools history_data status
+```
+
+Only one process may own receiver port `8765` at a time. See [Dataset Store](docs/data/11_DATASET_STORE.md) and [Tools](tools/README.md).
+
+## Paper Lane (On Hold)
+
+```powershell
 # Validate settings, calibration, and the event package
 .\.venv\Scripts\python.exe runner.py check
 
-# Deterministic replay, or the live paper lane
+# Deterministic replay, no browser
 .\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\btcusd_ticks.jsonl --data-root .tmp\paper-replay
+
+# Live paper lane (extension + receiver)
 .\.venv\Scripts\python.exe runner.py paper
 ```
 
@@ -66,9 +82,9 @@ IQ Option Traderoom
   -> chrome-extension/inject.js       observe page WebSocket (MAIN world)
   -> chrome-extension/content.js      validated forwarder, reconnect + queue
   -> components/receiver.py           validate, stamp received_at, buffer, sink
-  -> iqoption_bot/engines/market/     normalize to TickData, filter active_id
-  -> iqoption_bot/engines/signal/     pocket_core Data Engine + TriggerEngine
-  -> iqoption_bot/engines/execution/  paper settlement
+  -> engines/market/     normalize to TickData, filter active_id
+  -> engines/signal/     pocket_core Data Engine + TriggerEngine
+  -> engines/execution/  paper settlement
   -> journals + telemetry + run store
 ```
 
@@ -88,7 +104,7 @@ iqoption-bot/
 ├── config/                 # Event calibration overlay
 ├── pocket_core/            # Vendored Data + Signal engine (generated; do not edit)
 ├── iqoption_api/           # Planned: broker history + trade execution
-├── iqoption_bot/engines/   # Market, signal, execution, risk, storage, telemetry
+├── engines/   # Market, signal, execution, risk, storage, telemetry
 ├── components/receiver.py  # Tick-feed boundary
 ├── chrome-extension/       # MV3 capture extension
 ├── tools/                  # Docs checker, hook installer, vendored-engine sync

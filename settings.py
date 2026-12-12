@@ -53,6 +53,8 @@ class StorageSettings:
     chain_root: Path
     model_root: Path
     manifest_root: Path
+    history_root: Path
+    datasets_root: Path
 
 
 @dataclass(frozen=True)
@@ -202,8 +204,8 @@ def load_settings(
     )
 
     storage_raw = _mapping(payload.get("storage"), "storage")
-    def storage_path(key: str) -> Path:
-        value = str(storage_raw.get(key, "")).strip()
+    def storage_path(key: str, default: str = "") -> Path:
+        value = str(storage_raw.get(key, default)).strip()
         if not value:
             raise SettingsError(f"storage.{key} is required")
         path_value = Path(value)
@@ -241,6 +243,8 @@ def load_settings(
             chain_root=storage_path("chain_root"),
             model_root=storage_path("model_root"),
             manifest_root=storage_path("manifest_root"),
+            history_root=storage_path("history_root", "data/history"),
+            datasets_root=storage_path("datasets_root", "data/event_datasets"),
         ),
         telemetry=TelemetrySettings(heartbeat_seconds=heartbeat),
         repo_root=root,

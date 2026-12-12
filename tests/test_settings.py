@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from iqoption_bot.settings import SettingsError, load_settings
+from settings import SettingsError, load_settings
 from tests.paper_helpers import write_settings
 
 

@@ -11,7 +11,7 @@ from pocket_core.signal.event_driven.calibration import EventDrivenCalibration
 from pocket_core.signal.event_driven.trigger import TriggerEngine
 from pocket_core.utils.time_provider import update_broker_time
 
-from iqoption_bot.settings import Settings
+from settings import Settings
 
 CANDLE_BUFFER_SIZE = 15
 LOGGER = logging.getLogger("iqoption_bot.signal")

@@ -14,7 +14,7 @@ Consequences:
 
 - No donor artifacts are imported or transferred.
 - The training corpus is IQ-collected ticks, not broker candles.
-- IQ owns features, labels, splits, calibration, artifacts, and promotion.
+- IQ owns labels, splits, calibration, artifacts, and promotion. Feature extraction is **reused** from the vendored engine and pinned by version — it is not reimplemented.
 
 See [IQ Model Ownership](20_IQ_MODEL_OWNERSHIP.md).
 

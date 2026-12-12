@@ -8,7 +8,7 @@ Status: Current
 
 ## Paper Execution (runnable)
 
-Source: `iqoption_bot/engines/execution/paper.py`.
+Source: `engines/execution/paper.py`.
 
 ### Opening
 

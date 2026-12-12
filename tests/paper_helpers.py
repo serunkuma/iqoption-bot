@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from iqoption_bot.settings import Settings, load_settings
+from settings import Settings, load_settings
 from pocket_core.contracts import Signal
 
 

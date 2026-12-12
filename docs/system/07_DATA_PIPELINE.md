@@ -24,21 +24,24 @@ Rejection reasons are counted, not raised: `active_id_not_configured`, `other_ac
 
 ---
 
-## Dataset Pipeline (planned)
+## Capture Pipeline (runnable)
 
 ```text
-receiver sink
-  -> dataset writer        (same sink; no second capture path)
-  -> data/dataset/ticks/asset=.../date=.../part-NNN.parquet
-
-candidate ledger
-  -> candidate export      event + pinned features + realized outcome
-  -> data/dataset/candidates/...
+extension -> receiver -> TickRecorder -> DatasetWriter
+                                      -> data/history/{asset}/{date}/part-NNNN.csv
 ```
 
-The dataset writer is another sink on the existing receiver, so it cannot drift from the live feed.
+Run it with `python -m tools history_data record`. The recorder is a receiver sink: it normalizes with the same `normalize_tick` the live lane uses, so capture and trading cannot disagree about what a tick is. It evaluates no signals and opens no trades.
 
 See [Dataset Store](../data/11_DATASET_STORE.md).
+
+## Dataset Export (planned)
+
+```text
+data/history + candidate ledger
+  -> candidate export    event + pinned features + realized outcome
+  -> data/event_datasets/...
+```
 
 ---
 
@@ -75,8 +78,9 @@ History never becomes `live` and never warms the signal lane. See [Broker Histor
 | `data/runs/{run_id}/ticks.jsonl` | per-tick journal | run |
 | `data/event_ledger/paper/{run_id}/` | vendored candidate ledger | run |
 | `data/event_memory/paper/{asset}/chains.jsonl` | vendored chain memory | asset |
-| `data/dataset/` | training corpus | asset (planned) |
-| `data/broker_history/` | fetched candles | asset (planned) |
+| `data/history/{asset}/{date}/part-NNNN.csv` | captured ticks (CSV) | asset (runnable) |
+| `data/event_datasets/` | exported training frames | asset (planned) |
+| `data/history` broker rows | fetched candles, `broker_seed` | asset (planned) |
 
 ---
 

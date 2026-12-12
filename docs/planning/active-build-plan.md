@@ -2,138 +2,141 @@
 
 Status: Planning
 
-> The single active plan for IQ Option Bot. No item here is complete until its acceptance check passes. This document replaces the former `tick-runtime-rebuild.md`.
+> The single active plan for IQ Option Bot. No item is complete until its acceptance check passes. Replaces the former `tick-runtime-rebuild.md`.
 
 ---
 
 ## Direction
 
-1. **IQ Option Bot is not Pocket Auto v3.** Pocket Auto v3 is a concept donor: it solved features, signals, and training for a different broker. This repository borrows those concepts and vendors the needed engine code into `pocket_core/`.
-2. **IQ trains its own models on its own data.** No Pocket-trained artifact is imported or transferred.
-3. **Two build targets, in priority order:** the IQ Option API (history, then execution) and IQ-owned machine learning.
-4. **Blitz only, demo first.** Fixed one-minute expiry on the wall-clock boundary; no real-money order path in this phase.
+1. **IQ Option Bot is not Pocket Auto v3.** Pocket Auto v3 is a concept donor. IQ reuses the vendored engine in `pocket_core/` and never rewrites or edits it.
+2. **IQ owns what it needs to get things done:** its data, its labels, its artifacts, its training, its execution engine, and its broker API.
+3. **Paper trading is on hold** until an IQ-trained artifact exists. Tick collection comes first.
+4. **Blitz only, demo first.** One asset, one open trade, fixed stake, no martingale.
 
-Trading scope for the whole plan: one asset, one open trade, fixed stake, no martingale.
+### What IQ owns versus reuses
 
----
-
-## Architecture Target
-
-```text
-IQ Option page -> extension -> receiver -> TickData
-  -> pocket_core Data Engine -> snapshot
-  -> TriggerEngine -> candidate event
-  -> iqoption_bot execution  -> paper settlement
-  -> iqoption_api trade      -> Blitz order (demo)
-
-broker history -> iqoption_api history -> dataset store (broker_seed)
-live ticks     -> receiver             -> dataset store (live)
-dataset -> IQ features -> IQ labels -> IQ model -> paper, then demo
-```
-
-Boundaries that must hold:
-
-- `pocket_core/` is read-only and generated.
-- `iqoption_api/` does not import `pocket_core` or `iqoption_bot`.
-- The training corpus is live ticks; broker history is context.
-
----
-
-## Track A — IQ Option API
-
-| # | Milestone | Acceptance |
-|---|---|---|
-| A0 | Sever the donor artifact dependency: run the lane on `manual` event calibration so no imported package is required; relax `resolve_calibration` / `resolve_trained_package`; rename `asset.pocket_asset` → `asset.symbol` (value unchanged) | `runner.py check` and `runner.py replay` pass with no donor artifact present |
-| A1 | API skeleton: `models.py`, `errors.py`, `Transport`, `FakeTransport` | unit tests pass with zero network |
-| A2 | Extension send path: socket handle in `inject.js`, reverse channel in `content.js`, control channel in the receiver | a hand-sent frame appears in broker traffic; the paper lane is unchanged |
-| A3 | History probe: candidate frames, raw capture, fixtures + sha256 manifest, session-eviction test | verdict table complete; [Broker History](../data/10_BROKER_HISTORY.md) populated with cited facts |
-| A4 | History client: pagination, correlation, cache, dedupe, rate limit, `runner.py history` | Parquet written; rerun is a no-op; forming bar excluded |
-| A5 | Assets and quotes: `active_id` ↔ name, payout, round boundary, availability | `asset_names.json` populated; `asset-discover` agrees |
-| A6 | Blitz demo execution: journal-before-send, at-most-once, caps, broker position events | ≥20 demo orders; zero duplicates; zero unjournaled sends |
-| A7 | Live execution adapter + parity report | paper-vs-broker disagreement measured over ≥50 demo trades |
-
----
-
-## Track B — Dataset and IQ Models
-
-Track B does not depend on Track A and starts immediately.
-
-| # | Milestone | Acceptance |
-|---|---|---|
-| B1 | Dataset store: append-only Parquet, asset/date partitions, dedupe key, provenance, `runner.py dataset --status` | ticks land in `data/dataset/`; dedupe counters reported; crash leaves no partial part |
-| B2 | Candidate export: event → pinned features → realized outcome | rows reconcile with the candidate ledger |
-| B3 | Feature/label versions + purged walk-forward harness | `iq-features-v1`, `iq-labels-v1`; split reproducible from the manifest |
-| B4 | First IQ artifact, `promotion_scope: paper` | manifest pins schema and vendored commit; validates on load |
-| B5 | Promote to demo after A7 parity | disagreement and outcome rates recorded |
-
----
-
-## Deviation From the Old Plan
-
-The former plan said training stays in Pocket Auto v3 and artifacts are imported. That is superseded:
-
-| Old | New |
+| IQ owns | IQ reuses |
 |---|---|
-| Import donor artifacts | Train in IQ on IQ data |
-| `tools/sync_pocket.py --models` | Code sync only |
-| Candle-close snapshots, four horizon classifiers, EV router | Event filter over candidate events, one Blitz expiry |
-| `core16-v2` / `amt-v4` | Pinned vendored event feature schema |
+| `data/history` corpus, dataset store | Data Engine concepts (candles, profiles, POC/VAH/VAL) |
+| Blitz labels and outcomes | Signal Engine concepts (detection, candidates) |
+| Training pipeline and `iq-artifact-v1` | The vendored feature builder and its schema |
+| Execution engine (paper, later broker) | `TickData`, `Signal`, `RuntimeState` contracts |
+| `iqoption_api/` broker boundary | `CandidateLedger`, calibration, package inference |
 
-Consequences accepted: IQ now owns the feature/label/split/calibration/artifact lifecycle, and the first model cannot exist until enough ticks are collected.
+**Rule:** a concept may be reused; it is never reimplemented. `pocket_core/` is imported and left alone.
 
 ---
 
-## Order of Work
+## Phase 1 — Data collection (active)
 
-```text
-Documentation correction (this change)
-  -> A0 (manual-mode bridge)   ||   B1 (dataset store)
-  -> A1 (skeleton)             ||   B2..B4 (features, labels, training)
-  -> A2 (extension send path)
-  -> A3 (history probe) -> A4 (history client) -> A5 (assets, quotes)
-  -> A6 (Blitz demo) -> A7 (parity) -> B5 (promote)
+Paper trading is parked, so collection runs through its own tool.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools history_data record
+.\.venv\Scripts\python.exe -m tools history_data status
 ```
 
-A0 and B1 are independent and account-safe. A3 is the riskiest human step: it requires one captured live frame set.
+| Item | State |
+|---|---|
+| Root-level `settings.py` and `engines/` layout | done |
+| `tools` CLI hub | done |
+| `tools/history_data` recorder | done |
+| CSV dataset store with atomic parts | done |
+| Dead tests and orphaned TOML removed | done |
+
+**Acceptance (met):** `unittest discover` green, `tools/check_docs.py` exits 0, `record` writes `data/history/{asset}/{date}/part-NNNN.csv`, `status` reports rows and span.
+
+**Still open:** a first real capture session of meaningful length, and a decision on when to stop collecting.
+
+---
+
+## Phase 2 — Dataset export (next)
+
+```text
+data/history  -> replay ticks through the vendored engines
+              -> candidate rows: event, pinned feature vector, outcome
+              -> data/event_datasets/
+```
+
+| Item | Acceptance |
+|---|---|
+| Candidate row format | one row per evaluated event, feature schema recorded per row |
+| Blitz label | outcome at the wall-clock minute boundary, with `draw` and `excluded` explicit |
+| Export command | `python -m tools signal export` writes a columnar frame |
+| Parity | exported rows reconcile with the candidate ledger |
+
+---
+
+## Phase 3 — IQ training and artifact
+
+| Item | Acceptance |
+|---|---|
+| Purged walk-forward harness | split reproducible from the manifest |
+| `iq-artifact-v1` | manifest pins feature schema, label version, vendored commit, split, calibration |
+| Model fit | one binary event filter, not a horizon router |
+| Evaluation | held-out win rate against `1/(1+payout)`, reliability table |
+| Loader | the artifact loads through the vendored trained-mode path |
+
+**Open investigation before coding:** read `pocket_core/signal/event_driven/package_inference.py` and the existing `metadata.json` to enumerate exactly what the trained-mode loader requires. IQ artifacts are emitted in that shape — adapting to a contract is reuse, not a rewrite.
+
+---
+
+## Phase 4 — Paper returns (on hold)
+
+Re-enable `runner.py paper` on an IQ artifact only.
+
+| Item | Acceptance |
+|---|---|
+| Artifact loads | `runner.py check` passes on the IQ artifact |
+| Blitz expiry | settlement uses the minute boundary, not `entry + 60` |
+| Parity | paper-vs-broker disagreement measured once a broker path exists |
+
+---
+
+## Phase 5 — Broker API (parallel)
+
+| Milestone | Acceptance |
+|---|---|
+| API skeleton, `Transport`, `FakeTransport` | unit tests, no network |
+| Extension send path | a hand-sent frame appears in broker traffic |
+| History probe | confirmed frames pinned as fixtures with hashes |
+| History client | `data/history` rows with `broker_seed` provenance |
+| Assets and quotes | payout and round boundary available |
+| Blitz demo buy | at-most-once, journal-before-send, caps |
+| Parity report | paper-vs-broker disagreement measured |
+
+See [IQ Option API](../system/19_IQ_OPTION_API.md).
+
+---
+
+## Cancelled
+
+| Item | Reason |
+|---|---|
+| Manual-mode calibration bridge | Trained mode only |
+| IQ-owned contracts / engine reimplementation | Concepts are reused, not rewritten |
+| Parallel stage engine ownership | Would rebuild the donor |
+| Importing new donor artifacts | IQ trains its own |
 
 ---
 
 ## Guardrails
 
-- No broker order placement before A6; A6 is demo only.
-- Journal the intent before sending; never retry a `buy`.
-- Caps live in the API, not only in the caller.
-- A kill switch and reconcile-on-start are prerequisites for demo, not for live.
+- `pocket_core/` is read-only.
+- One process owns receiver port `8765` at a time.
+- No broker order path before demo caps, kill switch, and journal-before-send.
 - A `Current` doc never references removed code.
-
----
-
-## Open Decisions
-
-| Decision | Status |
-|---|---|
-| Session caps for A6 (max amount, max trades) | open — required before A6 |
-| Default history transport (extension vs direct) | settled by the A3 eviction test |
-| Multi-asset support | deferred; would change dataset partitioning |
-
----
-
-## References
-
-Re-check each donor source before adopting a pattern; do not import its runner.
-
-- Donor event engine: `docs/system/09_SIGNAL_MODELS.md`, `engines/signal/registry.py`
-- Donor model archive and schemas: `tools/optimizer/ml/model_archive.py`, `feature_schema.py`, `signal_model.py`
+- Historical ticks cannot be backfilled; collection is the bottleneck.
 
 ---
 
 ## Related Documentation
 
-- [IQ Option API](../system/19_IQ_OPTION_API.md)
-- [Broker History](../data/10_BROKER_HISTORY.md)
 - [Dataset Store](../data/11_DATASET_STORE.md)
+- [Broker History](../data/10_BROKER_HISTORY.md)
 - [IQ Model Ownership](../system/20_IQ_MODEL_OWNERSHIP.md)
 - [Paper Runtime and Engines](../system/18_PAPER_RUNTIME_AND_ENGINES.md)
+- [IQ Option API](../system/19_IQ_OPTION_API.md)
 
 ---
 

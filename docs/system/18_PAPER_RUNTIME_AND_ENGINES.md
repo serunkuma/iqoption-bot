@@ -2,6 +2,8 @@
 
 Status: Current
 
+> **ON HOLD (2026-12-12).** Paper trading is parked until an IQ-trained artifact exists. The lane described here is implemented and runnable, but it is not the active workstream; data collection is. See [Active Build Plan](../planning/active-build-plan.md).
+
 > The runnable lane end to end: ticks in, vendored event evaluation, at most one paper trade, journals out. No broker order is placed.
 
 ---
@@ -16,7 +18,7 @@ Status: Current
 
 ```text
 pocket_core/                    vendored Data + Signal engine (generated)
-iqoption_bot/engines/
+engines/
   market/                       receiver -> TickData feed
   signal/                       calibration, package preflight, event runtime
   execution/                    execution protocol, paper engine, settlement

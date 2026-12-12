@@ -6,9 +6,9 @@ from typing import Any, Optional
 
 from pocket_core.contracts import RuntimeState, Signal
 
-from iqoption_bot.engines.execution.models import PaperTrade, Settlement
-from iqoption_bot.engines.risk.stake import FixedStakePolicy
-from iqoption_bot.settings import Settings
+from engines.execution.models import PaperTrade, Settlement
+from engines.risk.stake import FixedStakePolicy
+from settings import Settings
 
 
 class PaperExecutionEngine:

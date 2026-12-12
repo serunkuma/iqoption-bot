@@ -57,7 +57,7 @@ Four layers, in order:
 1. **Tick ingress** — a Chrome extension forwards IQ Option WebSocket frames to `components/receiver.py`, which validates, stamps `received_at`, and exposes accepted events. Unique to this repository.
 2. **Data Engine** — `pocket_core/` turns ticks into clock-aligned candles, tick profiles, and a market snapshot. Concept borrowed from the donor project.
 3. **Signal Engine** — `pocket_core/` evaluates the snapshot and proposes candidate events. Concept borrowed from the donor project.
-4. **Execution Engine** — `iqoption_bot/engines/execution/` settles paper trades today. Broker execution through `iqoption_api/` is the active target.
+4. **Execution Engine** — `engines/execution/` settles paper trades today. Broker execution through `iqoption_api/` is the active target.
 
 **Not implemented:** broker order placement, a complete risk manager or kill switch, multi-instrument rotation, and any demonstrated edge on real data. Never describe this as a working trading bot.
 
@@ -70,33 +70,37 @@ Trading is **Blitz only**: fixed one-minute expiry on the wall-clock boundary. S
 ```text
 iqoption-bot/
 ├── runner.py                       # paper | check | asset-discover | replay
+├── settings.py                     # Typed settings loader
 ├── settings.json                   # Asset, signal, receiver, execution, storage, telemetry
 ├── config/
 │   └── event_driven.btcusd.paper.json   # Event calibration overlay
 ├── pocket_core/                    # Vendored Data + Signal engine snapshot (generated; do not edit)
 ├── iqoption_api/                   # Planned: broker history + trade execution (see docs/system/19)
-├── iqoption_bot/
-│   ├── settings.py                 # Typed settings loader
-│   └── engines/
-│       ├── market/                 # Receiver -> TickData feed
-│       ├── signal/                 # Calibration, package preflight, event runtime
-│       ├── execution/              # Execution protocol, paper engine, settlement
-│       ├── risk/                   # Fixed stake
-│       ├── storage/                # Runs, journals, candidate ledger wiring
-│       └── telemetry/              # Heartbeat and event lines
-├── components/receiver.py          # IQ tick-feed boundary
-├── chrome-extension/               # MV3 extension: inject.js (MAIN world), content.js (forwarder)
-├── tools/
+├── engines/
+│   ├── market/                     # Receiver -> TickData feed
+│   ├── signal/                     # Calibration, package preflight, event runtime
+│   ├── execution/                  # Execution protocol, paper engine, settlement
+│   ├── risk/                       # Fixed stake
+│   ├── storage/                    # Runs, journals, candidates, dataset writer
+│   └── telemetry/                  # Heartbeat and event lines
+├── tools/                          # CLI hub: python -m tools <command>
+│   ├── __main__.py
+│   ├── history_data/               # Data acquisition: record | status
 │   ├── check_docs.py
 │   ├── install_hooks.py
 │   ├── pocket_sync.json
 │   ├── sync_pocket.py
 │   └── discover_asset.py
+├── components/receiver.py          # IQ tick-feed boundary
+├── chrome-extension/               # MV3 extension: inject.js (MAIN world), content.js (forwarder)
+├── data/                           # Local artifacts (gitignored)
 ├── tests/                          # Focused unittest coverage
 └── docs/                           # Documentation tree (start at docs/00_ORIENTATION.md)
 ```
 
 `data/` is local and gitignored. `pocket_core/` and `pocket_core/SYNC_MANIFEST.json` are tracked provenance.
+
+`engines/` and `settings.py` live at the repository root. The donor checkout is namespaced under `pocket_core`, so a root-level `engines` package cannot shadow anything.
 
 ---
 
@@ -116,10 +120,24 @@ py -m pip install -r requirements.txt
 
 `install_hooks.py` points `core.hooksPath` at `.githooks/` so the documentation checker runs before each commit. Check with `--status`; remove with `git config --local --unset core.hooksPath`.
 
-### Paper lane
+### Data collection (active)
+
+Paper trading is on hold until an IQ-trained artifact exists. Tick capture runs through the data-history tool.
 
 ```powershell
-# Discover the IQ active_id; do not run alongside the paper receiver
+# Capture live ticks to data/history/{asset}/{date}/part-NNNN.csv
+.\.venv\Scripts\python.exe -m tools history_data record
+
+# Rows, span, parts, and dedupe counters
+.\.venv\Scripts\python.exe -m tools history_data status
+```
+
+Only one process may own the receiver port (`8765`) at a time.
+
+### Paper lane (on hold)
+
+```powershell
+# Discover the IQ active_id; do not run alongside any other receiver
 .\.venv\Scripts\python.exe runner.py asset-discover
 
 # Validate settings, calibration, and the event package
@@ -156,26 +174,26 @@ IQ Option Traderoom
   -> chrome-extension/content.js     (validated forwarder, reconnect + queue)
   -> ws://localhost:8765
   -> components/receiver.py          (validate, stamp received_at, buffer, sink)
-  -> iqoption_bot/engines/market/    (normalize to TickData; filter active_id)
-  -> iqoption_bot/engines/signal/    (pocket_core Data Engine + TriggerEngine)
-  -> iqoption_bot/engines/execution/ (paper settlement)
+  -> engines/market/    (normalize to TickData; filter active_id)
+  -> engines/signal/    (pocket_core Data Engine + TriggerEngine)
+  -> engines/execution/ (paper settlement)
   -> journals, telemetry, run store
 ```
 
 Planned additions:
 
 ```text
-pocket_core Data Engine -> iqoption_api/ history  -> dataset store -> IQ-owned models
-iqoption_bot signal     -> iqoption_api/ trade    -> Blitz order (demo first)
+pocket_core Data Engine -> iqoption_api/ history  -> data/history  -> IQ-owned models
+engines/signal     -> iqoption_api/ trade    -> Blitz order (demo first)
 ```
 
-There is no root-level `engines/` package. `iqoption_api/` must not import `pocket_core`.
+There is no root-level `engines/` package collision: the vendored engine is namespaced under `pocket_core`, so `engines/` is free to be IQ-owned. `iqoption_api/` must not import `pocket_core`.
 
 ---
 
 ## 6. Configuration
 
-`settings.json` is a single typed document validated by `iqoption_bot/settings.py`. Unknown keys, wrong types, and unsafe modes raise `SettingsError`.
+`settings.json` is a single typed document validated by `settings.py`. Unknown keys, wrong types, and unsafe modes raise `SettingsError`.
 
 | Section | Key | Meaning |
 |---------|-----|---------|
@@ -191,7 +209,7 @@ There is no root-level `engines/` package. `iqoption_api/` must not import `pock
 | `execution` | `max_open_trades` | One open trade |
 | `execution` | `settlement_grace_seconds` | Lateness allowed before `late_estimate` |
 | `execution` | `cooldown_seconds` | Pause after a resolved trade |
-| `storage` | `data_root`, `run_root`, `ledger_root`, `chain_root`, `model_root`, `manifest_root` | Local artifact roots |
+| `storage` | `data_root`, `run_root`, `ledger_root`, `chain_root`, `model_root`, `manifest_root`, `history_root`, `datasets_root` | Local artifact roots |
 | `telemetry` | `heartbeat_seconds` | Heartbeat interval |
 
 Receiver host and port may be overridden per run; other receiver constants stay in `components/receiver.py`.
@@ -272,10 +290,7 @@ See [Limitations and Backlog](docs/system/10_LIMITATIONS_AND_BACKLOG.md).
 
 Removed and recoverable from git history: the `engine/` package, root `receiver.py`, `sources/`, `scripts/`, and the `core16-v2` / `amt-v4` feature stack.
 
-Still present but orphaned and scheduled for deletion with the A0 cleanup:
-
-- `config/default.toml` — no code reads it.
-- 16 test modules under `tests/` that import the removed `engine.*` package (`test_backtest`, `test_config`, `test_execution`, `test_features`, `test_labels`, `test_models`, `test_profile`, `test_replay`, `test_reports`, `test_router`, `test_runtime`, `test_sampler`, `test_store`, `test_stream`, `test_timeframes`, and `helpers.py`). They fail at import, so `unittest discover` currently reports import errors. The runnable suite is the `iqoption_bot` / `components` / `pocket_core` subset listed in [Testing Strategy](docs/system/05_TESTING.md).
+Deleted 2026-12-12: the orphaned `config/default.toml` and 16 dead test modules that imported the removed `engine.*` package. `unittest discover` is green again.
 
 ### Anti-Patterns
 
@@ -319,15 +334,16 @@ Still present but orphaned and scheduled for deletion with the A0 cleanup:
 13. **Never replay in-sample probabilities.**
 14. **Never map a tie or missing exit to a direction.**
 15. **Use the vendored event trigger directly.** Do not add the donor's `ModelRunner`, arbiter, or a second signal path.
-16. **`pocket_core/` is read-only.** IQ-specific behaviour lives in `iqoption_bot/` or `iqoption_api/`.
+16. **`pocket_core/` is read-only.** IQ-specific behaviour lives in `engines/` or `iqoption_api/`.
 17. **`iqoption_api/` must not import `pocket_core`.** It is a broker-protocol layer.
-18. **Every wire-protocol claim cites a fixture hash.** No guessed frame names.
-19. **Journal the order intent before sending.** Never retry a `buy` frame.
-20. **Keep paper risk fixed.** One open trade, fixed stake, no martingale, no sequence tracker.
-21. **Wait for live warmup.** Do not replay historical ticks to fake readiness.
-22. **Keep `broker_seed` and `live` provenance distinct** in every dataset and artifact.
-23. **Pin the feature schema in every model manifest.** A schema or vendored-commit change invalidates old artifacts.
-24. **Blitz only, demo first.** No real-money order path until the validation gate and kill switch exist.
+18. **Capture through `tools history_data`.** Do not add a second capture path or bind port `8765` twice.
+19. **Every wire-protocol claim cites a fixture hash.** No guessed frame names.
+20. **Journal the order intent before sending.** Never retry a `buy` frame.
+21. **Keep paper risk fixed.** One open trade, fixed stake, no martingale, no sequence tracker.
+22. **Wait for live warmup.** Do not replay historical ticks to fake readiness.
+23. **Keep `broker_seed` and `live` provenance distinct** in every dataset and artifact.
+24. **Pin the feature schema in every model manifest.** A schema or vendored-commit change invalidates old artifacts.
+25. **Blitz only, demo first.** No real-money order path until the validation gate and kill switch exist.
 
 ---
 
@@ -341,6 +357,7 @@ Still present but orphaned and scheduled for deletion with the A0 cleanup:
 | 2026-12-12 | Added the `pocket_core` vendored snapshot and allowlist sync tool | Implementation agent |
 | 2026-12-12 | Added the paper lane: typed settings, IQ market/signal/storage/telemetry engines, paper execution | Implementation agent |
 | 2026-12-12 | Corrected the documentation set: IQ Option Bot is not Pocket Auto v3; IQ owns its data, dataset, and models; Blitz-only direction; `iqoption_api` boundary; removed stale deleted-code references | Documentation agent |
+| 2026-12-12 | Flattened the package layout to root-level `settings.py` and `engines/`; added the `tools` CLI hub and `tools/history_data` CSV recorder; added the dataset store; deleted dead `engine.*` tests and the orphaned TOML config | Implementation agent |
 
 ---
 

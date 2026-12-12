@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from iqoption_bot.engines.execution.paper import PaperExecutionEngine
+from engines.execution.paper import PaperExecutionEngine
 from pocket_core.contracts import RuntimeState
 from tests.paper_helpers import make_signal, write_settings
 
