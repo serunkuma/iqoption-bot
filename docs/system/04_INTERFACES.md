@@ -27,14 +27,17 @@ Any other frame type is ignored. Widening this allowlist is part of the planned 
 
 ## 2. Receiver → TickData
 
-`engines/market/ticks.py::normalize_tick` rejects a frame with a reason code:
+`engines/market/ticks.py::normalize_tick` resolves the asset and rejects a frame with a reason code:
 
 | Reason | Cause |
 |---|---|
-| `active_id_not_configured` | `settings.asset.active_id` is `null` |
-| `other_active_id` | payload id does not match the configured id |
+| `asset_mismatch` | the id resolves to a different symbol in the registry |
+| `asset_unresolved` | the id is unknown and no `asset.active_id` override is set |
+| `other_active_id` | the id is unknown and does not match the override |
 | `invalid_price` | `close` is missing, non-numeric, non-finite, or `<= 0` |
 | `missing_received_at` / `invalid_received_at` | the local stamp is absent or unparsable |
+
+The registry wins over a stale `asset.active_id`, so a wrong pin cannot silently attribute another instrument's ticks.
 
 Accepted ticks become:
 
@@ -43,7 +46,7 @@ TickData(
     current_price=close,
     previous_price=previous,
     timestamp_ms=received_at * 1000,
-    asset=settings.asset.pocket_asset,
+    asset=registry.name_for(active_id) or symbol,
     bid=price, ask=price,
     sequence=monotonic,
 )

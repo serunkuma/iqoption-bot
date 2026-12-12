@@ -30,11 +30,11 @@ There are no environment-variable overrides. `Settings.settings_hash()` produces
 
 | Key | Meaning |
 |---|---|
-| `active_id` | IQ `active_id` at capture time. `null` means "not yet discovered"; the feed rejects ticks until it is pinned. |
-| `pocket_asset` | Asset label handed to the vendored engine, e.g. `BTCUSD_otc`. Scheduled rename to `symbol`; the **value** must not change. |
+| `symbol` | **Primary identity**, e.g. `BTCUSD_otc`. Required. |
+| `active_id` | Optional override. `null` means "resolve from the asset registry". |
 | `display_name` | Human-readable label, e.g. `BTC/USD OTC` |
 
-`active_id` is how single-instrument operation is enforced.
+`symbol` is how single-instrument operation is enforced. `active_id` is a wire detail that `AssetRegistry` resolves from `asset_names.json`; see [Asset Identities](../data/02_ASSET_IDENTITIES.md).
 
 ---
 
@@ -83,7 +83,7 @@ Paper mode fails closed when `payout` is `null`, because profit and breakeven ar
 | `storage` | `chain_root` | `data/event_memory` | Vendored chain memory |
 | `storage` | `model_root` | `data/signal_models` | Imported or trained packages |
 | `storage` | `manifest_root` | `data/models` | Manifests |
-| `storage` | `history_root` | `data/history` | Captured tick CSV |
+| `storage` | `history_root` | `data/history/assets` | Captured tick CSV and fetched ranges |
 | `storage` | `datasets_root` | `data/event_datasets` | Exported training frames |
 
 All paths are repository-relative unless absolute. `data/` is gitignored.
@@ -114,7 +114,7 @@ The dataset store gets its own root under `data/dataset/`; run journals stay run
 1. Unknown keys and wrong types fail.
 2. `mode` must be `paper`.
 3. `execution.payout` must be present and positive.
-4. `asset.active_id` may be `null` for discovery, but ticks are rejected until pinned.
+4. `asset.active_id` may be `null`; it is resolved from `asset_names.json`, and ticks are rejected when neither the registry nor an override identifies the instrument.
 5. Paths resolve against the repository root.
 
 ---

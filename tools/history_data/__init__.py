@@ -1,5 +1,5 @@
-"""Data-history tool: capture and inspect IQ Option tick data."""
+"""Data-history tool: capture, inspect, and reverse engineer IQ Option data."""
 
 from __future__ import annotations
 
-__all__ = ["cli", "collector", "models"]
+__all__ = ["capture", "cli", "collector", "models", "probe", "review"]

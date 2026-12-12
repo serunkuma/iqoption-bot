@@ -44,7 +44,7 @@ def resolve_trained_package(
     if not isinstance(manifest, dict):
         raise SettingsError("Trained manifest must be a JSON object")
     asset = str(manifest.get("asset", ""))
-    expected_asset = settings.asset.pocket_asset
+    expected_asset = settings.asset.symbol
     if asset != expected_asset:
         raise SettingsError(
             f"Trained manifest asset {asset!r} does not match {expected_asset!r}"

@@ -1,73 +1,111 @@
-const SERVER_URL = "ws://localhost:8765";
+const TICK_URL = "ws://localhost:8765";
+const CAPTURE_URL = "ws://localhost:8766";
 const RECONNECT_DELAY_MS = 2000;
 const MAX_QUEUED_MESSAGES = 500;
-const pendingMessages = [];
-let localSocket = null;
-let reconnectTimer = null;
+const MAX_QUEUED_CAPTURE = 2000;
 
-function connectToPython() {
-  if (
-    localSocket &&
-    (localSocket.readyState === WebSocket.CONNECTING ||
-      localSocket.readyState === WebSocket.OPEN)
-  ) {
-    return;
+class Forwarder {
+  constructor(url, label, maxQueue) {
+    this.url = url;
+    this.label = label;
+    this.maxQueue = maxQueue;
+    this.socket = null;
+    this.timer = null;
+    this.queue = [];
+    this.connect();
   }
 
-  try {
-    localSocket = new WebSocket(SERVER_URL);
+  connect() {
+    if (
+      this.socket &&
+      (this.socket.readyState === WebSocket.CONNECTING ||
+        this.socket.readyState === WebSocket.OPEN)
+    ) {
+      return;
+    }
 
-    localSocket.onopen = () => {
-      console.info("[Tick Bridge] Connected to local Python server.");
-      while (pendingMessages.length > 0 && localSocket.readyState === WebSocket.OPEN) {
-        localSocket.send(pendingMessages.shift());
-      }
-    };
+    try {
+      this.socket = new WebSocket(this.url);
 
-    localSocket.onclose = () => {
-      localSocket = null;
-      scheduleReconnect();
-    };
+      this.socket.onopen = () => {
+        console.info(`[Tick Bridge] ${this.label} connected to ${this.url}.`);
+        while (
+          this.queue.length > 0 &&
+          this.socket.readyState === WebSocket.OPEN
+        ) {
+          this.socket.send(this.queue.shift());
+        }
+      };
 
-    localSocket.onerror = () => {
-      localSocket.close();
-    };
-  } catch (error) {
-    console.error("[Tick Bridge] Could not connect to local server.", error);
-    localSocket = null;
-    scheduleReconnect();
+      this.socket.onclose = () => {
+        this.socket = null;
+        this.scheduleReconnect();
+      };
+
+      this.socket.onerror = () => {
+        this.socket.close();
+      };
+    } catch (error) {
+      console.error(`[Tick Bridge] ${this.label} could not connect.`, error);
+      this.socket = null;
+      this.scheduleReconnect();
+    }
+  }
+
+  scheduleReconnect() {
+    if (this.timer === null) {
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        this.connect();
+      }, RECONNECT_DELAY_MS);
+    }
+  }
+
+  send(text) {
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.socket.send(text);
+      return;
+    }
+
+    if (this.queue.length === this.maxQueue) {
+      this.queue.shift();
+      console.warn(`[Tick Bridge] ${this.label} queue full; dropped oldest.`);
+    }
+    this.queue.push(text);
   }
 }
 
-function scheduleReconnect() {
-  if (reconnectTimer === null) {
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null;
-      connectToPython();
-    }, RECONNECT_DELAY_MS);
-  }
-}
-
-connectToPython();
+const tickForwarder = new Forwarder(TICK_URL, "tick bridge", MAX_QUEUED_MESSAGES);
+const captureForwarder = new Forwarder(
+  CAPTURE_URL,
+  "frame capture",
+  MAX_QUEUED_CAPTURE
+);
 
 window.addEventListener("message", (event) => {
+  if (event.source !== window || event.origin !== window.location.origin) {
+    return;
+  }
+
+  const data = event.data;
+
+  if (data?.source === "IQ_TICK_BRIDGE" && typeof data.payload === "string") {
+    tickForwarder.send(data.payload);
+    return;
+  }
+
   if (
-    event.source !== window ||
-    event.origin !== window.location.origin ||
-    event.data?.source !== "IQ_TICK_BRIDGE" ||
-    typeof event.data.payload !== "string"
+    data?.source === "IQ_CAPTURE" &&
+    typeof data.payload === "string" &&
+    (data.direction === "in" || data.direction === "out")
   ) {
-    return;
+    captureForwarder.send(
+      JSON.stringify({
+        source: "IQ_CAPTURE",
+        direction: data.direction,
+        t: data.t,
+        payload: data.payload,
+      })
+    );
   }
-
-  if (localSocket?.readyState === WebSocket.OPEN) {
-    localSocket.send(event.data.payload);
-    return;
-  }
-
-  if (pendingMessages.length === MAX_QUEUED_MESSAGES) {
-    pendingMessages.shift();
-    console.warn("[Tick Bridge] Queue full; dropping the oldest candle message.");
-  }
-  pendingMessages.push(event.data.payload);
 });

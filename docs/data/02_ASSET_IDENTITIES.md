@@ -2,146 +2,147 @@
 
 Status: Current
 
-> This document defines how instruments are identified today, what metadata is missing, and what the project needs before tick bins, payouts, and execution can be specified.
+> The asset **name** is the identity. The broker's numeric `active_id` is a wire detail, resolved through a captured catalogue. This document defines the registry, its provenance, and the lookup rules.
 
 ---
 
-## Current Identity Model
+## Why the name is the key
 
-The primary instrument key is `active_id`, supplied in every accepted tick payload.
+| Layer | Keys on |
+|---|---|
+| Settings (`asset.symbol`) | name |
+| Event calibration (`min_tick_sizes`, `pip_sizes`) | name |
+| Signal package manifest (`asset`) | name |
+| Dataset partitions (`data/history/assets/{name}/`) | name |
+| Broker socket frames | numeric `active_id` |
 
-`active_id` is stable enough for buffering and logging, but it is not human-readable. The project uses `asset_names.json` as a local display-name map:
+Only the socket speaks ids. Everything that a human reads or configures speaks names, so ids must be resolved, never configured as the primary key.
+
+Ids are also re-listed by the broker from time to time. A config pinned to an id can silently point at a different instrument; a config pinned to a name fails loudly instead.
+
+---
+
+## `asset_names.json`
+
+The registry lives at the repository root and is **generated from a capture**, never hand-guessed.
 
 ```json
 {
-  "42": "EUR/USD",
-  "77": "GBP/USD"
+  "76": {
+    "name": "BTCUSD_otc",
+    "display_name": "BTC/USD OTC",
+    "type": "",
+    "is_open": true
+  }
 }
+```
+
+The legacy string form is still accepted, so a partially populated file keeps working:
+
+```json
+{ "76": "BTCUSD_otc" }
 ```
 
 ### Rules
 
-- Keys must be strings.
-- Values must be non-empty strings.
-- The file must contain a JSON object.
-- The mapping only changes log labels. It does not filter, rename, or modify ticks.
-- An unmapped `active_id` is still processed and logged as `unmapped`.
+- Keys are `active_id` strings.
+- A string value is the name.
+- An object value must carry a non-empty `name`; `display_name`, `type`, and `is_open` are optional.
+- The name is matched case-insensitively.
+- `components/receiver.py` uses it for log labels; the engine uses it to resolve identity.
 
-`components/receiver.py` loads the map at startup and validates it with `load_asset_names`.
+---
+
+## Provenance
+
+The mapping comes from the instrument catalogue the broker sends after the handshake.
+
+```powershell
+# capture frames, then extract the catalogue
+.\.venv\Scripts\python.exe -m tools history_data listen
+# reload the IQ page here
+.\.venv\Scripts\python.exe -m tools history_data assets --write
+```
+
+`history_data assets` scans captured **incoming** frames and reports every list of
+objects that carries an id-like key (`active_id`, `asset_id`, `id`) and a
+name-like key (`name`, `symbol`, `ticker`). It does not assume a frame name, so a
+renamed frame still resolves. Candidates are printed with their item count and
+keys; the largest is selected.
+
+`--pin` also writes `asset.active_id` for the configured symbol.
+
+---
+
+## Lookup Rules
+
+`engines/market/assets.py::AssetRegistry` provides the translation:
+
+| Call | Result |
+|---|---|
+| `id_for(name)` | `active_id` or `None` |
+| `name_for(active_id)` | canonical name or `None` |
+| `display_name(active_id)` | display label, falling back to the name |
+| `matches(active_id, symbol)` | case-insensitive identity check |
+
+### Tick filtering
+
+`normalize_tick` resolves the payload's `active_id` and rejects the frame when it
+does not belong to the configured symbol:
+
+| Situation | Result |
+|---|---|
+| id in the registry, name matches `asset.symbol` | accepted |
+| id in the registry, name differs | `asset_mismatch` |
+| id not in the registry, `asset.active_id` set | accepted only if the ids match |
+| id not in the registry, no expected id | `asset_unresolved` |
+
+The registry wins over a stale `asset.active_id`, so a pinned id cannot override
+the catalogue.
+
+---
+
+## Settings
+
+```json
+"asset": {
+  "symbol": "BTCUSD_otc",
+  "active_id": null,
+  "display_name": "BTC/USD OTC"
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `symbol` | **Primary identity.** Required. |
+| `active_id` | Optional override; resolved from the registry when `null` |
+| `display_name` | Human label only |
+
+`active_id: null` is the normal state. Capture resolves it from the registry, and
+fails closed with an actionable message if neither the registry nor the override
+can identify the instrument.
 
 ---
 
 ## Identity Fields in the Payload
 
-The receiver recognises these payload fields when formatting logs:
+The receiver still recognises these fields for log formatting only:
 
-| Field | Purpose |
-|-------|---------|
-| `symbol` | Broker symbol, if present |
-| `ticker` | Alternative symbol field |
-| `asset` | Asset identifier |
-| `asset_name` | Human-readable asset name |
-| `active_name` | Alternative active name |
-| `instrument` | Instrument identifier |
-| `instrument_name` | Human-readable instrument name |
-| `underlying` | Underlying asset |
-| `name` | Generic name field |
+`symbol`, `ticker`, `asset`, `asset_name`, `active_name`, `instrument`,
+`instrument_name`, `underlying`, `name`.
 
-These fields are optional and inconsistent. They are not a substitute for a canonical metadata table.
-
----
-
-## Metadata That Is Configured, Not Discovered
-
-The engine does not read instrument metadata from the feed. Three values are configured in `settings.json` for the single active instrument:
-
-| Value | Config key | Used by |
-|-------|------------|---------|
-| Active instrument | `asset.active_id` | Feed filter |
-| Asset label for the vendored engine | `asset.pocket_asset` | `TickData.asset` |
-| Display name | `asset.display_name` | Logs and journals |
-| Payout | `execution.payout` | Paper profit and breakeven |
-
-These are operator-supplied assumptions. They must be checked manually and updated when the platform changes them. Payout in particular is a quote, not a constant; the live quote is authoritative.
-
----
-
-## Missing Metadata
-
-The current project does not know, per `active_id`:
-
-- Instrument type (forex, crypto, stock, index, commodity, OTC).
-- Available expiry durations as offered by the platform.
-- Trading session and weekend/OTC status.
-- Minimum and maximum stake.
-- Currency.
-
-This metadata is required for:
-
-| Use case | Required metadata |
-|----------|-------------------|
-| Price bins for TPO | Pip/tick size |
-| Expected value | Payout rate |
-| Label horizon | Expiry duration |
-| Weekend/synthetic filter | Session and asset type |
-| Risk and stake sizing | Min/max stake, currency |
-| Execution | Instrument identifiers accepted by the platform |
-
----
-
-## Planned Asset Metadata
-
-The project should replace the display-only map with a metadata file, for example `assets.json`:
-
-```json
-{
-  "42": {
-    "symbol": "EURUSD",
-    "display_name": "EUR/USD",
-    "asset_type": "forex_otc",
-    "pip_size": 0.0001,
-    "tick_size": 0.00001,
-    "payout": 0.82,
-    "expiries_seconds": [60],
-    "session": "24x5",
-    "min_stake": 1.0,
-    "max_stake": 1000.0,
-    "currency": "USD"
-  }
-}
-```
-
-### Validation Rules
-
-- `symbol` must be a non-empty string.
-- `asset_type` must be from a fixed enum.
-- `pip_size` and `tick_size` must be positive numbers.
-- `payout` must be in `(0, 1)` when present.
-- `expiries_seconds` must contain positive integers.
-- `min_stake` must be greater than zero and less than or equal to `max_stake`.
-- Unknown fields must be preserved rather than silently dropped.
-
-Payout and expiry values may change over time. If the platform exposes them dynamically, the metadata file should store defaults and the runtime should record the observed values with timestamps.
-
----
-
-## Open Questions
-
-- Does the feed expose payout and expiry options, or must they be configured manually?
-- Are `active_id` values stable across sessions and accounts?
-- Should metadata be keyed by `active_id`, symbol, or both?
-- What is the first instrument universe?
-- How should weekend OTC instruments be flagged?
+They are inconsistent across frame types and are **not** a catalogue. The
+registry is.
 
 ---
 
 ## Related Documentation
 
-- [Tick stream contract](01_TICK_STREAM.md)
-- [TPO and Value Area](04_TPO_VALUE_AREA.md)
-- [Labels, payouts, and expected value](06_LABELS_PAYOUTS_AND_EV.md)
-- [Configuration](../system/03_CONFIGURATION.md)
+- [Tick Stream Contract](01_TICK_STREAM.md)
+- [Dataset Store](11_DATASET_STORE.md)
+- [Broker History](10_BROKER_HISTORY.md)
+- [Tools](../../tools/README.md)
 
 ---
 
-*Last updated: 2026-11-19*
+*Last updated: 2026-12-12*

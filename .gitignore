@@ -37,6 +37,8 @@ models/
 .env
 .env.*
 !.env.example
+ssid.env
+*.ssid
 
 # Documentation migration staging (should not exist in the repo)
 /docs-driven/

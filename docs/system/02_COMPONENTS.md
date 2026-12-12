@@ -13,6 +13,7 @@ Status: Current
 | WebSocket intercept | Wrap the page socket, forward candle frames | `chrome-extension/inject.js` |
 | Local forwarder | Validate the sender, forward to the receiver, reconnect and queue | `chrome-extension/content.js` |
 | Receiver | Validate the envelope, stamp `received_at`, buffer per `active_id`, call the sink | `components/receiver.py` |
+| Asset registry | Resolve `active_id` ↔ name; never guess | `engines/market/assets.py`, `asset_names.json` |
 | Asset discovery | Print observed `active_id` identities | `runner.py asset-discover` |
 | Tick normalization | Payload → `TickData`; reject bad price, wrong id, missing time | `engines/market/ticks.py` |
 | Feed | Bounded async queue between the receiver sink and the consumer | `engines/market/feed.py` |

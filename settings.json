@@ -3,7 +3,7 @@
   "mode": "paper",
   "asset": {
     "active_id": null,
-    "pocket_asset": "BTCUSD_otc",
+    "symbol": "BTCUSD_otc",
     "display_name": "BTC/USD OTC"
   },
   "signal": {
@@ -27,7 +27,7 @@
     "chain_root": "data/event_memory",
     "model_root": "data/signal_models",
     "manifest_root": "data/models",
-    "history_root": "data/history",
+    "history_root": "data/history/assets",
     "datasets_root": "data/event_datasets"
   },
   "telemetry": {

@@ -26,15 +26,14 @@ The dataset store fixes those without changing the receiver. It is written by `t
 ## Layout
 
 ```text
-data/history/
+data/history/assets/
 └── BTCUSD_otc/
-    └── 2026-12-12/
-        ├── part-0000.csv
-        ├── part-0001.csv
-        └── MANIFEST.json
+    ├── 2026-12-12/
+    │   └── part-0000.csv
+    └── BTCUSD_otc_20261201T000000Z_20261208T000000Z_ticks.csv
 ```
 
-One `history` folder. Provenance is a **column**, not a folder: live ticks and any future broker-sourced rows share the layout and stay distinguishable.
+One `history` tree. Provenance is a **column**, not a folder: live ticks and broker-sourced rows share the layout and stay distinguishable.
 
 `data/event_datasets/` holds derived training frames (columnar). It is written later by the export/training tool, never by the recorder.
 

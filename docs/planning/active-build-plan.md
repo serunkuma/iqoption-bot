@@ -48,6 +48,23 @@ Paper trading is parked, so collection runs through its own tool.
 
 **Still open:** a first real capture session of meaningful length, and a decision on when to stop collecting.
 
+### Broker history fetch (scaffolding done, frame pending)
+
+Date-range fetching is implemented end to end except for the wire frame.
+
+| Item | State |
+|---|---|
+| `resolve_range`: `--start/--end/--hours/--days`, `--max-days` | done |
+| Session window: `--weekdays`, `--time-window` UTC | done |
+| Pagination, pacing, timeout, max pages, anchor guard | done |
+| Checkpoint, resume, coverage, merge, split by day | done |
+| Storage under `data/history/assets/{asset}/` | done |
+| `fetch`, `probe`, `status`, `merge`, `split` commands | done |
+| `--dry-run` request plan | done |
+| **Wire request frame** | **pending discovery** |
+
+`fetch` and `probe` fail closed until `review` identifies the frame; they never invent one.
+
 ---
 
 ## Phase 2 — Dataset export (next)

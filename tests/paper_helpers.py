@@ -23,7 +23,7 @@ def write_settings(
         "mode": "paper",
         "asset": {
             "active_id": active_id,
-            "pocket_asset": "BTCUSD_otc",
+            "symbol": "BTCUSD_otc",
             "display_name": "BTC/USD OTC",
         },
         "signal": {"calibration_path": calibration_path},

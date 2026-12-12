@@ -21,7 +21,7 @@ class SettingsError(ValueError):
 @dataclass(frozen=True)
 class AssetSettings:
     active_id: Optional[Any]
-    pocket_asset: str
+    symbol: str
     display_name: str = ""
 
 
@@ -80,11 +80,8 @@ class Settings:
         return path if path.is_absolute() else self.repo_root / path
 
     def validate_for_paper(self) -> None:
-        if self.asset.active_id is None:
-            raise SettingsError(
-                "asset.active_id is not set; run `python runner.py asset-discover` "
-                "and pin the BTCUSD_otc active_id"
-            )
+        if not self.asset.symbol:
+            raise SettingsError("asset.symbol is required")
         if self.execution.payout is None:
             raise SettingsError(
                 "execution.payout is required for paper settlement; set the "
@@ -153,9 +150,11 @@ def load_settings(
         raise SettingsError("settings.mode must be 'paper' in this slice")
 
     asset_raw = _mapping(payload.get("asset"), "asset")
-    pocket_asset = str(asset_raw.get("pocket_asset", "")).strip()
-    if not pocket_asset:
-        raise SettingsError("asset.pocket_asset is required")
+    symbol = str(
+        asset_raw.get("symbol", asset_raw.get("pocket_asset", ""))
+    ).strip()
+    if not symbol:
+        raise SettingsError("asset.symbol is required")
     active_id = asset_raw.get("active_id")
     if active_id is not None and not isinstance(active_id, (str, int)):
         raise SettingsError("asset.active_id must be a string, integer, or null")
@@ -222,7 +221,7 @@ def load_settings(
         mode=mode,
         asset=AssetSettings(
             active_id=active_id,
-            pocket_asset=pocket_asset,
+            symbol=symbol,
             display_name=str(asset_raw.get("display_name", "")),
         ),
         signal=SignalSettings(
@@ -243,7 +242,7 @@ def load_settings(
             chain_root=storage_path("chain_root"),
             model_root=storage_path("model_root"),
             manifest_root=storage_path("manifest_root"),
-            history_root=storage_path("history_root", "data/history"),
+            history_root=storage_path("history_root", "data/history/assets"),
             datasets_root=storage_path("datasets_root", "data/event_datasets"),
         ),
         telemetry=TelemetrySettings(heartbeat_seconds=heartbeat),

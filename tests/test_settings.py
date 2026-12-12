@@ -30,13 +30,13 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(calibration, settings.signal.calibration_path)
         json.dumps(settings.to_dict())
 
-    def test_validate_requires_active_id_and_payout(self) -> None:
+    def test_validate_allows_a_null_active_id_but_requires_payout(self) -> None:
         calibration = self.root / "config" / "test_event.json"
         calibration.parent.mkdir(parents=True)
         calibration.write_text("{}\n", encoding="utf-8")
+        # Identity is the asset symbol; the active_id resolves from the registry.
         settings = write_settings(self.root, active_id=None)
-        with self.assertRaises(SettingsError):
-            settings.validate_for_paper()
+        settings.validate_for_paper()
         settings = write_settings(self.root, payout=None)
         with self.assertRaises(SettingsError):
             settings.validate_for_paper()

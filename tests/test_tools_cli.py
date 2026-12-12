@@ -9,11 +9,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from engines.market.assets import AssetInfo, AssetRegistry
 from engines.storage.dataset import DatasetWriter
 from settings import SettingsError
 from tools import __main__ as hub
 from tools.history_data import cli as history_cli
-from tools.history_data.models import resolve_active_id
+from tools.history_data.models import resolve_expected_active_id
 
 
 class ToolsHubTest(unittest.TestCase):
@@ -59,7 +60,7 @@ class HistoryCliTest(unittest.TestCase):
                     "mode": "paper",
                     "asset": {
                         "active_id": 76,
-                        "pocket_asset": "BTCUSD_otc",
+                        "symbol": "BTCUSD_otc",
                         "display_name": "BTC/USD OTC",
                     },
                     "signal": {"calibration_path": "config/event_driven.btcusd.paper.json"},
@@ -134,23 +135,41 @@ class ActiveIdResolutionTest(unittest.TestCase):
         class Fake:
             class asset:
                 active_id = 76
+                symbol = "BTCUSD_otc"
 
-        self.assertEqual("99", resolve_active_id(Fake(), "99"))  # type: ignore[arg-type]
+        self.assertEqual(
+            "99", resolve_expected_active_id(Fake(), "99")  # type: ignore[arg-type]
+        )
 
     def test_settings_value_is_used(self) -> None:
         class Fake:
             class asset:
                 active_id = 76
+                symbol = "BTCUSD_otc"
 
-        self.assertEqual("76", resolve_active_id(Fake(), None))  # type: ignore[arg-type]
+        self.assertEqual(
+            "76", resolve_expected_active_id(Fake(), None)  # type: ignore[arg-type]
+        )
 
-    def test_missing_value_raises(self) -> None:
+    def test_registry_supplies_the_id_when_settings_is_null(self) -> None:
         class Fake:
             class asset:
                 active_id = None
+                symbol = "BTCUSD_otc"
 
-        with self.assertRaises(SettingsError):
-            resolve_active_id(Fake(), None)  # type: ignore[arg-type]
+        registry = AssetRegistry([AssetInfo(active_id="76", name="BTCUSD_otc")])
+        self.assertEqual(
+            "76",
+            resolve_expected_active_id(Fake(), None, registry),  # type: ignore[arg-type]
+        )
+
+    def test_unresolved_returns_none(self) -> None:
+        class Fake:
+            class asset:
+                active_id = None
+                symbol = "BTCUSD_otc"
+
+        self.assertIsNone(resolve_expected_active_id(Fake(), None))  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

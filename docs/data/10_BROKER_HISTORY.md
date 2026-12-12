@@ -41,20 +41,62 @@ Until these are answered, no client method is written.
 
 ---
 
-## Probe Outputs
+## How Discovery Runs
+
+Two paths, used together:
+
+| Path | What it gives |
+|---|---|
+| **Extension capture** (`inject.js` → `listen`) | Every frame, both directions, from `document_start` |
+| **Selenium + CDP** (later) | Annotated cross-check tied to network metadata |
+
+Selenium's CDP passthrough can only *call* commands; `Network.webSocketFrameSent` and `FrameReceived` are **events**, so they need a raw CDP socket. The extension gives the same evidence with less machinery, which is why it goes first.
+
+### Operator session
 
 ```powershell
-.\.venv\Scripts\python.exe -m iqoption_api.probe history --active-id <id> --variants all --out data\probe\
+# 1. record every frame the page sends and receives
+.\.venv\Scripts\python.exe -m tools history_data listen
+
+# 2. one action at a time, marked before you act
+.\.venv\Scripts\python.exe -m tools history_data mark page_load
+.\.venv\Scripts\python.exe -m tools history_data mark scroll_1
+.\.venv\Scripts\python.exe -m tools history_data mark scroll_2
+
+# 3. Ctrl+C, then find the history request
+.\.venv\Scripts\python.exe -m tools history_data review --write
 ```
+
+**Scrolling the chart backwards *is* the discovery method.** Each drag makes the page send its own history request; the capture records the request and the bars that come back. Scroll two or three times — enough to see how `to` / `count` change between requests, not the whole history.
+
+| Before a marker | After a marker |
+|---|---|
+| page loaded | nothing until the next mark |
+| asset switched | |
+| chart dragged left once | |
+
+Markers are what make the diff readable. Without them a capture is unlabelled noise.
+
+---
+
+## Probe Outputs
 
 | Output | Content |
 |---|---|
-| `data/probe/history_*.jsonl` | raw request/response pairs |
-| `tests/fixtures/iq_frames/history/*.jsonl` | pinned samples |
+| `data/capture/{session}/frames.jsonl` | every frame, direction, browser and receive timestamps |
+| `data/capture/{session}/review.md` | window table, scored history candidates, sample bodies |
+| `tests/fixtures/iq_frames/history/*.jsonl` | scrubbed, pinned samples |
 | `tests/fixtures/iq_frames/history/MANIFEST.json` | sha256 per fixture |
-| `data/probe/verdict.md` | what worked, what failed, and why |
 
-This document is updated from `verdict.md` **only after** capture, with each fact citing the fixture hash that proves it. That convention mirrors `tools/pocket_sync.json`, which already pins source hashes.
+Captures stay in gitignored `data/capture/`; only scrubbed frames become fixtures. Credentials are replaced with `<ssid>` before pinning.
+
+`review` scores outgoing frames without assuming the protocol: it unwraps the broker's `sendMessage` envelope, looks for a body containing `active_id` plus any of `to` / `count` / `size` / `from`, and lists the incoming frame names seen in the same window.
+
+### Direct probe
+
+`history_data probe` connects straight to the broker with the local `ssid` and prints the handshake. It exists to answer two questions before client code is written: is the token valid, and what do the initial payloads look like.
+
+It also settles a known unknown: whether a second authenticated socket evicts the browser session. If it does, the extension transport becomes the default and the direct path is limited to offline work.
 
 ---
 
@@ -68,14 +110,39 @@ _None yet. Populate only from captured fixtures._
 
 ---
 
-## Client Behaviour (planned, shape only)
+## Client Behaviour
 
-- Paginate backwards on `to` + `count`; stop at the requested count or the broker floor.
-- Drop the forming bar.
-- Dedupe by bar start.
-- Cache Parquet under `data/broker_history/{asset}/{size}.parquet`, keyed by day.
-- Token-bucket rate limit; a `--dry-run` prints the request plan before sending.
-- Retry is allowed (at-least-once); duplicates are removed by dedupe.
+The fetch layer is implemented; only the wire frame is pending.
+
+```powershell
+history_data fetch --days 30 --weekdays mon-fri --time-window 07:00-18:00
+history_data fetch --start 2026-12-01 --end 2026-12-08 --resume --merge
+history_data fetch --days 7 --dry-run
+history_data probe --days 1,7,30
+```
+
+| Concern | Behaviour |
+|---|---|
+| Range | `--start/--end`, `--hours`, or `--days`; `--end` clamps to now; `--max-days` guards runaway ranges |
+| Session filter | `--weekdays` and `--time-window` (UTC) skip chunks outside the window and drop rows inside it |
+| Paging | walks backward from `end` until the anchor passes `start`; stops on empty, on refusal, or at `--max-pages` |
+| Throttling | `--pace-seconds` between pages, `--timeout` per page |
+| Resume | `checkpoint.json` records `last_successful_anchor`, so a re-run is a no-op for covered time |
+| Dedupe | by `(timestamp, price)` |
+| Failure | a page error is recorded and the range is marked `partial`; nothing is invented |
+| Output | one CSV per range, plus a session manifest and a checkpoint |
+
+### One open dependency
+
+`fetch` and `probe` require the broker's history request frame, which is not discovered yet. They fail closed with an explanatory message rather than inventing a frame. `--dry-run` works regardless.
+
+The pagination contract is deliberately narrow so the wire adapter is small:
+
+```python
+async def page(asset, *, end_ts, page_index, page_size) -> tuple[list[Tick], bool]
+```
+
+Everything above it — ranges, filters, pacing, checkpointing, dedupe, merge, split — is implemented and tested against a fake source.
 
 ---
 

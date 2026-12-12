@@ -30,7 +30,7 @@ class EventSignalRuntime:
     ) -> None:
         self.settings = settings
         self.calibration = calibration
-        self.asset = settings.asset.pocket_asset
+        self.asset = settings.asset.symbol
         self._candidate_ledger = candidate_ledger
         self._last_tick_time: Optional[float] = None
         self._stale_ticks = 0

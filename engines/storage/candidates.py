@@ -18,5 +18,5 @@ def build_candidate_ledger(
         run_id=run_id,
         root=settings.storage.ledger_root,
         settings_hash=settings_hash,
-        assets=[settings.asset.pocket_asset],
+        assets=[settings.asset.symbol],
     )

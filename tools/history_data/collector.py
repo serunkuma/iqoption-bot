@@ -13,6 +13,7 @@ from collections import Counter
 from typing import Any, Mapping, Optional
 
 from components import receiver
+from engines.market.assets import AssetRegistry, default_registry_path
 from engines.market.ticks import TickRejected, normalize_tick
 from engines.storage.dataset import DatasetWriter
 
@@ -28,11 +29,13 @@ class TickRecorder:
         self,
         writer: DatasetWriter,
         *,
-        asset: str,
-        expected_active_id: Any,
+        symbol: str,
+        registry: AssetRegistry,
+        expected_active_id: Optional[Any] = None,
     ) -> None:
         self.writer = writer
-        self.asset = asset
+        self.symbol = symbol
+        self.registry = registry
         self.expected_active_id = expected_active_id
         self.sequence = 0
         self.previous_price = 0.0
@@ -49,8 +52,9 @@ class TickRecorder:
             tick = normalize_tick(
                 active_id,
                 payload,
+                registry=self.registry,
+                symbol=self.symbol,
                 expected_active_id=self.expected_active_id,
-                pocket_asset=self.asset,
                 sequence=self.sequence,
                 previous_price=self.previous_price,
             )
@@ -89,21 +93,24 @@ async def _status_loop(
 async def run_capture(
     config: CaptureConfig,
     *,
+    registry: Optional[AssetRegistry] = None,
     stop: Optional[asyncio.Event] = None,
 ) -> Counter[str]:
     """Run the receiver and persist ticks until ``stop`` or cancellation."""
 
+    registry = registry or AssetRegistry.load(default_registry_path(config.settings.repo_root))
     writer = DatasetWriter(
         root=config.history_root,
-        asset=config.asset,
+        asset=config.symbol,
         run_id=config.run_id,
         flush_rows=config.flush_rows,
         flush_seconds=config.flush_seconds,
     )
     recorder = TickRecorder(
         writer,
-        asset=config.asset,
-        expected_active_id=config.active_id,
+        symbol=config.symbol,
+        registry=registry,
+        expected_active_id=config.expected_active_id,
     )
 
     receiver_logger = logging.getLogger("iqoption_receiver")

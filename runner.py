@@ -25,6 +25,7 @@ from typing import Any, Iterable, Mapping, Optional
 
 from components import receiver
 from engines.execution.paper import PaperExecutionEngine
+from engines.market.assets import AssetRegistry, default_registry_path
 from engines.market.feed import ReceiverFeed
 from engines.market.ticks import TickRejected, normalize_tick
 from engines.signal.calibration import resolve_calibration
@@ -109,7 +110,7 @@ def _run_metadata(
         "started_at": _iso_now(),
         "asset": {
             "active_id": settings.asset.active_id,
-            "pocket_asset": settings.asset.pocket_asset,
+            "symbol": settings.asset.symbol,
             "display_name": settings.asset.display_name,
         },
         "settings": settings.to_dict(),
@@ -154,7 +155,7 @@ def _heartbeat_payload(
         "run_id": run_id,
         "status": status,
         "mode": settings.mode,
-        "asset": settings.asset.pocket_asset,
+        "asset": settings.asset.symbol,
         "active_id": settings.asset.active_id,
         "ticks": counters.get("ticks", 0),
         "signals": counters.get("signals", 0),
@@ -275,7 +276,7 @@ async def _run_paper_async(
     settings.validate_for_paper()
     calibration = resolve_calibration(settings)
     package = resolve_trained_package(settings, calibration)
-    run_id = _new_run_id(settings.asset.pocket_asset)
+    run_id = _new_run_id(settings.asset.symbol)
     run_store = RunStore(settings.storage.run_root, run_id)
     settings_hash = settings.settings_hash()
     journals = RunJournals(run_store.run_dir, include_ticks=include_ticks)
@@ -309,7 +310,7 @@ async def _run_paper_async(
     LOGGER.info(
         "[START] run=%s asset=%s package=%s calibration=%s",
         run_id,
-        settings.asset.pocket_asset,
+        settings.asset.symbol,
         package.version,
         settings.signal.calibration_path,
     )
@@ -403,7 +404,7 @@ def _run_check(settings: Settings) -> int:
     settings.validate_for_paper()
     calibration = resolve_calibration(settings)
     package = resolve_trained_package(settings, calibration)
-    asset = settings.asset.pocket_asset
+    asset = settings.asset.symbol
     print(
         "paper check ok: "
         f"asset={asset} active_id={settings.asset.active_id} "
@@ -497,7 +498,7 @@ def _run_replay(
     settings = replace(settings, storage=storage)
     calibration = resolve_calibration(settings)
     package = resolve_trained_package(settings, calibration)
-    run_id = _new_run_id(settings.asset.pocket_asset, prefix="replay")
+    run_id = _new_run_id(settings.asset.symbol, prefix="replay")
     run_store = RunStore(settings.storage.run_root, run_id)
     journals = RunJournals(run_store.run_dir, include_ticks=True)
     ledger = build_candidate_ledger(
@@ -527,6 +528,7 @@ def _run_replay(
     counters = Counter()
     previous_price = 0.0
     last_tick_time: Optional[float] = None
+    registry = AssetRegistry.load(default_registry_path(settings.repo_root))
     with input_path.open("r", encoding="utf-8") as source:
         for line in source:
             line = line.strip()
@@ -539,8 +541,9 @@ def _run_replay(
                 tick = normalize_tick(
                     active_id,
                     payload,
+                    registry=registry,
+                    symbol=settings.asset.symbol,
                     expected_active_id=settings.asset.active_id,
-                    pocket_asset=settings.asset.pocket_asset,
                     sequence=counters["received"],
                     previous_price=previous_price,
                 )

@@ -63,17 +63,33 @@ def set_tick_sink(sink: Callable[[Any, dict[str, Any]], None] | None) -> None:
 
 
 def load_asset_names(path: Path = ASSET_NAMES_PATH) -> dict[str, str]:
+    """Load the ``active_id`` → name map.
+
+    Two shapes are accepted so the registry can grow without breaking the
+    receiver: a plain string value is the name, and an object value carries
+    ``name`` plus optional metadata.
+    """
+
     with path.open(encoding="utf-8") as file:
         names = json.load(file)
 
-    if not isinstance(names, dict) or any(
-        not isinstance(active_id, str)
-        or not isinstance(name, str)
-        or not name.strip()
-        for active_id, name in names.items()
-    ):
-        raise ValueError(f"{path} must contain a JSON object of active_id-to-name strings.")
-    return names
+    if not isinstance(names, dict):
+        raise ValueError(f"{path} must contain a JSON object of active_id entries.")
+
+    resolved: dict[str, str] = {}
+    for active_id, value in names.items():
+        if not isinstance(active_id, str) or not active_id.strip():
+            raise ValueError(f"{path} contains an invalid active_id key: {active_id!r}")
+        if isinstance(value, str):
+            name = value
+        elif isinstance(value, dict):
+            name = value.get("name", "")
+        else:
+            raise ValueError(f"{path} entry {active_id!r} must be a string or object")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"{path} entry {active_id!r} has no usable name")
+        resolved[active_id] = name
+    return resolved
 
 
 def format_asset_identity(

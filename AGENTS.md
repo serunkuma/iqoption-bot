@@ -72,12 +72,13 @@ iqoption-bot/
 ├── runner.py                       # paper | check | asset-discover | replay
 ├── settings.py                     # Typed settings loader
 ├── settings.json                   # Asset, signal, receiver, execution, storage, telemetry
+├── asset_names.json                # Generated asset registry: active_id -> name + metadata
 ├── config/
 │   └── event_driven.btcusd.paper.json   # Event calibration overlay
 ├── pocket_core/                    # Vendored Data + Signal engine snapshot (generated; do not edit)
 ├── iqoption_api/                   # Planned: broker history + trade execution (see docs/system/19)
 ├── engines/
-│   ├── market/                     # Receiver -> TickData feed
+│   ├── market/                     # Asset registry, receiver -> TickData feed
 │   ├── signal/                     # Calibration, package preflight, event runtime
 │   ├── execution/                  # Execution protocol, paper engine, settlement
 │   ├── risk/                       # Fixed stake
@@ -130,9 +131,24 @@ Paper trading is on hold until an IQ-trained artifact exists. Tick capture runs 
 
 # Rows, span, parts, and dedupe counters
 .\.venv\Scripts\python.exe -m tools history_data status
+
+# Reverse engineering: record every browser frame, label actions, review
+.\.venv\Scripts\python.exe -m tools history_data listen
+.\.venv\Scripts\python.exe -m tools history_data mark "page_load"
+.\.venv\Scripts\python.exe -m tools history_data review --write
+.\.venv\Scripts\python.exe -m tools history_data assets --write
+.\.venv\Scripts\python.exe -m tools history_data handshake
+
+# Broker history ranges (needs the discovered frame), plus inspection
+.\.venv\Scripts\python.exe -m tools history_data fetch --days 30 --dry-run
+.\.venv\Scripts\python.exe -m tools history_data status
 ```
 
-Only one process may own the receiver port (`8765`) at a time.
+Broker `fetch` and `probe` fail closed until the history request frame is discovered from a capture. `--dry-run` always works.
+
+Only one process may own the receiver port (`8765`) at a time. The capture listener uses `8766`, so discovery and capture never fight over the paper lane.
+
+The ssid comes from `IQ_SSID` or the gitignored `ssid.env`; it is never logged or committed.
 
 ### Paper lane (on hold)
 
@@ -199,8 +215,8 @@ There is no root-level `engines/` package collision: the vendored engine is name
 |---------|-----|---------|
 | — | `schema_version` | Settings schema version |
 | — | `mode` | Must be `paper` in this slice |
-| `asset` | `active_id` | IQ `active_id`; discover and pin before paper mode |
-| `asset` | `pocket_asset` | Asset label handed to the vendored engine, e.g. `BTCUSD_otc` |
+| `asset` | `active_id` | Optional override; resolved from the asset registry when null |
+| `asset` | `symbol` | **Primary identity**, e.g. `BTCUSD_otc` |
 | `asset` | `display_name` | Human-readable label |
 | `signal` | `calibration_path` | Event calibration overlay |
 | `receiver` | `host`, `port` | Receiver bind address and port |
@@ -214,7 +230,7 @@ There is no root-level `engines/` package collision: the vendored engine is name
 
 Receiver host and port may be overridden per run; other receiver constants stay in `components/receiver.py`.
 
-`asset.pocket_asset` is the asset label, not a Pocket Auto value. It is scheduled to be renamed to `asset.symbol`; the **value** (`BTCUSD_otc`) must not change because emitter manifests reference it.
+The symbol is the identity; `active_id` is a wire detail. The registry at `asset_names.json` is generated from a captured instrument catalogue by `tools history_data assets --write`, and `AssetRegistry` resolves id ↔ name at runtime. A frame whose id does not resolve to the configured symbol is rejected, never silently attributed to it.
 
 ---
 
@@ -257,6 +273,7 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 | 2026-12-12 | Training corpus is IQ-collected ticks; broker history is context only | Tick-profile features exist only in the tick stream; training on candles would discard them |
 | 2026-12-12 | Trade Blitz only, demo first | Fixed one-minute expiry removes horizon selection and bounds the first live experiment |
 | 2026-12-12 | History and execution live in a private `iqoption_api/` package | One boundary for broker protocol; the bot keeps risk and selection |
+| 2026-12-12 | Asset name is the identity; `active_id` is resolved from a captured catalogue | Ids are re-listed by the broker and unreadable; every other layer already keys on the name |
 
 ### Known Limitations
 
@@ -358,6 +375,8 @@ Deleted 2026-12-12: the orphaned `config/default.toml` and 16 dead test modules 
 | 2026-12-12 | Added the paper lane: typed settings, IQ market/signal/storage/telemetry engines, paper execution | Implementation agent |
 | 2026-12-12 | Corrected the documentation set: IQ Option Bot is not Pocket Auto v3; IQ owns its data, dataset, and models; Blitz-only direction; `iqoption_api` boundary; removed stale deleted-code references | Documentation agent |
 | 2026-12-12 | Flattened the package layout to root-level `settings.py` and `engines/`; added the `tools` CLI hub and `tools/history_data` CSV recorder; added the dataset store; deleted dead `engine.*` tests and the orphaned TOML config | Implementation agent |
+| 2026-12-12 | Added the `iqoption_api` session boundary, browser frame capture (both directions), and date-range broker history with session-window filters, checkpoints, merge, and split | Implementation agent |
+| 2026-12-12 | Made the asset name the identity: `asset.symbol`, a generated `asset_names.json` registry, name-based tick filtering, and `history_data assets` extraction | Implementation agent |
 
 ---
 

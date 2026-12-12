@@ -32,7 +32,7 @@ def resolve_calibration(settings: Settings) -> EventDrivenCalibration:
         trained_manifest=str(manifest_path),
         chain=chain,
     )
-    asset = settings.asset.pocket_asset
+    asset = settings.asset.symbol
     calibration.min_tick_size(asset)
     calibration.pip_size(asset)
     return calibration

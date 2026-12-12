@@ -7,6 +7,7 @@ from collections import Counter
 from typing import Any, Mapping, Optional
 
 from components import receiver
+from engines.market.assets import AssetRegistry, default_registry_path
 from engines.market.ticks import TickRejected, normalize_tick
 from settings import Settings
 from pocket_core.contracts import TickData
@@ -15,8 +16,17 @@ from pocket_core.contracts import TickData
 class ReceiverFeed:
     """Receive raw frames, filter the configured instrument, and emit ticks."""
 
-    def __init__(self, settings: Settings, *, max_queue: int = 4096) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        registry: Optional[AssetRegistry] = None,
+        max_queue: int = 4096,
+    ) -> None:
         self.settings = settings
+        self.registry = registry or AssetRegistry.load(
+            default_registry_path(settings.repo_root)
+        )
         self._queue: asyncio.Queue[tuple[Any, Mapping[str, Any]]] = asyncio.Queue(
             maxsize=max_queue
         )
@@ -61,8 +71,9 @@ class ReceiverFeed:
             tick = normalize_tick(
                 active_id,
                 payload,
+                registry=self.registry,
+                symbol=self.settings.asset.symbol,
                 expected_active_id=self.settings.asset.active_id,
-                pocket_asset=self.settings.asset.pocket_asset,
                 sequence=self._sequence,
                 previous_price=self._previous_price,
             )

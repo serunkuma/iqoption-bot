@@ -27,7 +27,7 @@ Status: Current
 
 - [Data guide](data/README.md) — What belongs in this category
 - [Tick Stream Contract](data/01_TICK_STREAM.md) — Tick envelope, fields, buffering, `received_at`, event semantics
-- [Asset Identities](data/02_ASSET_IDENTITIES.md) — `active_id`, `asset_names.json`, configured metadata
+- [Asset Identities](data/02_ASSET_IDENTITIES.md) — Name-first identity, the generated registry, and `active_id` resolution
 - [1-Minute Candle Aggregation](data/03_CANDLE_AGGREGATION.md) — Whole-minute bucketing and forming bars
 - [TPO and Value Area](data/04_TPO_VALUE_AREA.md) — POC/VAH/VAL rules and worked example
 - [Labels, Payouts, and EV](data/06_LABELS_PAYOUTS_AND_EV.md) — Blitz expiry labels, breakeven, payout arithmetic
