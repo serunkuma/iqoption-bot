@@ -62,6 +62,7 @@ Planned: domain primitives, market-data bridge rationale, trading philosophy, op
 - [Reports and Diagnostics](system/15_REPORTS_AND_DIAGNOSTICS.md) — Command output and report fields
 - [Streaming Runtime and Store](system/16_STREAMING_RUNTIME_AND_STORE.md) — Live ingestion, persistence, candle-close inference, paper decisions, and replay
 - [Pocket Core Sync](system/17_POCKET_CORE_SYNC.md) — Vendored Pocket snapshot, allowlist, import rewrite, conflict policy, and sync commands
+- [Paper Runtime and Engines](system/18_PAPER_RUNTIME_AND_ENGINES.md) — Paper lane, IQ engines, trained package, warmup, settlement, and storage
 
 **Use when:** You need to implement, operate, or debug the system.
 

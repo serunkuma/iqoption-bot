@@ -2,9 +2,28 @@
 
 Status: Planning
 
-> **Rebuild in progress:** The previous root `runner.py` and singular `engine/` implementation have been removed from the working tree. Do not follow commands in this legacy runbook until the new tick runtime is implemented. See the [tick-runtime rebuild plan](docs/planning/tick-runtime-rebuild.md).
+> **Rebuild in progress:** The previous root `runner.py` and singular `engine/` implementation have been removed from the working tree. The first paper lane is implemented through the new `runner.py` and `iqoption_bot/engines/`. The commands below the paper section are legacy and must not be followed until rewritten.
 
-> **Legacy scope:** The commands below describe the former capture, offline build/train/backtest, and candle-close paper runtime. The first replacement slice is signal-only and does not place orders.
+> **Legacy scope:** The legacy commands describe the former capture, offline build/train/backtest, and candle-close paper runtime. They do not place orders.
+
+---
+
+## Paper Lane (Current)
+
+1. Confirm `tools/sync_pocket.py --check --models` is current.
+2. Run `runner.py asset-discover`, then set `asset.active_id` and `execution.payout` in `settings.json`.
+3. Run `runner.py check`.
+4. Start `runner.py paper` and confirm the heartbeat reaches `market_ready`.
+5. Stop with Ctrl+C; inspect `data/runs/{run_id}/` and the package `sessions/` archive.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.sync_pocket --source C:\Users\sirer\Documents\GitHub\pocket-auto-v3 --check --models
+.\.venv\Scripts\python.exe runner.py asset-discover
+.\.venv\Scripts\python.exe runner.py check
+.\.venv\Scripts\python.exe runner.py paper
+```
+
+Paper mode uses one open trade, a fixed stake, local-tick settlement, and no martingale. It never places a broker order. See [Paper Runtime and Engines](docs/system/18_PAPER_RUNTIME_AND_ENGINES.md).
 
 ---
 

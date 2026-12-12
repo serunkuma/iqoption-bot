@@ -1,0 +1,68 @@
+"""Settings validation tests."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from iqoption_bot.settings import SettingsError, load_settings
+from tests.paper_helpers import write_settings
+
+
+class SettingsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_loads_and_resolves_paths(self) -> None:
+        calibration = self.root / "config" / "test_event.json"
+        calibration.parent.mkdir(parents=True)
+        calibration.write_text("{}\n", encoding="utf-8")
+        settings = write_settings(self.root)
+        self.assertEqual("paper", settings.mode)
+        self.assertEqual(1, settings.asset.active_id)
+        self.assertEqual(self.root / "data/runs", settings.storage.run_root)
+        self.assertEqual(calibration, settings.signal.calibration_path)
+        json.dumps(settings.to_dict())
+
+    def test_validate_requires_active_id_and_payout(self) -> None:
+        calibration = self.root / "config" / "test_event.json"
+        calibration.parent.mkdir(parents=True)
+        calibration.write_text("{}\n", encoding="utf-8")
+        settings = write_settings(self.root, active_id=None)
+        with self.assertRaises(SettingsError):
+            settings.validate_for_paper()
+        settings = write_settings(self.root, payout=None)
+        with self.assertRaises(SettingsError):
+            settings.validate_for_paper()
+
+    def test_rejects_invalid_values(self) -> None:
+        with self.assertRaises(SettingsError):
+            write_settings(self.root, mode="live")
+        with self.assertRaises(SettingsError):
+            write_settings(self.root, execution={"stake": 0})
+        with self.assertRaises(SettingsError):
+            write_settings(self.root, execution={"payout": 0})
+        with self.assertRaises(SettingsError):
+            write_settings(self.root, execution={"max_open_trades": 2})
+        with self.assertRaises(SettingsError):
+            write_settings(self.root, receiver={"port": 0})
+
+    def test_missing_settings_file_fails(self) -> None:
+        with self.assertRaises(SettingsError):
+            load_settings(self.root / "missing.json", repo_root=self.root)
+
+    def test_invalid_schema_fails(self) -> None:
+        path = self.root / "bad.json"
+        path.write_text(json.dumps({"schema_version": 2}) + "\n", encoding="utf-8")
+        with self.assertRaises(SettingsError):
+            load_settings(path, repo_root=self.root)
+
+
+if __name__ == "__main__":
+    unittest.main()

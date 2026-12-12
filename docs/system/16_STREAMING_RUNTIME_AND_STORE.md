@@ -1,6 +1,8 @@
 # Streaming Runtime and Store
 
-Status: Current
+Status: Historical
+
+> Historical. The current paper lane is documented in [Paper Runtime and Engines](18_PAPER_RUNTIME_AND_ENGINES.md). This page describes the removed candle-close stream runtime and is kept for reference only.
 
 > `runner.py serve` streams accepted price updates into an hourly-partitioned Parquet store. The runtime can make candle-close paper decisions when a compatible model artifact is provided. It does not place broker orders.
 

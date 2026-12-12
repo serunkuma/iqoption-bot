@@ -24,10 +24,10 @@ Status: Planning
 - Preserve both raw receiver ticks and the normalized Pocket Auto-native training export so the native dataset can be regenerated if its schema changes.
 - Keep collected raw and normalized data until explicitly reviewed and deleted; do not apply automatic retention or cleanup in the first collector.
 - Use the Chrome extension and its two-way local communication with IQ scripts as the eventual execution boundary; the extension reports acknowledgements and broker results.
-- After signal-only verification, the first order-capable mode is demo-account execution through the extension. Live execution remains a separate, later gate.
+- After paper verification, the first order-capable mode is demo-account execution through the extension. Live execution remains a separate, later gate.
 - Require both IQ's explicit demo mode and extension-reported demo-account status before sending an order; unknown or live account status keeps execution disabled.
 - Use a fixed IQ-owned demo stake with a hard configured maximum for the first order-capable phase; do not couple initial placement to Pocket Auto risk or martingale sizing.
-- Require explicit valid demo-stake and maximum values (`0 < stake <= maximum`); missing or invalid values keep execution signal-only.
+- Require explicit valid demo-stake and maximum values (`0 < stake <= maximum`); missing or invalid values keep execution paper/local.
 - In the demo-only order-capable phase, submit valid signals automatically once all configured safety guards pass; do not add a per-order human confirmation step.
 - Allow at most one outstanding order per instrument; block new orders while a prior order is pending or unresolved.
 - Keep extension progress distinct: a receipt acknowledgement confirms command delivery only; separate correlated order-state events and a later settlement result report execution and outcome.
@@ -41,9 +41,9 @@ The old phases are not marked as completed IQ work merely because Pocket Auto pr
 | Old planning area | Disposition | Remaining IQ-owned work |
 |---|---|---|
 | Phase 1 — tick capture | Historical; the browser extension and receiver already provide the tick stream | Build the IQ-specific collector, native-format export, and operational controls |
-| Phase 2 — candles and AMT | Historical; do not rebuild this analytical stack in IQ | Feed IQ ticks into Pocket Auto's event-driven engine and export compatible training data |
-| Phase 3 — ML training and validation | Historical; model training stays in Pocket Auto 3 | Document the end-to-end train/export/import workflow; validate artifact compatibility in IQ |
-| Phase 4 — candle-close ML execution | Historical; superseded by the event-engine and extension-execution design | Build IQ-owned extension commands, acknowledgements, and broker-result resolution |
+| Phase 2 — candles and AMT | Historical; do not rebuild this analytical stack in IQ | Implemented: feed IQ ticks into the vendored `DataEngine` + `TriggerEngine`; paper execution and local-tick settlement are in the paper slice |
+| Phase 3 — ML training and validation | Historical; model training stays in Pocket Auto 3 | Model package sync/import and a paper-only manifest are implemented; live promotion and retraining remain Pocket-side |
+| Phase 4 — candle-close ML execution | Historical; superseded by the event-engine and paper-execution design | Implemented for paper; IQ-owned extension order commands, acknowledgements, and broker-result resolution remain future work |
 
 ## Package Boundary
 
@@ -105,18 +105,19 @@ The tree is provisional: create only modules needed by an implementation phase. 
 
 ```text
 Chrome extension
-  → components.receiver
-  → IQ tick normalization and sequence preservation
-  → Pocket Auto DataEngine.on_tick
-  → Pocket Auto RuntimeState update
-  → Pocket Auto ModelRunner.process_tick
-  → compatible arbitration / timing / risk pipeline
-  → IQ signal record and log
+  → components.receiver (received_at)
+  → IQ tick normalization and active_id filter
+  → pocket_core DataEngine.on_tick → MarketSnapshot
+  → pocket_core RuntimeState + CandidateLedger.on_tick
+  → TriggerEngine.update_from_context
+  → TriggerEngine.generate_signal
+  → IQ paper execution: one trade, fixed stake, local-tick settlement
+  → IQ run journals, status heartbeat, session archive
   → [later phase] extension command → acknowledgement/order state
   → [later phase] broker-reported result → IQ settlement record
 ```
 
-`runner.py` owns startup, shutdown, CLI parsing, and dependency construction. The IQ receiver remains responsible for the browser transport. The IQ runtime adapter translates accepted receiver messages into Pocket Auto's typed tick input, updates Pocket Auto's data context before invoking `ModelRunner` as the event-engine integration boundary, and returns an IQ-owned signal record that preserves the event mode, setup, trade type, direction, duration, confidence, reasons, and context.
+`runner.py` owns startup, shutdown, CLI parsing, and dependency construction. The IQ receiver remains responsible for the browser transport. The IQ runtime adapter translates accepted receiver messages into `pocket_core` typed ticks, updates the data context, invokes the vendored event trigger directly, and returns an IQ-owned paper decision. It does not add `ModelRunner` or reimplement the event engine.
 
 Do not invent values for required Pocket Auto state or settings. The adapter work must first map actual required fields and supported configuration. If required state cannot be built correctly, startup or tick processing must report the incompatibility rather than emit a success-shaped signal.
 
@@ -125,10 +126,10 @@ Do not invent values for required Pocket Auto state or settings. The adapter wor
 ### Phase 0 — Dependency, event-engine, and extension API spike
 
 1. Run the IQ-owned `tools/sync_pocket.py` against a local Pocket Auto checkout; do not modify the Pocket repository.
-2. Verify imports and exact APIs for both `manual` and `trained` event-engine modes, including `TickData`, `RuntimeState`, `DataEngine`, and the event trigger; identify whether `ModelRunner` is required or whether the IQ adapter should call the event trigger directly.
-3. Audit `RuntimeState` construction, IQ-specific manual calibration, trained artifact/manifest loading, event-bus setup, optional Redis behavior, and event-engine initialization; do not initialize the legacy model suite for this runtime.
+2. Verified: the IQ paper adapter calls `TriggerEngine.update_from_context` and `generate_signal` directly; `ModelRunner` is not vendored or used for the event lane.
+3. Audit `RuntimeState` construction, trained artifact/manifest loading, chain storage, and event initialization; do not initialize the legacy model suite for this runtime.
 4. Inspect the Chrome extension protocol for the future command, acknowledgement, order-state, and broker-result messages; do not add placement behavior in this phase.
-5. Record the pinned source hashes and source commit in `pocket_core/SYNC_MANIFEST.json`; verify that the IQ package layout does not shadow Pocket Auto's top-level `engines`.
+5. Record the pinned source and model hashes plus the source commit in `pocket_core/SYNC_MANIFEST.json`; verify that the IQ package layout does not shadow Pocket Auto's top-level `engines`.
 
 **Exit check:** a clean environment can import and instantiate both selected event-engine modes using explicit configuration, with Redis and broker execution disabled; the extension's existing communication contract and missing execution/result capabilities are documented.
 
@@ -145,13 +146,13 @@ Do not invent values for required Pocket Auto state or settings. The adapter wor
 ### Phase 2 — Tick-to-signal vertical slice
 
 1. Connect the existing receiver sink to the IQ tick runtime.
-2. Normalize each accepted frame once, preserving asset identity, price, timestamp, and arrival order.
-3. Update Pocket Auto `DataEngine` and the required `RuntimeState` for every accepted tick.
-4. Invoke Pocket Auto `ModelRunner.process_tick` and preserve no-signal outcomes as normal, explicit results.
-5. Log/journal signals and rejections through an IQ-owned output boundary.
-6. Keep execution signal-only: there is no order placement, stake sizing, settlement, or live mode in this phase. Exercise `manual` first; test `trained` once a compatible artifact is imported.
+2. Normalize each accepted frame once, preserving asset identity, price, `received_at`, and arrival order.
+3. Update the vendored `DataEngine`, `RuntimeState`, and candidate ledger for every accepted tick.
+4. Invoke `TriggerEngine.update_from_context` and `TriggerEngine.generate_signal`; preserve no-signal outcomes as normal, explicit results.
+5. Journal signals, candidates, and rejections through IQ-owned storage.
+6. Paper execution: one open trade, fixed configured stake/payout, local-tick settlement, grace/late/unresolved states, and no broker orders. Start with the imported `trained` package; exercise `manual` only as a diagnostic.
 
-**Exit check:** a deterministic fixture of N accepted ticks causes N ordered runtime updates; emitted signal records preserve Pocket Auto fields; no execution API can be reached.
+**Exit check:** a deterministic fixture causes ordered runtime updates, readiness progresses, a signal opens one paper trade, settlement or unresolved is recorded, and no broker API can be reached.
 
 ### Phase 3 — IQ data collection and Pocket Auto training workflow
 
@@ -167,9 +168,9 @@ Do not invent values for required Pocket Auto state or settings. The adapter wor
 1. Define a versioned two-way local protocol for Python execution commands and extension acknowledgements/order-state responses, including an account-status handshake.
 2. Add command identity, validation, timeout, duplicate/reconnect handling, and explicit rejected/unknown states. Treat receipt acknowledgement, order-state events, and settlement as separate correlated messages.
 3. Keep the extension as the IQ execution adapter; do not introduce a broker API dependency.
-4. Retain signal-only as the initial default. The first order-capable mode is demo-only; live execution is excluded from this implementation phase.
-5. Require runner demo mode and an extension-confirmed demo account before enabling commands; remain signal-only if account status is missing, unknown, or live.
-6. Require explicit valid IQ demo-stake and maximum values (`0 < stake <= maximum`); otherwise remain signal-only. Reject any command exceeding the maximum.
+4. Retain paper as the initial default. The first order-capable mode is demo-only; live execution is excluded from this implementation phase.
+5. Require runner demo mode and an extension-confirmed demo account before enabling commands; remain paper-only if account status is missing, unknown, or live.
+6. Require explicit valid IQ demo-stake and maximum values (`0 < stake <= maximum`); otherwise remain paper-only. Reject any command exceeding the maximum.
 7. Automatically submit validated demo commands after all guards pass; do not require a separate operator click per order.
 8. Enforce one outstanding order per instrument, including while its state is pending or unresolved.
 
@@ -193,17 +194,18 @@ Do not invent values for required Pocket Auto state or settings. The adapter wor
 4. Remove legacy IQ AMT/ML code and documentation in reviewed, named changes.
 5. Inventory generated datasets, models, reports, and raw tick captures separately. Preserve or delete each class intentionally; never remove a whole data directory as a shortcut.
 
-**Exit check:** a clean clone can sync the pinned `pocket_core` snapshot, run signal-only inference, capture/export compatible ticks, and pass focused tests; docs no longer instruct users to run deleted commands.
+**Exit check:** a clean clone can sync the pinned `pocket_core` and model package, run paper inference with local-tick settlement, capture/export compatible ticks, and pass focused tests; docs no longer instruct users to run deleted commands.
 
 ## Testing Plan
 
 - Unit tests for configuration validation, tick normalization, timestamp conversion, ordering, and signal serialization.
 - Unit tests for the `pocket_core` sync: pinned hashes, import rewrite, idempotency, conflict handling, unsafe target paths, and missing allowlist dependencies.
-- Adapter contract tests with fake `DataEngine` and `ModelRunner` instances; assert exactly one call per accepted tick and explicit handling of rejected/invalid input.
-- Integration smoke tests for both manual and trained modes against the pinned `pocket_core` snapshot using deterministic ticks and no Redis or broker connection.
+- Adapter contract tests with fake `DataEngine`/`TriggerEngine` or deterministic ticks; assert exactly one update per accepted tick and explicit handling of rejected/invalid input.
+- Integration smoke tests for the trained package against the pinned `pocket_core` snapshot using deterministic ticks and no Redis or broker connection.
+- Paper execution tests for one-open-trade, win/loss/draw, late estimate, unresolved, expired signals, and fixed payout.
 - Data collector round-trip test against Pocket Auto's confirmed native training input schema.
 - Collector test proving raw receiver data is preserved alongside its normalized training export.
-- Runner lifecycle test covering startup failure, signal-only execution, and orderly shutdown.
+- Runner lifecycle test covering startup failure, paper execution, and orderly shutdown.
 - Extension protocol tests for receipt acknowledgements versus order states, duplicate commands, disconnects, timeouts, and broker-reported settlement.
 - Safety tests proving missing, unknown, or live extension account status blocks order dispatch even when IQ is configured for demo mode.
 - Safety tests proving order dispatch rejects a stake above the IQ-configured maximum.
@@ -214,9 +216,9 @@ Do not invent values for required Pocket Auto state or settings. The adapter wor
 
 ## Open Before Implementation
 
-- Which additional Pocket modules (proposal models, `ModelRunner`, arbiter) must be added to `tools/pocket_sync.json` for later runtime phases.
-- Which Pocket Auto settings and trained artifact manifest fields IQ must validate, and the final import directory/layout.
-- The exact fields, schema version, and validation rules for the IQ-owned manual calibration mirror, to verify against the pinned `pocket_core` snapshot.
+- Which additional Pocket modules (proposal models, `ModelRunner`, arbiter) are needed only if the event lane is extended; the paper event lane calls `TriggerEngine` directly.
+- Which live-only Pocket artifact manifest fields and approval rules IQ must enforce after paper review; paper uses a generated `promotion_scope: "paper"` manifest.
+- How IQ reviews and promotes the package `sessions/` archives; no automatic adoption is allowed.
 - The exact Pocket Auto native tick-training input contract and IQ collector output partitioning/retention.
 - The deployment-specific fixed demo stake and its hard maximum values.
 - The extension command and broker-result message schemas, and how to represent fills, rejection, expiry, and unresolved state.

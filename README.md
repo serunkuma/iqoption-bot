@@ -2,7 +2,26 @@
 
 Status: Planning
 
-> **Rebuild in progress:** The previous root `runner.py` and singular `engine/` implementation have been removed from the working tree. The extension and receiver remain, but the replacement runner is not implemented yet. The agreed tick-by-tick design is in the [rebuild plan](docs/planning/tick-runtime-rebuild.md). The required Pocket Auto v3 event-lane parts are vendored into `pocket_core/` through `tools/sync_pocket.py`; the snapshot is generated and must not be hand-edited. The legacy commands and architecture below are not currently runnable.
+> **Rebuild in progress:** The previous root `runner.py` and singular `engine/` implementation have been removed from the working tree. The extension and receiver remain. The first paper lane is implemented in `runner.py` and `iqoption_bot/engines/` using the vendored `pocket_core` event engine and the Pocket-trained BTCUSD package. The required Pocket Auto v3 parts are vendored through `tools/sync_pocket.py`; the snapshot is generated and must not be hand-edited. The legacy commands and architecture below are not currently runnable.
+
+## Paper Lane
+
+```powershell
+# Sync the paper-only BTCUSD model package
+.\.venv\Scripts\python.exe -m tools.sync_pocket --source C:\Users\sirer\Documents\GitHub\pocket-auto-v3 --models
+
+# Discover the IQ active_id, then set asset.active_id and execution.payout in settings.json
+.\.venv\Scripts\python.exe runner.py asset-discover
+
+# Validate settings, calibration, and package
+.\.venv\Scripts\python.exe runner.py check
+
+# Deterministic replay or the live paper lane
+.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\btcusd_ticks.jsonl --data-root .tmp\paper-replay
+.\.venv\Scripts\python.exe runner.py paper
+```
+
+Paper mode uses one open trade, a fixed stake, local-tick settlement, and no martingale. No broker orders are placed. See [Paper Runtime and Engines](docs/system/18_PAPER_RUNTIME_AND_ENGINES.md).
 
 ## Legacy Implementation (Not Runnable)
 

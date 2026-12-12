@@ -27,6 +27,9 @@ models/
 *.db
 *.db-journal
 
+# Local replay/check scratch space
+.tmp/
+
 # Pocket core sync conflict files
 *.incoming
 

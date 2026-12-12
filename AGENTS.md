@@ -6,13 +6,17 @@ Status: Current
 
 ## Rebuild Status
 
-The previous root `runner.py` and singular `engine/` implementation have been intentionally removed from the working tree. Do not restore or rely on their old commands or candle-close architecture. The receiver and Chrome extension remain the IQ tick-feed boundary. The target is a tick-by-tick runner that vendors the required Pocket Auto v3 data/signal parts into `pocket_core/` through `tools/sync_pocket.py` and uses IQ-owned adapters under `iqoption_bot/engines/`. IQ owns collection/export, static manual calibration, artifact import, extension-mediated execution, and broker-reported trade resolution; model training stays in Pocket Auto 3. The first runnable path is signal-only. See [the rebuild plan](docs/planning/tick-runtime-rebuild.md). The existing `tools/` directory remains; it is not the former runtime engine.
+The previous root `runner.py` and singular `engine/` implementation have been intentionally removed from the working tree. Do not restore or rely on their old commands or candle-close architecture. The receiver and Chrome extension remain the IQ tick-feed boundary. The target is a tick-by-tick runner that vendors the required Pocket Auto v3 data/signal parts into `pocket_core/` through `tools/sync_pocket.py` and uses IQ-owned adapters under `iqoption_bot/engines/`. IQ owns collection/export, event calibration overlays, artifact import, paper execution/settlement, and future extension-mediated broker execution; model training stays in Pocket Auto 3.
+
+The first runnable path is **paper-only** and trades `BTCUSD_otc` with the Pocket-trained `v8h_pool9_entry30_push` event package. It uses a fixed stake, one open trade, local-tick settlement, and no martingale. `runner.py` provides `paper`, `check`, `asset-discover`, and `replay`. See [the paper runtime doc](docs/system/18_PAPER_RUNTIME_AND_ENGINES.md) and [the rebuild plan](docs/planning/tick-runtime-rebuild.md). The existing `tools/` directory remains; it is not the former runtime engine.
 
 Sections below that describe the deleted implementation are legacy reference until replaced by the rebuild.
 
 ---
 
 ## 1. What This System Does
+
+> Current implementation: the paper lane is documented in [Paper Runtime and Engines](docs/system/18_PAPER_RUNTIME_AND_ENGINES.md). The legacy engine/streaming description below is historical.
 
 IQ Option Bot is a local, documentation-driven project with four working layers:
 
@@ -28,6 +32,39 @@ The four per-horizon classifiers estimate probabilities; the final router is det
 ---
 
 ## 2. Repository Layout
+
+Current rebuild layout:
+
+```text
+iqoption-bot/
+├── runner.py                       # paper | check | asset-discover | replay
+├── settings.json                   # Paper asset, stake/payout, receiver, storage, calibration path
+├── config/
+│   ├── default.toml                # Legacy configuration (removed engine)
+│   └── event_driven.btcusd.paper.json  # Trained-mode calibration overlay
+├── pocket_core/                    # Vendored Pocket event-lane snapshot (generated; do not edit)
+├── data/                           # Local run/model/ledger/chain artifacts (gitignored)
+├── iqoption_bot/
+│   ├── settings.py                 # Typed settings loader
+│   └── engines/
+│       ├── market/                 # Receiver -> TickData feed
+│       ├── signal/                 # Calibration, package preflight, event runtime
+│       ├── execution/              # Execution protocol, paper engine, settlement
+│       ├── risk/                   # Fixed stake
+│       ├── storage/                # Runs, journals, candidate ledger wiring
+│       └── telemetry/              # Heartbeat/event lines
+├── components/receiver.py          # IQ tick-feed boundary
+├── tools/
+│   ├── check_docs.py
+│   ├── install_hooks.py
+│   ├── pocket_sync.json
+│   ├── sync_pocket.py
+│   └── discover_asset.py
+├── tests/                          # Focused unittest coverage
+└── docs/
+```
+
+Legacy layout (removed; reference only):
 
 ```text
 iqoption-bot/
@@ -368,6 +405,7 @@ The streaming runtime and offline path are implemented; they use the same causal
 | 2026-11-22 | Use `docs/system/16_STREAMING_RUNTIME_AND_STORE.md` as the current implementation doc and keep the migration record in `docs/planning/streaming-runtime-and-store.md` | Separate current behavior from historical planning |
 | 2026-11-22 | Keep `[stream]` paths fixed under `root`; do not add `state_file`/`decisions_dir` keys | One validated root avoids path combinations the store does not support |
 | 2026-12-12 | Vendor the event-lane Pocket Auto v3 parts into `pocket_core/` through `tools/sync_pocket.py`; keep IQ-owned adapters in `iqoption_bot/engines/` | Two independent repos; no install-time Pocket dependency; a pinned allowlist and target manifest make the snapshot reviewable and reproducible |
+| 2026-12-12 | Run the first paper lane with the vendored event trigger directly (no `ModelRunner`), the pooled BTCUSD package, fixed stake, one open trade, local-tick settlement, and live warmup | Keeps data/signal logic vendored while IQ owns execution and settlement; the trained package is paper-only until review |
 
 ### Known Limitations
 
@@ -449,6 +487,10 @@ Removed and recoverable from git history: `amt/` package, root `receiver.py`, ro
 18. **Keep current and planned ML behavior separate** — runtime `.joblib` loading and deterministic paper decisions exist; the learned selector and broker order execution do not.
 19. **Use Pocket Auto v3 as the `pocket_core` upstream** — do not import or run its runner, and do not conflate its optimizer ML with the IQ Option implementation.
 20. **Do not hand-edit `pocket_core/`** — change the Pocket source or `tools/pocket_sync.json` and re-sync; keep IQ-specific behavior in `iqoption_bot/engines/`.
+21. **Use the vendored event trigger directly** — the paper lane calls `TriggerEngine.update_from_context` and `generate_signal`; do not add Pocket `ModelRunner`, the arbiter, or a second signal path.
+22. **Keep the paper package paper-only** — imported trained manifests use `promotion_scope: "paper"` and `promotion_eligible: false` until explicit review; no live order placement in this slice.
+23. **Keep paper risk fixed** — one open trade, fixed stake, required payout, no martingale, sequence tracker, or daily loss limit until a later reviewed slice.
+24. **Wait for live warmup** — the trained event package requires seven live tick-profile candles; do not replay historical ticks or lower readiness for production paper mode.
 
 ---
 
@@ -476,6 +518,7 @@ Removed and recoverable from git history: `amt/` package, root `receiver.py`, ro
 | 2026-11-21 | Updated the guide for streaming persistence, candle-close inference, model manifests, paper runtime gates, and remaining validation gaps | Documentation agent |
 | 2026-11-22 | Added shadow mode, stream-directory build input, and restart-safe paper gates; recorded the migration deviations | Implementation agent |
 | 2026-12-12 | Added the `pocket_core` vendored snapshot, allowlist sync tool, conflict policy, and system doc; updated the rebuild direction to vendoring | Implementation agent |
+| 2026-12-12 | Added model-package sync, typed paper settings, IQ market/signal/storage/telemetry engines, paper execution/settlement, `runner.py` paper/check/replay/discovery, tests, and paper runtime docs | Implementation agent |
 
 ---
 

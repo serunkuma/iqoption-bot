@@ -37,6 +37,12 @@ INTERNAL_PREFIXES = ("core", "engines", "utils", "runner", "tools", "scripts")
 MODULE_ALIASES = {
     "core": "core/contracts.py",
 }
+EXPECTED_ARTIFACT_SCHEMA = 3
+EXPECTED_FEATURE_SCHEMA = "5.0.0"
+EXPECTED_FILTER_FEATURE_SCHEMA = "1.0.0"
+EXPECTED_EVENT_EXPIRY_SECONDS = 60
+DATA_PREFIX = "data/"
+MODEL_FILE_NAMES = ("metadata.json", "directional_60s.joblib", "filter.joblib")
 
 
 class SyncError(RuntimeError):
@@ -89,7 +95,11 @@ def _safe_source_rel(source_rel: str, source_root: Path) -> str:
     return normalized
 
 
-def _safe_target_rel(target_rel: str) -> str:
+def _safe_target_rel(
+    target_rel: str,
+    *,
+    prefixes: Sequence[str] = (f"{NAMESPACE}/",),
+) -> str:
     normalized = _normalize_rel(target_rel)
     if not normalized:
         raise SyncError("Target path must not be empty")
@@ -98,9 +108,47 @@ def _safe_target_rel(target_rel: str) -> str:
     parts = PurePosixPath(normalized).parts
     if ".." in parts:
         raise SyncError(f"Target path must not contain '..': {target_rel!r}")
-    if not normalized.startswith(f"{NAMESPACE}/"):
+    if not any(normalized.startswith(prefix) for prefix in prefixes):
         raise SyncError(
-            f"Target path must start with {NAMESPACE}/: {target_rel!r}"
+            f"Target path must start with one of {tuple(prefixes)}: {target_rel!r}"
+        )
+    return normalized
+
+
+def _safe_source_dir(source_rel: str, source_root: Path) -> str:
+    normalized = _normalize_rel(source_rel)
+    if not normalized:
+        raise SyncError("Source directory must not be empty")
+    if normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
+        raise SyncError(f"Source directory must be relative: {source_rel!r}")
+    parts = PurePosixPath(normalized).parts
+    if ".." in parts:
+        raise SyncError(f"Source directory must not contain '..': {source_rel!r}")
+    resolved = (source_root / normalized).resolve()
+    root = source_root.resolve()
+    if not resolved.is_relative_to(root):
+        raise SyncError(f"Source directory escapes the Pocket checkout: {source_rel!r}")
+    if not resolved.is_dir():
+        raise SyncError(f"Source directory is missing: {resolved}")
+    return normalized
+
+
+def _safe_model_file_name(name: str) -> str:
+    normalized = _normalize_rel(name)
+    if not normalized:
+        raise SyncError("Model file name must not be empty")
+    if normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
+        raise SyncError(f"Model file name must be relative: {name!r}")
+    parts = PurePosixPath(normalized).parts
+    if ".." in parts or len(parts) != 1:
+        raise SyncError(
+            f"Model file name must be a single relative file: {name!r}"
+        )
+    if normalized == "sessions" or normalized.startswith("sessions/"):
+        raise SyncError("Pocket sessions/ must not be copied")
+    if normalized not in MODEL_FILE_NAMES:
+        raise SyncError(
+            f"Unsupported model file {name!r}; expected one of {MODEL_FILE_NAMES}"
         )
     return normalized
 
@@ -259,23 +307,231 @@ def _validate_rewritten(target_rel: str, content: str) -> None:
             )
 
 
+def _load_models(config: Dict[str, Any]) -> List[Dict[str, Any]]:
+    raw_models = config.get("models")
+    if raw_models is None:
+        return []
+    if not isinstance(raw_models, list):
+        raise SyncError("Config models must be a list")
+    models: List[Dict[str, Any]] = []
+    seen_keys = set()
+    seen_targets = set()
+    seen_manifests = set()
+    for raw in raw_models:
+        if not isinstance(raw, dict):
+            raise SyncError("Config model entries must be objects")
+        asset = str(raw.get("asset", "")).strip()
+        version = str(raw.get("version", "")).strip()
+        if not asset or not version:
+            raise SyncError("Each model entry needs asset and version")
+        promotion_scope = str(raw.get("promotion_scope", "paper")).strip()
+        if promotion_scope != "paper":
+            raise SyncError(
+                "Only paper model scopes are supported in this slice; "
+                f"got {promotion_scope!r}"
+            )
+        source_optional = bool(raw.get("source_optional", False))
+        source = _normalize_rel(str(raw.get("source", "")))
+        target = _safe_target_rel(
+            str(raw.get("target", "")),
+            prefixes=(DATA_PREFIX,),
+        )
+        manifest = _safe_target_rel(
+            str(raw.get("manifest", "")),
+            prefixes=(DATA_PREFIX,),
+        )
+        if not source:
+            raise SyncError(f"Model {asset}/{version} has no source directory")
+        raw_files = raw.get("files")
+        if not isinstance(raw_files, list) or not raw_files:
+            raise SyncError(f"Model {asset}/{version} has no files list")
+        files: List[Dict[str, str]] = []
+        names = set()
+        for file_entry in raw_files:
+            if not isinstance(file_entry, dict):
+                raise SyncError("Model file entries must be objects")
+            name = _safe_model_file_name(str(file_entry.get("name", "")))
+            if name in names:
+                raise SyncError(f"Duplicate model file {name!r} in {asset}/{version}")
+            names.add(name)
+            files.append(
+                {
+                    "name": name,
+                    "sha256": str(file_entry.get("sha256", "")).strip(),
+                }
+            )
+        missing = set(MODEL_FILE_NAMES) - names
+        if missing:
+            raise SyncError(
+                f"Model {asset}/{version} is missing required files: {sorted(missing)}"
+            )
+        key = f"{asset}/{version}"
+        if key in seen_keys:
+            raise SyncError(f"Duplicate model entry: {key}")
+        if target in seen_targets:
+            raise SyncError(f"Duplicate model target: {target}")
+        if manifest in seen_manifests:
+            raise SyncError(f"Duplicate model manifest target: {manifest}")
+        seen_keys.add(key)
+        seen_targets.add(target)
+        seen_manifests.add(manifest)
+        models.append(
+            {
+                "asset": asset,
+                "version": version,
+                "source": source,
+                "target": target,
+                "manifest": manifest,
+                "promotion_scope": promotion_scope,
+                "source_optional": source_optional,
+                "files": sorted(files, key=lambda item: item["name"]),
+            }
+        )
+    return sorted(models, key=lambda item: (item["asset"], item["version"]))
+
+
+def _validate_model_metadata(
+    source_dir: Path,
+    entry: Dict[str, Any],
+) -> Dict[str, Any]:
+    metadata = _load_json(source_dir / "metadata.json")
+    version = str(metadata.get("version", ""))
+    if version != entry["version"]:
+        raise SyncError(
+            f"Model metadata version {version!r} does not match "
+            f"{entry['version']!r} for {entry['asset']}"
+        )
+    if metadata.get("artifact_schema_version") != EXPECTED_ARTIFACT_SCHEMA:
+        raise SyncError(
+            f"Model {entry['asset']}/{entry['version']} has unsupported "
+            "artifact_schema_version"
+        )
+    if metadata.get("feature_schema_version") != EXPECTED_FEATURE_SCHEMA:
+        raise SyncError(
+            f"Model {entry['asset']}/{entry['version']} has incompatible "
+            "feature_schema_version"
+        )
+    if (
+        metadata.get("filter_feature_schema_version")
+        != EXPECTED_FILTER_FEATURE_SCHEMA
+    ):
+        raise SyncError(
+            f"Model {entry['asset']}/{entry['version']} has incompatible "
+            "filter_feature_schema_version"
+        )
+    if metadata.get("fixed_expiry_seconds") != EXPECTED_EVENT_EXPIRY_SECONDS:
+        raise SyncError(
+            f"Model {entry['asset']}/{entry['version']} does not use the "
+            "fixed 60-second event expiry"
+        )
+    assets = metadata.get("assets") or ([metadata.get("asset")] if metadata.get("asset") else [])
+    if (
+        entry["asset"] not in assets
+        and metadata.get("unknown_asset_policy") != "all_zero_one_hot"
+    ):
+        raise SyncError(
+            f"Model {entry['asset']}/{entry['version']} was not trained for "
+            f"{entry['asset']!r} and does not allow unknown assets"
+        )
+    directional = metadata.get("directional")
+    filter_block = metadata.get("filter")
+    if not isinstance(directional, dict) or not isinstance(filter_block, dict):
+        raise SyncError(
+            f"Model {entry['asset']}/{entry['version']} lacks directional/filter metadata"
+        )
+    if not isinstance(directional.get("dead_band"), (int, float)):
+        raise SyncError("Model directional dead_band is missing")
+    if not isinstance(filter_block.get("threshold"), (int, float)):
+        raise SyncError("Model filter threshold is missing")
+    for label, block in (("directional", directional), ("filter", filter_block)):
+        preprocessor = block.get("preprocessor")
+        if not isinstance(preprocessor, dict) or not isinstance(
+            preprocessor.get("medians"), dict
+        ):
+            raise SyncError(f"Model {label} preprocessor medians are missing")
+    if not isinstance(metadata.get("feature_names"), list) or not metadata[
+        "feature_names"
+    ]:
+        raise SyncError("Model directional feature_names are missing")
+    if not isinstance(metadata.get("filter_feature_names"), list) or not metadata[
+        "filter_feature_names"
+    ]:
+        raise SyncError("Model filter feature_names are missing")
+    return metadata
+
+
+def _model_manifest(
+    entry: Dict[str, Any],
+    source_commit: str,
+) -> Dict[str, Any]:
+    return {
+        "asset": entry["asset"],
+        "version": entry["version"],
+        "artifact_schema_version": EXPECTED_ARTIFACT_SCHEMA,
+        "feature_schema_version": EXPECTED_FEATURE_SCHEMA,
+        "artifact_path": entry["target"],
+        "promotion_scope": "paper",
+        "promotion_eligible": False,
+        "promotion_review_ok": False,
+        "approval_status": "imported",
+        "promotion_reasons": [
+            f"Imported from Pocket package {entry['source']}; "
+            "paper-only until IQ review"
+        ],
+        "source_commit": source_commit,
+        "source_package": entry["source"],
+    }
+
+
+def _refresh_models(
+    config: Dict[str, Any],
+    source_root: Path,
+) -> List[Dict[str, Any]]:
+    models = _load_models(config)
+    for entry in models:
+        source_path = source_root / entry["source"]
+        if not source_path.is_dir():
+            if entry.get("source_optional"):
+                print(
+                    f"Skipping missing optional model source {entry['source']}; "
+                    "keeping the pinned hashes"
+                )
+                continue
+            raise SyncError(f"Model source directory is missing: {source_path}")
+        source_dir = _safe_source_dir(entry["source"], source_root)
+        entry["source"] = source_dir
+        for file_entry in entry["files"]:
+            source_file = source_root / source_dir / file_entry["name"]
+            if not source_file.is_file():
+                raise SyncError(f"Model file is missing: {source_file}")
+            file_entry["sha256"] = _sha256(source_file)
+        _validate_model_metadata(source_root / source_dir, entry)
+    return models
+
+
 def _refresh_config(
     source_root: Path,
     config_path: Path,
+    *,
+    refresh_core: bool = True,
+    refresh_models: bool = False,
 ) -> int:
-    config = _load_json(config_path)
-    files = config.get("files")
-    if not isinstance(files, list):
-        raise SyncError("Config files must be a list")
-    for entry in files:
-        if not isinstance(entry, dict):
-            raise SyncError("Config file entries must be objects")
-        source_rel = _safe_source_rel(str(entry.get("source", "")), source_root)
-        entry["source"] = source_rel
-        entry["sha256"] = _sha256(source_root / source_rel)
-    config["files"] = sorted(files, key=lambda item: str(item.get("source", "")))
+    config = _load_config(config_path)
+    if refresh_core:
+        files = config.get("files")
+        if not isinstance(files, list):
+            raise SyncError("Config files must be a list")
+        for entry in files:
+            if not isinstance(entry, dict):
+                raise SyncError("Config file entries must be objects")
+            source_rel = _safe_source_rel(str(entry.get("source", "")), source_root)
+            entry["source"] = source_rel
+            entry["sha256"] = _sha256(source_root / source_rel)
+        config["files"] = sorted(files, key=lambda item: str(item.get("source", "")))
+    if refresh_models:
+        config["models"] = _refresh_models(config, source_root)
     _write_json(config_path, config)
-    print(f"Refreshed {len(files)} source hashes in {config_path}")
+    print(f"Refreshed hashes in {config_path}")
     return 0
 
 
@@ -308,6 +564,7 @@ def _load_config(config_path: Path) -> Dict[str, Any]:
     if not isinstance(generated, list):
         raise SyncError("Config generated_inits must be a list")
     config["generated_inits"] = [str(item) for item in generated]
+    config["models"] = _load_models(config)
     return config
 
 
@@ -376,6 +633,7 @@ def _target_manifest(
     config: Dict[str, Any],
     source_root: Path,
     files: Dict[str, Dict[str, Any]],
+    models: Dict[str, Dict[str, Any]],
     conflicts: Sequence[str],
 ) -> Dict[str, Any]:
     return {
@@ -387,27 +645,20 @@ def _target_manifest(
         "runtime_dependencies": list(config.get("runtime_dependencies", [])),
         "conflicts": sorted(conflicts),
         "files": files,
+        "models": models,
     }
 
 
-def sync(
+def _sync_core(
+    config: Dict[str, Any],
     source_root: Path,
     target_root: Path,
+    previous_files: Dict[str, Any],
     *,
-    config_path: Optional[Path] = None,
-    check: bool = False,
-    force: bool = False,
-) -> int:
-    source_root = source_root.resolve()
-    target_root = target_root.resolve()
-    config_file = Path(config_path) if config_path else DEFAULT_CONFIG
-    if not config_file.is_absolute():
-        config_file = target_root / config_file
-    config = _load_config(config_file)
-    files_by_source, files_by_target, generated_targets = _prepare_files(
-        config, source_root
-    )
-
+    check: bool,
+    force: bool,
+) -> Tuple[Dict[str, Dict[str, Any]], List[str], int]:
+    files_by_source, files_by_target, _ = _prepare_files(config, source_root)
     for source_rel in files_by_source:
         _validate_source_imports(
             source_rel,
@@ -415,11 +666,6 @@ def sync(
             files_by_source,
             config["forbidden_imports"],
         )
-
-    previous = _previous_manifest(target_root)
-    previous_files = previous.get("files", {})
-    if not isinstance(previous_files, dict):
-        previous_files = {}
 
     written: Dict[str, Dict[str, Any]] = {}
     conflicts: List[str] = []
@@ -493,12 +739,313 @@ def sync(
             "source_sha256": source_hash,
             "target_sha256": desired_hash,
         }
+    return written, conflicts, changed
+
+
+def _sync_models(
+    config: Dict[str, Any],
+    source_root: Path,
+    target_root: Path,
+    previous_models: Dict[str, Any],
+    *,
+    check: bool,
+    force: bool,
+) -> Tuple[Dict[str, Dict[str, Any]], List[str], int]:
+    written: Dict[str, Dict[str, Any]] = {}
+    conflicts: List[str] = []
+    changed = 0
+    source_commit = _source_commit(source_root)
+
+    for entry in config["models"]:
+        source_path = source_root / entry["source"]
+        source_available = source_path.is_dir()
+        if not source_available and not entry.get("source_optional"):
+            raise SyncError(f"Model source directory is missing: {source_path}")
+        target_dir = _safe_target_rel(
+            entry["target"],
+            prefixes=(DATA_PREFIX,),
+        )
+        manifest_rel = _safe_target_rel(
+            entry["manifest"],
+            prefixes=(DATA_PREFIX,),
+        )
+        key = f"{entry['asset']}/{entry['version']}"
+        source_dir = str(entry["source"])
+
+        file_hashes: Dict[str, str] = {}
+        if source_available:
+            source_dir = _safe_source_dir(entry["source"], source_root)
+            for file_entry in entry["files"]:
+                name = _safe_model_file_name(file_entry["name"])
+                source_file = source_root / source_dir / name
+                if not source_file.is_file():
+                    raise SyncError(f"Model file is missing: {source_file}")
+                actual_hash = _sha256(source_file)
+                expected_hash = str(file_entry.get("sha256", "")).strip()
+                if not expected_hash:
+                    raise SyncError(
+                        f"Missing pinned sha256 for model file {key}/{name}; "
+                        "run --refresh"
+                    )
+                if actual_hash != expected_hash:
+                    raise SyncError(
+                        f"Model hash mismatch for {key}/{name}; review the Pocket "
+                        "change and run --refresh"
+                    )
+                file_hashes[name] = expected_hash
+            _validate_model_metadata(source_root / source_dir, entry)
+        else:
+            print(
+                f"Using pinned vendored model {key}; source {entry['source']} "
+                "is absent",
+                file=sys.stderr,
+            )
+            for file_entry in entry["files"]:
+                name = _safe_model_file_name(file_entry["name"])
+                expected_hash = str(file_entry.get("sha256", "")).strip()
+                if not expected_hash:
+                    raise SyncError(
+                        f"Missing pinned sha256 for model file {key}/{name}; "
+                        "restore the source package and run --refresh"
+                    )
+                target_file = target_root / target_dir / name
+                if not target_file.is_file():
+                    raise SyncError(
+                        f"Model source is absent and the vendored target is "
+                        f"incomplete: {target_file}"
+                    )
+                if _sha256(target_file) != expected_hash:
+                    raise SyncError(
+                        f"Model source is absent and the vendored target drifted: "
+                        f"{target_file}; restore the source package"
+                    )
+                file_hashes[name] = expected_hash
+
+        previous_model = previous_models.get(key, {})
+        manifest_source_commit = source_commit
+        if not source_available and isinstance(previous_model, dict):
+            previous_manifest_path = target_root / manifest_rel
+            if previous_manifest_path.is_file():
+                try:
+                    previous_manifest = json.loads(
+                        previous_manifest_path.read_text(encoding="utf-8")
+                    )
+                except (OSError, json.JSONDecodeError):
+                    previous_manifest = {}
+                if isinstance(previous_manifest, dict):
+                    manifest_source_commit = (
+                        str(previous_manifest.get("source_commit") or "")
+                        or source_commit
+                    )
+        previous_files = (
+            previous_model.get("files", {})
+            if isinstance(previous_model, dict)
+            else {}
+        )
+        written_files: Dict[str, Dict[str, Any]] = {}
+        for name, source_hash in file_hashes.items():
+            target_rel = f"{target_dir}/{name}"
+            target_path = target_root / target_rel
+            current_hash = _sha256(target_path) if target_path.is_file() else None
+            previous_entry = previous_files.get(name)
+            previous_hash = (
+                previous_entry.get("target_sha256")
+                if isinstance(previous_entry, dict)
+                else None
+            )
+            previous_conflict = bool(
+                previous_entry.get("conflict")
+                if isinstance(previous_entry, dict)
+                else False
+            )
+            local_edit = (
+                current_hash is not None
+                and current_hash != source_hash
+                and (
+                    previous_conflict
+                    or previous_hash is None
+                    or current_hash != previous_hash
+                )
+            )
+            if local_edit and not force:
+                conflicts.append(target_rel)
+                print(f"CONFLICT {target_rel}", file=sys.stderr)
+                if not check:
+                    incoming = target_path.with_name(target_path.name + ".incoming")
+                    incoming.parent.mkdir(parents=True, exist_ok=True)
+                    incoming.write_bytes(
+                        (source_root / source_dir / name).read_bytes()
+                    )
+                    print(f"  wrote {incoming.name}", file=sys.stderr)
+                written_files[name] = {
+                    "source_sha256": source_hash,
+                    "target_sha256": current_hash,
+                    "conflict": True,
+                }
+                continue
+            if current_hash != source_hash:
+                changed += 1
+                if not check:
+                    target_path.parent.mkdir(parents=True, exist_ok=True)
+                    target_path.write_bytes(
+                        (source_root / source_dir / name).read_bytes()
+                    )
+                    stale_incoming = target_path.with_name(
+                        target_path.name + ".incoming"
+                    )
+                    if stale_incoming.is_file():
+                        stale_incoming.unlink()
+            written_files[name] = {
+                "source_sha256": source_hash,
+                "target_sha256": source_hash,
+            }
+
+        manifest_payload = _model_manifest(entry, manifest_source_commit)
+        manifest_bytes = (
+            json.dumps(manifest_payload, indent=2, sort_keys=True) + "\n"
+        ).encode("utf-8")
+        manifest_hash = hashlib.sha256(manifest_bytes).hexdigest()
+        manifest_path = target_root / manifest_rel
+        current_manifest_hash = (
+            _sha256(manifest_path) if manifest_path.is_file() else None
+        )
+        previous_manifest_hash = (
+            previous_model.get("manifest_sha256")
+            if isinstance(previous_model, dict)
+            else None
+        )
+        previous_manifest_conflict = bool(
+            previous_model.get("manifest_conflict")
+            if isinstance(previous_model, dict)
+            else False
+        )
+        manifest_local_edit = (
+            current_manifest_hash is not None
+            and current_manifest_hash != manifest_hash
+            and (
+                previous_manifest_conflict
+                or previous_manifest_hash is None
+                or current_manifest_hash != previous_manifest_hash
+            )
+        )
+        if manifest_local_edit and not force:
+            conflicts.append(manifest_rel)
+            print(f"CONFLICT {manifest_rel}", file=sys.stderr)
+            if not check:
+                incoming = manifest_path.with_name(manifest_path.name + ".incoming")
+                incoming.parent.mkdir(parents=True, exist_ok=True)
+                incoming.write_bytes(manifest_bytes)
+                print(f"  wrote {incoming.name}", file=sys.stderr)
+            manifest_written_hash = current_manifest_hash
+            manifest_conflict = True
+        else:
+            if current_manifest_hash != manifest_hash:
+                changed += 1
+                if not check:
+                    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+                    manifest_path.write_bytes(manifest_bytes)
+                    stale_incoming = manifest_path.with_name(
+                        manifest_path.name + ".incoming"
+                    )
+                    if stale_incoming.is_file():
+                        stale_incoming.unlink()
+            manifest_written_hash = manifest_hash
+            manifest_conflict = False
+
+        written[key] = {
+            "asset": entry["asset"],
+            "version": entry["version"],
+            "source": source_dir,
+            "target": target_dir,
+            "manifest": manifest_rel,
+            "manifest_sha256": manifest_written_hash,
+            "manifest_conflict": manifest_conflict,
+            "files": written_files,
+        }
+    return written, conflicts, changed
+
+
+def sync(
+    source_root: Path,
+    target_root: Path,
+    *,
+    config_path: Optional[Path] = None,
+    check: bool = False,
+    force: bool = False,
+    sync_core: bool = True,
+    sync_models: bool = False,
+) -> int:
+    source_root = source_root.resolve()
+    target_root = target_root.resolve()
+    config_file = Path(config_path) if config_path else DEFAULT_CONFIG
+    if not config_file.is_absolute():
+        config_file = target_root / config_file
+    config = _load_config(config_file)
+
+    previous = _previous_manifest(target_root)
+    previous_files = previous.get("files", {})
+    if not isinstance(previous_files, dict):
+        previous_files = {}
+    previous_models = previous.get("models", {})
+    if not isinstance(previous_models, dict):
+        previous_models = {}
+    previous_conflicts = previous.get("conflicts", [])
+    if not isinstance(previous_conflicts, list):
+        previous_conflicts = []
+
+    written: Dict[str, Dict[str, Any]] = previous_files
+    models_written: Dict[str, Dict[str, Any]] = previous_models
+    conflicts: List[str] = []
+    changed = 0
+
+    if sync_core:
+        written, core_conflicts, core_changed = _sync_core(
+            config,
+            source_root,
+            target_root,
+            previous_files,
+            check=check,
+            force=force,
+        )
+        conflicts.extend(core_conflicts)
+        changed += core_changed
+    if sync_models:
+        models_written, model_conflicts, model_changed = _sync_models(
+            config,
+            source_root,
+            target_root,
+            previous_models,
+            check=check,
+            force=force,
+        )
+        conflicts.extend(model_conflicts)
+        changed += model_changed
+
+    if sync_core and sync_models:
+        combined_conflicts = conflicts
+    else:
+        base_conflicts = set(previous_conflicts)
+        if sync_core:
+            base_conflicts -= set(written)
+        if sync_models:
+            for model in previous_models.values():
+                if not isinstance(model, dict):
+                    continue
+                target = model.get("target")
+                if isinstance(target, str):
+                    for name in model.get("files", {}):
+                        base_conflicts.discard(f"{target}/{name}")
+                manifest = model.get("manifest")
+                if isinstance(manifest, str):
+                    base_conflicts.discard(manifest)
+        combined_conflicts = sorted(base_conflicts | set(conflicts))
 
     desired_manifest = _target_manifest(
         config,
         source_root,
         written,
-        conflicts,
+        models_written,
+        combined_conflicts,
     )
     manifest_path = target_root / TARGET_MANIFEST_RELATIVE
     current_manifest = _load_json(manifest_path) if manifest_path.is_file() else None
@@ -513,14 +1060,19 @@ def sync(
             print("SYNC_MANIFEST.json would change", file=sys.stderr)
         if changed or conflicts or manifest_stale:
             return 1
-        print("pocket_core is current")
+        print("pocket_core and model packages are current")
         return 0
 
     _write_json(manifest_path, desired_manifest)
-    print(f"Synced {len(written)} entries; {changed} changed.")
-    if conflicts:
+    core_count = len(written) if sync_core else 0
+    model_count = len(models_written) if sync_models else 0
+    print(
+        f"Synced {core_count} core entries and {model_count} model packages; "
+        f"{changed} changed."
+    )
+    if combined_conflicts:
         print(
-            f"{len(conflicts)} conflict(s); review .incoming files or rerun with --force.",
+            f"{len(combined_conflicts)} conflict(s); review .incoming files or rerun with --force.",
             file=sys.stderr,
         )
         return 1
@@ -557,7 +1109,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--refresh",
         action="store_true",
-        help="Recompute the pinned source hashes in the config.",
+        help="Recompute the pinned source and model hashes in the config.",
+    )
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument(
+        "--core",
+        action="store_true",
+        help="Sync pocket_core source files only.",
+    )
+    scope.add_argument(
+        "--models",
+        action="store_true",
+        help="Sync signal model packages only.",
+    )
+    scope.add_argument(
+        "--all",
+        action="store_true",
+        help="Sync pocket_core and model packages (default).",
     )
     args = parser.parse_args(argv)
 
@@ -565,6 +1133,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         parser.error("--source is required (or set POCKET_AUTO_SOURCE)")
     if args.refresh and (args.check or args.force):
         parser.error("--refresh cannot be combined with --check or --force")
+
+    sync_core = args.core or args.all or not (args.core or args.models or args.all)
+    sync_models = args.models or args.all or not (
+        args.core or args.models or args.all
+    )
 
     source_root = Path(args.source).resolve()
     target_root = Path(args.target).resolve()
@@ -574,13 +1147,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     try:
         if args.refresh:
-            return _refresh_config(source_root, config_file)
+            return _refresh_config(
+                source_root,
+                config_file,
+                refresh_core=sync_core,
+                refresh_models=sync_models,
+            )
         return sync(
             source_root,
             target_root,
             config_path=config_file,
             check=args.check,
             force=args.force,
+            sync_core=sync_core,
+            sync_models=sync_models,
         )
     except SyncError as exc:
         print(f"sync error: {exc}", file=sys.stderr)

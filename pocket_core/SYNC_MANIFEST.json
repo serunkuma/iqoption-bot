@@ -198,13 +198,38 @@
       "target_sha256": "1649664370833221cf3752ece427573f95f658886b7ac553a34169c4a4de6bd5"
     }
   },
+  "models": {
+    "BTCUSD_otc/v8h_pool9_entry30_push": {
+      "asset": "BTCUSD_otc",
+      "files": {
+        "directional_60s.joblib": {
+          "source_sha256": "c0644f053e3df383698176963237879673beb048ca41e3381dfac2fbbd518984",
+          "target_sha256": "c0644f053e3df383698176963237879673beb048ca41e3381dfac2fbbd518984"
+        },
+        "filter.joblib": {
+          "source_sha256": "fc23ef340f02bb26fe08bc24c0897df2f79a4dab9d85c479b3a12a7175dcfbf5",
+          "target_sha256": "fc23ef340f02bb26fe08bc24c0897df2f79a4dab9d85c479b3a12a7175dcfbf5"
+        },
+        "metadata.json": {
+          "source_sha256": "1b413bdc7f2cd99113362074811165420359d564cd007ee573ecf1e588a3cf03",
+          "target_sha256": "1b413bdc7f2cd99113362074811165420359d564cd007ee573ecf1e588a3cf03"
+        }
+      },
+      "manifest": "data/models/BTCUSD_otc/signal_model.json",
+      "manifest_conflict": false,
+      "manifest_sha256": "6b1300d6501b6bec7abd9eca68b22778b346fd4c5d95d9655ed25fc28e5c72b2",
+      "source": "data/signal_models/BTCUSD_otc/v8h_pool9_entry30_push",
+      "target": "data/signal_models/BTCUSD_otc/v8h_pool9_entry30_push",
+      "version": "v8h_pool9_entry30_push"
+    }
+  },
   "namespace": "pocket_core",
   "runtime_dependencies": [
     "joblib",
     "numpy",
     "scikit-learn"
   ],
-  "source_commit": "8f485a6277b2788670f6cf4fd2d1c2463b1e8246",
+  "source_commit": "72c97d056387dc8d17bdd980289e35977abe9ce3",
   "source_dirty": false,
   "sync_schema_version": 1
 }

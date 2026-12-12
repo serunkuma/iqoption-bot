@@ -6,6 +6,7 @@ import ast
 import importlib
 import json
 import pkgutil
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -290,6 +291,161 @@ class SyncPocketTest(unittest.TestCase):
         self.assertEqual(0, self.refresh())
         with self.assertRaises(SyncError):
             self.run_sync()
+
+
+MODEL_METADATA = {
+    "version": "v1",
+    "artifact_schema_version": 3,
+    "feature_schema_version": "5.0.0",
+    "filter_feature_schema_version": "1.0.0",
+    "fixed_expiry_seconds": 60,
+    "assets": ["BTCUSD_otc"],
+    "unknown_asset_policy": "all_zero_one_hot",
+    "directional": {
+        "dead_band": 0.02,
+        "preprocessor": {"medians": {"f1": 0.0}},
+    },
+    "filter": {
+        "threshold": 0.6,
+        "preprocessor": {"medians": {"f2": 0.0}},
+    },
+    "feature_names": ["f1"],
+    "filter_feature_names": ["f2"],
+}
+
+MODEL_ENTRY = {
+    "asset": "BTCUSD_otc",
+    "version": "v1",
+    "source": "data/signal_models/BTCUSD_otc/v1",
+    "target": "data/signal_models/BTCUSD_otc/v1",
+    "manifest": "data/models/BTCUSD_otc/signal_model.json",
+    "promotion_scope": "paper",
+    "source_optional": True,
+    "files": [
+        {"name": "metadata.json", "sha256": ""},
+        {"name": "directional_60s.joblib", "sha256": ""},
+        {"name": "filter.joblib", "sha256": ""},
+    ],
+}
+
+
+class ModelSyncTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.source = self.root / "pocket"
+        self.target = self.root / "iq"
+        self.target.mkdir()
+        for relative, text in FILES.items():
+            _write(self.source, relative, text)
+        model_dir = self.source / "data/signal_models/BTCUSD_otc/v1"
+        model_dir.mkdir(parents=True)
+        (model_dir / "metadata.json").write_text(
+            json.dumps(MODEL_METADATA, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        (model_dir / "directional_60s.joblib").write_bytes(b"directional")
+        (model_dir / "filter.joblib").write_bytes(b"filter")
+        (model_dir / "sessions").mkdir()
+        (model_dir / "sessions" / "old.json").write_text("{}", encoding="utf-8")
+        config = _config()
+        config["models"] = [dict(MODEL_ENTRY)]
+        self.config = _write(
+            self.target,
+            "tools/pocket_sync.json",
+            json.dumps(config, indent=2) + "\n",
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def refresh_models(self) -> int:
+        return main(
+            [
+                "--source",
+                str(self.source),
+                "--target",
+                str(self.target),
+                "--config",
+                str(self.config),
+                "--refresh",
+                "--models",
+            ]
+        )
+
+    def sync_models(self, **kwargs) -> int:
+        return sync(
+            self.source,
+            self.target,
+            config_path=self.config,
+            sync_core=False,
+            sync_models=True,
+            **kwargs,
+        )
+
+    def test_copies_model_files_and_generates_manifest(self) -> None:
+        self.assertEqual(0, self.refresh_models())
+        self.assertEqual(0, self.sync_models())
+
+        target_dir = self.target / "data/signal_models/BTCUSD_otc/v1"
+        self.assertEqual(b"directional", (target_dir / "directional_60s.joblib").read_bytes())
+        self.assertEqual(b"filter", (target_dir / "filter.joblib").read_bytes())
+        self.assertFalse((target_dir / "sessions").exists())
+        manifest = json.loads(
+            (self.target / "data/models/BTCUSD_otc/signal_model.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual("paper", manifest["promotion_scope"])
+        self.assertFalse(manifest["promotion_eligible"])
+        self.assertEqual("data/signal_models/BTCUSD_otc/v1", manifest["artifact_path"])
+        target_manifest = json.loads(
+            (self.target / "pocket_core/SYNC_MANIFEST.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertIn("BTCUSD_otc/v1", target_manifest["models"])
+        self.assertEqual(0, self.sync_models(check=True))
+
+    def test_missing_optional_source_verifies_vendored_copy(self) -> None:
+        self.assertEqual(0, self.refresh_models())
+        self.assertEqual(0, self.sync_models())
+        shutil.rmtree(self.source / "data/signal_models/BTCUSD_otc/v1")
+
+        self.assertEqual(0, self.sync_models(check=True))
+        self.assertEqual(0, self.refresh_models())
+        self.assertEqual(0, self.sync_models())
+
+    def test_model_conflict_and_force(self) -> None:
+        self.assertEqual(0, self.refresh_models())
+        self.assertEqual(0, self.sync_models())
+        target = self.target / "data/signal_models/BTCUSD_otc/v1/filter.joblib"
+        target.write_bytes(b"local edit")
+
+        self.assertEqual(1, self.sync_models())
+        self.assertEqual(b"local edit", target.read_bytes())
+        self.assertTrue(target.with_name("filter.joblib.incoming").is_file())
+
+        self.assertEqual(0, self.sync_models(force=True))
+        self.assertEqual(b"filter", target.read_bytes())
+        self.assertFalse(target.with_name("filter.joblib.incoming").exists())
+
+    def test_schema_mismatch_fails_refresh(self) -> None:
+        metadata = dict(MODEL_METADATA)
+        metadata["feature_schema_version"] = "4.0.0"
+        _write(
+            self.source,
+            "data/signal_models/BTCUSD_otc/v1/metadata.json",
+            json.dumps(metadata, indent=2) + "\n",
+        )
+        self.assertEqual(2, self.refresh_models())
+
+    def test_unsafe_model_target_fails(self) -> None:
+        config = json.loads(self.config.read_text(encoding="utf-8"))
+        config["models"][0]["target"] = "data/../outside"
+        self.config.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        with self.assertRaises(SyncError):
+            self.sync_models()
 
 
 class VendoredTreeTest(unittest.TestCase):

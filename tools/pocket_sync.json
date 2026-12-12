@@ -202,6 +202,31 @@
     "engines.signal": "pocket_core.signal",
     "utils.time_provider": "pocket_core.utils.time_provider"
   },
+  "models": [
+    {
+      "asset": "BTCUSD_otc",
+      "files": [
+        {
+          "name": "directional_60s.joblib",
+          "sha256": "c0644f053e3df383698176963237879673beb048ca41e3381dfac2fbbd518984"
+        },
+        {
+          "name": "filter.joblib",
+          "sha256": "fc23ef340f02bb26fe08bc24c0897df2f79a4dab9d85c479b3a12a7175dcfbf5"
+        },
+        {
+          "name": "metadata.json",
+          "sha256": "1b413bdc7f2cd99113362074811165420359d564cd007ee573ecf1e588a3cf03"
+        }
+      ],
+      "manifest": "data/models/BTCUSD_otc/signal_model.json",
+      "promotion_scope": "paper",
+      "source_optional": true,
+      "source": "data/signal_models/BTCUSD_otc/v8h_pool9_entry30_push",
+      "target": "data/signal_models/BTCUSD_otc/v8h_pool9_entry30_push",
+      "version": "v8h_pool9_entry30_push"
+    }
+  ],
   "namespace": "pocket_core",
   "runtime_dependencies": [
     "joblib",
