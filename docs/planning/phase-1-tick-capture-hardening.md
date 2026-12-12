@@ -2,7 +2,7 @@
 
 Status: Historical
 
-> This plan belongs to the retired IQ-specific analytical pipeline. The existing extension and receiver already provide tick-by-tick input. The IQ-specific collector and Pocket Auto training export remain active work in [Tick Runtime Rebuild](tick-runtime-rebuild.md).
+> This plan belongs to the retired IQ-specific analytical pipeline. The existing extension and receiver already provide tick-by-tick input. The active plan is [Active Build Plan](active-build-plan.md).
 
 > The checkboxes below are a historical implementation record, not the active IQ task list.
 
@@ -93,7 +93,7 @@ Out of scope: candle aggregation, AMT features, ML, execution.
 
 ## Acceptance Criteria
 
-- [x] Project owner confirmed the per-tick meaning of accepted frames; see [Tick Runtime Rebuild](tick-runtime-rebuild.md).
+- [x] Project owner confirmed the per-tick meaning of accepted frames; see [Active Build Plan](active-build-plan.md).
 - [ ] `at` semantics are documented.
 - [x] A stream-store restart recovers persisted sequence/state; rolling features warm up again.
 - [x] Persisted events can be replayed to compare rebuilt and recorded candles.

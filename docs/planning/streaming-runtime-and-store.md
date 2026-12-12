@@ -5,7 +5,7 @@ Status: Historical
 > This document records the former IQ-specific stream-store and candle-close
 > runtime. That implementation has been removed from the working tree; this
 > page is historical, not an operating specification. The active design is in
-> [Tick Runtime Rebuild](tick-runtime-rebuild.md).
+> [Active Build Plan](active-build-plan.md).
 
 ---
 

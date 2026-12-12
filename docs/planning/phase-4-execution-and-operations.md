@@ -2,7 +2,7 @@
 
 Status: Historical
 
-> This candle-close ML and API-execution plan is superseded. IQ's active design runs Pocket Auto 3's event-driven engine and uses the Chrome extension as its execution boundary, with broker-reported settlement. See [Tick Runtime Rebuild](tick-runtime-rebuild.md).
+> This candle-close ML and API-execution plan is superseded. The active design runs the vendored event-driven engine, uses the Chrome extension as its capture boundary, and will place Blitz orders through `iqoption_api/`. See [Active Build Plan](active-build-plan.md).
 
 The remaining sections record the previous design and are not an active checklist.
 

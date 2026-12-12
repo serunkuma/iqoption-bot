@@ -53,16 +53,16 @@ These fields are optional and inconsistent. They are not a substitute for a cano
 
 ## Metadata That Is Configured, Not Discovered
 
-The engine does not read instrument metadata from the feed. Three values are configured in `config/default.toml` for the single active instrument:
+The engine does not read instrument metadata from the feed. Three values are configured in `settings.json` for the single active instrument:
 
 | Value | Config key | Used by |
 |-------|------------|---------|
-| Active instrument | `instrument.active_id` | Sampler filter |
-| Price bin width | `instrument.bin_size` | TPO profile |
-| Pip size | `instrument.pip_size` | Reserved; not yet consumed |
-| Payout per horizon | `router.payouts` | EV and the trade hurdle |
+| Active instrument | `asset.active_id` | Feed filter |
+| Asset label for the vendored engine | `asset.pocket_asset` | `TickData.asset` |
+| Display name | `asset.display_name` | Logs and journals |
+| Payout | `execution.payout` | Paper profit and breakeven |
 
-These are operator-supplied assumptions. They must be checked manually and updated when the platform changes them.
+These are operator-supplied assumptions. They must be checked manually and updated when the platform changes them. Payout in particular is a quote, not a constant; the live quote is authoritative.
 
 ---
 

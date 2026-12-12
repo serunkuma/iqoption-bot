@@ -2,155 +2,109 @@
 
 Status: Current
 
-> Documents in this folder define **the system's architecture, components, configuration, deployment, and operations** — how the pieces fit together to form a working whole.
+> Documents in this folder define the system's architecture, components, configuration, and operations — how the pieces fit together.
 
 ---
 
 ## What Goes Here
 
-This category answers **"how does the system work?"** — the architecture, component interactions, configuration schema, deployment topology, and operational runbooks.
+This category answers **"how does the system work?"**.
 
-| Type | Examples in this project | When to Create |
-|------|--------------------------|----------------|
-| Architecture overview | Browser extension → receiver → tick store → feature engine | First — establishes mental model |
-| Component specs | Receiver, candle builder, TPO engine, model service | During implementation |
-| Configuration reference | `config/default.toml`, environment variables | After config is stable |
-| API / interface docs | Browser-to-receiver WebSocket, internal contracts | When interfaces are defined |
-| Deployment guide | Local Windows service, data directories | Before launch |
-| Runbook / operations | Health checks, logs, gap handling, recovery | Before launch |
-| Testing strategy | Unit, replay, integration, model validation | During testing phase |
+| Type | Example in this project |
+|---|---|
+| Architecture overview | Extension → receiver → Data Engine → Signal Engine → execution |
+| Component specs | Receiver, feed, event runtime, paper execution |
+| Configuration reference | `settings.json` schema and validation |
+| Interface docs | Browser-to-receiver socket, internal contracts, the planned broker API |
+| Testing strategy | What the runnable suite covers and what it does not |
+| Validation gate | When a model may touch demo or live |
 
 ---
 
 ## Numbering Convention
 
-Use a numbered series that mirrors the system's logical layers:
-
-```
+```text
 system/
 ├── README.md
-├── 01_OVERVIEW.md                 ← Current system and target architecture
+├── 01_OVERVIEW.md                 ← Current system and scope
 ├── 02_COMPONENTS.md               ← Component responsibilities and wiring
-├── 03_CONFIGURATION.md            ← TOML schema, defaults, validation
+├── 03_CONFIGURATION.md            ← settings.json schema and validation
 ├── 04_INTERFACES.md               ← External and internal contracts
 ├── 05_TESTING.md                  ← Test strategy and coverage gaps
-├── 06_SECURITY.md                 ← Security model and trading safety
-├── 07_DATA_PIPELINE.md            ← Capture → store → snapshot → dataset
-├── 08_ML_PIPELINE.md              ← Four-horizon calibrated classifiers
-├── 09_MODEL_VALIDATION.md         ← Walk-forward gate and calibration
+├── 06_SECURITY.md                 ← Secrets and trading safety
+├── 07_DATA_PIPELINE.md            ← Tick ingress to dataset
+├── 08_ML_PIPELINE.md              ← IQ-owned event model (Planning)
+├── 09_MODEL_VALIDATION.md         ← Validation gate (Planning)
 ├── 10_LIMITATIONS_AND_BACKLOG.md  ← Gaps and prioritised improvements
 ├── 11_RUNTIME_AND_ENTRYPOINT.md   ← runner.py commands and wiring
-├── 12_MODEL_SUITE.md              ← Training, calibration, evaluation table
-├── 13_SIGNAL_ROUTER.md            ← EV hurdle and proposal selection
-├── 14_EXECUTION_AND_RESOLUTION.md ← Paper broker and trade resolution
-└── 15_REPORTS_AND_DIAGNOSTICS.md  ← diagnose, build, train, backtest output
+├── 12_MODEL_SUITE.md              ← Event model artifact (Planning)
+├── 13_SIGNAL_ROUTER.md            ← Historical: removed EV router
+├── 14_EXECUTION_AND_RESOLUTION.md ← Paper now, broker settlement next
+├── 15_REPORTS_AND_DIAGNOSTICS.md  ← Historical: removed report bundle
+├── 16_STREAMING_RUNTIME_AND_STORE.md ← Historical: removed streaming store
+├── 17_POCKET_CORE_SYNC.md         ← Vendored engine sync and pinning
+├── 18_PAPER_RUNTIME_AND_ENGINES.md ← The runnable lane end to end
+├── 19_IQ_OPTION_API.md            ← Broker history + Blitz execution (Planning)
+└── 20_IQ_MODEL_OWNERSHIP.md       ← IQ data, labels, artifacts (Planning)
 ```
 
-Not every project needs every file. Add only what the project requires.
-
----
-
-## Population Process
-
-1. **First pass** — Agent extracts architecture from source documents and project code during kickstart
-2. **During implementation** — As components are built, document their interfaces and dependencies
-3. **During testing** — As edge cases are discovered, document error handling and recovery
-4. **Before launch** — Create deployment and runbook docs
-
----
-
-## Relationship to Other Categories
-
-```
-docs/concepts/  ──►  "Why" — philosophy, beliefs, rationale
-docs/data/      ──►  "What" — data structures, formulas, pipelines
-docs/system/    ──►  "How" — architecture, components, deployment  ← You are here
-```
-
-System docs implement the concepts and process the data. Every component should trace to a concept in `docs/concepts/` and consume/produce data specified in `docs/data/`.
+A doc that describes removed code is `Historical`, never `Current`.
 
 ---
 
 ## Key Principles
 
-- **Diagrams required** — every architecture overview includes an ASCII or Mermaid flow diagram
-- **Component boundaries explicit** — each component has defined responsibilities, inputs, and outputs
-- **Configuration cross-referenced** — every config key links to its validation rules and default value
-- **Error states documented** — every interface doc includes error responses and recovery steps
-- **Runbook is testable** — a fresh operator should be able to follow the runbook without asking questions
-- **Status labels mandatory** — every doc starts with `Status: Current`, `Status: Planning`, or `Status: Historical`
-- **Operator-first for operators** — RUNBOOK.md and README.md start with "what to do" before "why it works"
-- **Copy-paste ready** — every command and code example is complete, tested, uses full paths (not abbreviations)
+- **Diagrams required** — every architecture overview includes a flow diagram.
+- **Component boundaries explicit** — each component states its inputs, outputs, and owner.
+- **Configuration cross-referenced** — every setting links to its validation rule.
+- **Error states documented** — every interface doc lists failure modes and recovery.
+- **Status labels mandatory** — `Current`, `Planning`, or `Historical`.
+- **`Current` means runnable today** — enforced by `tools/check_docs.py`.
+- **Copy-paste ready** — commands use the virtual environment path in full.
 
 ---
 
-## Operator-First Language Guide
+## Relationship to Other Categories
 
-For operator-focused docs (RUNBOOK.md, README.md "Running" section):
-
-1. **Start with workflow** — describe the exact steps before explaining architecture
-2. **Real-money warnings upfront** — if this is production/real-money code, say it in the first line
-3. **Three clear modes** — distinguish between "signal-only", "demo/paper", and "live" modes
-4. **Preflight validation required** — operators should verify dependencies before running
-5. **Troubleshooting guide** — include common issues and exact fix steps
-6. **Copy-paste ready commands** — use `.venv/bin/python`, not bare `python`; include all flags
-7. **Numbered steps** — 1, 2, 3... numbered sequences are easier to follow than bullet points
-
-Example structure:
-```
-# RUNBOOK: Operating [Project]
-
-## Core Rules (what's immutable)
-
-## Daily Workflow
-1. Step 1
-   ```bash
-   exact command here
-   ```
-2. Step 2
-   ...
-
-## Troubleshooting
-### Issue: [Problem]
-- Diagnosis: [how to check]
-- Solution: [exact steps]
+```text
+docs/concepts/  ──►  "Why" — philosophy and rationale
+docs/data/      ──►  "What" — contracts, formulas, provenance
+docs/system/    ──►  "How" — architecture, components, operations  ← you are here
+docs/planning/  ──►  "Next" — milestones and acceptance
 ```
 
 ---
 
-## Doc Template (System)
-
-When creating a new system doc, follow this structure:
+## Doc Template
 
 ```markdown
 # Document Title
 
-## Overview
-What this document covers, who it's for.
+Status: Current
 
-## Content
-Main body — tables, diagrams, code blocks.
-
-## Key Files
-- `src/path/to/file.py` — what this file does
-
-## Related Documentation
-- `docs/concepts/xx_*.md`
-- `docs/data/xx_*.md`
+> One-sentence purpose and scope.
 
 ---
 
-*Last updated: 2026-11-18*
+## ...
+Main body: tables, diagrams, code blocks.
+
+## Related Documentation
+- ...
+
+---
+
+*Last updated: YYYY-MM-DD*
 ```
 
 ---
 
 ## Related
 
-- `docs/concepts/README.md` — design philosophy behind the architecture
-- `docs/data/README.md` — data specifications consumed by components
-- `AGENTS.md` Section 4 (architecture) and Section 5 (configuration) live here
+- [Concepts guide](../concepts/README.md)
+- [Data guide](../data/README.md)
+- [Agent Guide](../../AGENTS.md)
 
 ---
 
-*Last updated: 2026-11-19*
+*Last updated: 2026-12-12*

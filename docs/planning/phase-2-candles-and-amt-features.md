@@ -2,7 +2,7 @@
 
 Status: Historical
 
-> This IQ-specific candle/AMT feature plan is retired. IQ will use Pocket Auto 3's event-driven signal engine rather than recreate this feature and label pipeline. IQ-owned collection/export remains active work in [Tick Runtime Rebuild](tick-runtime-rebuild.md).
+> This IQ-specific candle/AMT feature plan is retired. IQ uses the vendored event-driven signal engine rather than recreating this feature and label pipeline. IQ-owned collection remains active work in [Active Build Plan](active-build-plan.md).
 
 The remaining sections record the previous implementation and are not an active checklist.
 

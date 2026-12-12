@@ -2,7 +2,7 @@
 
 Status: Historical
 
-> IQ Option will not train ML models. Training and model creation remain in Pocket Auto 3. This IQ-specific ML plan is retired; the active IQ responsibilities are training-workflow documentation, native-format data export, and versioned artifact import in [Tick Runtime Rebuild](tick-runtime-rebuild.md).
+> **Superseded 2026-12-12.** This plan assumed IQ would never train models. That is reversed: IQ trains its own models on IQ-collected ticks and owns its artifacts. The active plan is [Active Build Plan](active-build-plan.md).
 
 The remaining sections record the previous implementation and are not an active checklist.
 

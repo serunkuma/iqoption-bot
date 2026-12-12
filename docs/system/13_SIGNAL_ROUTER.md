@@ -1,6 +1,8 @@
 # Signal Router
 
-Status: Current
+Status: Historical
+
+> **Superseded 2026-12-12.** This document describes the removed EV router for the deleted candle-close pipeline. Blitz trading removes horizon selection, so the router has no place in the current design; the surviving idea is a deterministic filter over candidate events. Kept as a record. See [Active Build Plan](../planning/active-build-plan.md) and [ML Pipeline](08_ML_PIPELINE.md).
 
 > The router converts calibrated horizon probabilities into at most one actionable proposal, or a no-trade decision with a reason code. It never clamps a probability to force a trade.
 

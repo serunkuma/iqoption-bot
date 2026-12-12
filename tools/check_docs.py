@@ -1,10 +1,16 @@
 """Documentation checker.
 
-Keeps the documentation tree honest. Three rules are enforced:
+Keeps the documentation tree honest. Four rules are enforced:
 
 1. Every markdown file under ``docs/`` carries a status label.
 2. Every relative markdown link resolves to a file that exists.
 3. Every markdown file under ``docs/`` is reachable from ``docs/index.md``.
+4. A ``Status: Current`` document does not reference code that has been
+   removed from the working tree.
+
+Rule 4 exists because the previous documentation set labelled documents
+``Current`` while they described the deleted ``engine/`` package, so readers
+and agents were sent to code that no longer existed.
 
 Run it directly or through the entry point::
 
@@ -40,8 +46,43 @@ INDEX_DOC = Path("docs") / "index.md"
 MISSING_STATUS = "missing status"
 BROKEN_LINK = "broken link"
 ORPHAN = "orphan doc"
+STALE_REFERENCE = "stale reference"
 
-ALL_KINDS = (MISSING_STATUS, BROKEN_LINK, ORPHAN)
+ALL_KINDS = (MISSING_STATUS, BROKEN_LINK, ORPHAN, STALE_REFERENCE)
+
+#: Constructs that identify code removed from the working tree. A document
+#: labelled ``Status: Current`` must not mention them; a ``Historical`` or
+#: ``Planning`` document may, because it is describing the past or the target.
+STALE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"\bengine/"
+            r"(?:models|store|sampler|features|router|backtest|execution"
+            r"|reports|stream|domain)\b"
+        ),
+        "references a removed engine module",
+    ),
+    (
+        re.compile(r"\brunner\.py\s+(?:serve|build|train|backtest)\b"),
+        "references a removed runner command",
+    ),
+    (
+        re.compile(r"\bconfig/default\.toml\b"),
+        "references the orphaned TOML configuration",
+    ),
+    (
+        re.compile(r"\b(?:core16-v\d+|amt-v\d+)\b"),
+        "references the removed feature stack",
+    ),
+    (
+        re.compile(r"\btraining (?:stays|remains) in\s+Pocket Auto\b", re.IGNORECASE),
+        "claims the donor project owns training",
+    ),
+    (
+        re.compile(r"\bupstream source for\s+`?pocket_core`?", re.IGNORECASE),
+        "describes the donor project as an upstream",
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -118,6 +159,27 @@ def _orphan_issues(root: Path, files: list[Path]) -> list[Issue]:
     return issues
 
 
+def _stale_issues(relative: str, text: str) -> list[Issue]:
+    """Removed-code references inside a document that claims to be current."""
+
+    status = STATUS_LINE.search(text)
+    if status is None or status.group(1) != "Current":
+        return []
+
+    issues: list[Issue] = []
+    for pattern, detail in STALE_PATTERNS:
+        found = {match.group(0) for match in pattern.finditer(text)}
+        for token in sorted(found):
+            issues.append(
+                Issue(
+                    STALE_REFERENCE,
+                    relative,
+                    f"{detail}: {token!r}",
+                )
+            )
+    return issues
+
+
 def check_docs(root: Path | str = ".") -> Report:
     """Sweep a repository and return every documentation problem found."""
 
@@ -139,6 +201,9 @@ def check_docs(root: Path | str = ".") -> Report:
             report.issues.append(
                 Issue(MISSING_STATUS, relative, "no Status: Current|Planning|Historical")
             )
+
+        if in_docs:
+            report.issues.extend(_stale_issues(relative, text))
 
         for target in _iter_links(text):
             if not (path.parent / target).resolve().exists():
@@ -163,7 +228,10 @@ def format_report(report: Report) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="check_docs.py",
-        description="Validate documentation status labels, links, and index coverage.",
+        description=(
+            "Validate documentation status labels, links, index coverage, "
+            "and stale references."
+        ),
     )
     parser.add_argument("--root", default=".", help="repository root (default: .)")
     args = parser.parse_args(argv)

@@ -2,7 +2,7 @@
 
 Status: Historical
 
-> This document describes the retired IQ-specific feature/model/EV-router design. IQ will run Pocket Auto 3's `manual` or `trained` event engine instead; training stays in Pocket Auto 3. The current IQ integration plan is [Tick Runtime Rebuild](tick-runtime-rebuild.md).
+> **Superseded 2026-12-12.** This document describes the retired IQ-specific feature/model/EV-router design. The surviving idea is a deterministic event filter, not a horizon router. IQ now trains its own models on its own data; training no longer stays in the donor project. See [Active Build Plan](active-build-plan.md) and [ML Pipeline](../system/08_ML_PIPELINE.md).
 
 ## Purpose
 

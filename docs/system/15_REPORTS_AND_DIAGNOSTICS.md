@@ -1,8 +1,10 @@
 # Reports and Diagnostics
 
-Status: Current
+Status: Historical
 
-> Reports audit the engine; they never change a model, a trade, or a dataset. `diagnose` reports data quality, `build` reports exclusions, `train` reports held-out metrics, and `backtest` writes a JSON/Markdown pair.
+> **Superseded 2026-12-12.** This document describes report output from the removed `build`, `train`, and `backtest` commands. Kept as a record. Current diagnostics are the paper lane journals and heartbeat; see [Paper Runtime and Engines](18_PAPER_RUNTIME_AND_ENGINES.md).
+
+> Reports audit the engine; they never change a model, a trade, or a dataset.
 
 ---
 

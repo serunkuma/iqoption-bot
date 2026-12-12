@@ -2,7 +2,7 @@
 
 Status: Current
 
-> This document specifies clock-aligned 1-minute OHLC candles built from accepted price-update events. Payload `volume` is not aggregated or treated as traded volume. Offline candles are grouped during `build`; the streaming path uses `engine/stream/CandleBuilder` and persists finalized candle parts.
+> This document specifies clock-aligned 1-minute OHLC candles built from accepted price-update events. Payload `volume` is not aggregated or treated as traded volume. The vendored Data Engine in `pocket_core/` builds candles from the live tick stream.
 
 ---
 

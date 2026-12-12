@@ -1,148 +1,93 @@
-# Pocket Core Sync
+# Vendored Engine Sync
 
 Status: Current
 
-## Overview
+> `pocket_core/` is a generated snapshot of the donor project's event-lane code, pinned by hash. This document covers how it is synced and what the pin means. It is a provenance record, not an architectural claim.
 
-The IQ Option bot is an independent project. It vendors the Pocket Auto v3 parts it needs into the top-level `pocket_core/` package instead of importing Pocket Auto at runtime or installing it as a dependency.
+---
 
-The first vendored slice is the event lane:
+## What It Is
 
-- shared contracts
-- the canonical `DataEngine`, candle history, snapshot builder, shared/derived-free event features, hour auction, physics, and structure
-- the `event_driven` model, calibration, chain memory, ledger, and inference helpers
-- the signal quality helper
-- the Wilson-interval helper used by the event ledger
-- the non-blocking event bus
-- the broker-time utility
+`pocket_core/` contains the Data Engine and Signal Engine code this repository uses, with imports rewritten into the `pocket_core` namespace. It is not installed, not fetched at runtime, and not edited by hand.
 
-The sync also imports a compatible trained event package from Pocket's `data/signal_models/` and generates a paper-only IQ manifest at `data/models/{asset}/signal_model.json`. The current BTCUSD package is `v8h_pool9_entry30_push`.
+The donor project (Pocket Auto v3) is a **concept donor**. IQ Option Bot is a separate project for a different broker.
 
-Proposal models, `ModelRunner`, the arbiter, broker adapters, execution, reporting, Redis, and Pocket's runner are not part of this slice.
+---
 
-> Compatibility note: the vendored `pocket_core` snapshot and the BTCUSD package share feature schema `5.0.0` and filter schema `1.0.0`. Pocket may contain newer uncommitted location-feature code that is not compatible with this package. Do not refresh `pocket_core` to that code until a package is retrained; the sync pin intentionally stays on the last compatible snapshot.
-
-> Source availability: the Pocket `data/signal_models/BTCUSD_otc/v8h_pool9_entry30_push` source directory is no longer present in the checkout. IQ retains the pinned vendored copy. The model entry is marked `source_optional: true`: the sync verifies the vendored target files against the pinned hashes when the source is absent, and `--refresh --models` skips the missing source. Restore the source package or train a new package before changing the pin.
-
-## Two-Repo Boundary
+## Layout
 
 ```text
-pocket-auto-v3 (upstream, development input)
-  core/...
-  engines/data/...
-  engines/signal/event_driven/...
-  engines/events/...
-  engines/risk/bust.py
-  utils/time_provider.py
-  data/signal_models/{asset}/{version}/
-        |
-        |  tools/sync_pocket.py
-        |  tools/pocket_sync.json (allowlist + pinned hashes)
-        v
-iqoption-bot
-  pocket_core/                 generated snapshot; do not hand-edit
-  pocket_core/SYNC_MANIFEST.json
-  data/signal_models/{asset}/{version}/   imported model package
-  data/models/{asset}/signal_model.json   generated paper-only manifest
-  tools/pocket_sync.json
-  tools/sync_pocket.py
-  iqoption_bot/engines/        IQ-owned adapters
+tools/pocket_sync.json          allowlist, rewrite rules, pinned source hashes
+tools/sync_pocket.py            sync tool
+pocket_core/                    generated snapshot; do not hand-edit
+pocket_core/SYNC_MANIFEST.json  source commit, dirty flag, per-file hashes
 ```
 
-Pocket Auto is the upstream source for `pocket_core`. IQ does not import or run Pocket's `runner.py`, and IQ-owned code does not live in a root-level `engines` package.
+`SYNC_MANIFEST.json` records `concepts_version` (currently `2026.12.1`), the source commit, a dirty flag, and a `source`/`source_sha256`/`target_sha256` triple per file.
 
-## Source Config
+---
 
-`tools/pocket_sync.json` is the tracked pin. It declares:
-
-- `sync_schema_version` and `concepts_version`
-- the `pocket_core` namespace
-- the import map used to rewrite Pocket imports
-- forbidden imports that must never enter the snapshot
-- runtime dependency names for the vendored tree
-- generated empty `__init__.py` targets
-- every vendored source file with its `sha256`
-- a `models` section with the package asset, version, source directory, target directory, generated manifest path, and pinned file hashes
-
-The sync verifies every pinned hash before writing. A Pocket change therefore requires a deliberate `--refresh` and review; it cannot silently change the vendored tree or a model package.
-
-## Target Manifest
-
-`pocket_core/SYNC_MANIFEST.json` records:
-
-- the concepts version
-- the source commit and whether the Pocket worktree was dirty
-- per-file source and target hashes
-- per-model source, target, manifest hashes, and conflict state
-- current conflicts
-
-The manifest is deterministic: it contains no sync timestamp and no absolute machine path. `pocket_core/**` is forced to LF endings so the target hashes stay stable on Windows.
-
-## Commands
-
-Run from the IQ repository root with the IQ virtual environment:
+## Sync
 
 ```powershell
-# Recompute code + model pins after a reviewed Pocket change
-.\.venv\Scripts\python.exe -m tools.sync_pocket --source C:\Users\sirer\Documents\GitHub\pocket-auto-v3 --refresh --all
+# Verify the current snapshot against the pin
+.\.venv\Scripts\python.exe -m tools.sync_pocket --source <donor-path> --check --core
 
-# Report code + model drift without writing
-.\.venv\Scripts\python.exe -m tools.sync_pocket --source C:\Users\sirer\Documents\GitHub\pocket-auto-v3 --check --all
+# Re-sync core code from a clean donor checkout
+.\.venv\Scripts\python.exe -m tools.sync_pocket --source <donor-path> --core
 
-# Apply code + model sync
-.\.venv\Scripts\python.exe -m tools.sync_pocket --source C:\Users\sirer\Documents\GitHub\pocket-auto-v3 --all
-
-# Sync only the model package, or only pocket_core
-.\.venv\Scripts\python.exe -m tools.sync_pocket --source C:\Users\sirer\Documents\GitHub\pocket-auto-v3 --models
-.\.venv\Scripts\python.exe -m tools.sync_pocket --source C:\Users\sirer\Documents\GitHub\pocket-auto-v3 --core
-
-# Overwrite locally edited vendored/model files after review
-.\.venv\Scripts\python.exe -m tools.sync_pocket --source C:\Users\sirer\Documents\GitHub\pocket-auto-v3 --all --force
+# Porcelain output for scripts
+.\.venv\Scripts\python.exe -m tools.sync_pocket --source <donor-path> --check --core --porcelain
 ```
 
-`--source` may also come from the `POCKET_AUTO_SOURCE` environment variable. The source path is a development input and is not hardcoded.
+| Flag | Meaning |
+|---|---|
+| `--source` | Path to the donor checkout |
+| `--target` | Target package directory (default `pocket_core`) |
+| `--config` | Allowlist path (default `tools/pocket_sync.json`) |
+| `--check` | Verify only; do not write |
+| `--force` | Overwrite conflicting targets |
+| `--refresh` | Refresh pinned source hashes after an intentional update |
+| `--core` | Sync the core scope |
+| `--models` | **Retired.** Model artifact import is no longer part of the plan |
 
-`--check --all` requires the Pocket worktree to match the pinned code hashes. If Pocket has newer uncommitted feature code that is incompatible with the selected package, use `--check --models` for the model and keep the code pin at the last compatible snapshot. Do not run `--refresh --core` until a retrained package is available.
+`--all` remains available for core scope bundles.
 
-## Conflict Policy
-
-- A missing target file is written.
-- A target file that already matches the desired rewritten content is left alone.
-- A target file that differs from both the desired content and the previous target hash is a local edit. The tool writes a `.incoming` file, reports a conflict, and exits nonzero.
-- `--force` overwrites the local edit and removes the stale `.incoming` file.
-- Model files (`metadata.json`, `directional_60s.joblib`, `filter.joblib`) and the generated manifest follow the same conflict policy.
-- Pocket `sessions/` are never copied; IQ paper session archives stay under the imported package's own `sessions/` directory.
-- `.incoming` files are ignored by git.
+---
 
 ## Rules
 
-- Do not hand-edit `pocket_core/` or the imported model package. Change Pocket or the allowlist and re-sync.
-- Imported model manifests are paper-only; do not set `promotion_scope: "live"` without a separate review.
-- Keep IQ-specific behavior in `iqoption_bot/engines/`.
-- Do not add root-level `engines/`; it would shadow Pocket's package name.
-- Run the focused sync tests and the documentation checker after changing the sync system.
+1. **Never hand-edit `pocket_core/`.** Change the donor or the allowlist and re-sync.
+2. **Never refresh the pin casually.** A pin change invalidates every IQ model artifact that records the vendored commit.
+3. **Do not import the donor's runner.** `runner.py` here owns the process.
+4. **Do not make IQ config look like donor config.** Use the typed settings adapter and fail explicitly.
+5. **Keep the allowlist explicit.** Every file in the snapshot is listed with a source and a hash.
 
-## Validation
+---
 
-```powershell
-.\.venv\Scripts\python.exe -m unittest tests.test_sync_pocket -v
-.\.venv\Scripts\python.exe -m tools.sync_pocket --source C:\Users\sirer\Documents\GitHub\pocket-auto-v3 --check --models
-.\.venv\Scripts\python.exe runner.py check
-.\.venv\Scripts\python.exe -c "import importlib, pkgutil, pocket_core; [importlib.import_module(m.name) for m in pkgutil.walk_packages(pocket_core.__path__, pocket_core.__name__ + '.')]; print('pocket_core import ok')"
-.\.venv\Scripts\python.exe tools\check_docs.py
-```
+## Model Artifacts Are Not Synced
 
-Use `--check --all` when the Pocket worktree is clean and matches the pinned compatible snapshot.
+The earlier plan imported donor-trained packages through `--models`. That is retired: IQ trains its own models on IQ data, and no donor artifact enters this repository. See [IQ Model Ownership](20_IQ_MODEL_OWNERSHIP.md).
 
-## Key Files
+The existing `data/signal_models/` package is a pre-plan artifact used by the current trained-mode lane; it is not the future model source.
 
-- `tools/pocket_sync.json` — allowlist, import map, model package pins, and source hashes
-- `tools/sync_pocket.py` — sync, rewrite, model copy, conflict detection, and manifest writer
-- `pocket_core/SYNC_MANIFEST.json` — generated code and model snapshot record
-- `data/models/{asset}/signal_model.json` — generated paper-only trained manifest
-- `tests/test_sync_pocket.py` — focused unit tests with a fake Pocket source
+---
+
+## Compatibility
+
+The snapshot and any imported package share a `feature_schema` and `filter_schema` version. If the donor contains newer, incompatible feature code, do not refresh `pocket_core/` until an IQ artifact has been retrained against it.
+
+The artifact manifest pins the schema version, so a mismatched pair fails closed instead of producing confident nonsense.
+
+---
 
 ## Related Documentation
 
-- [Tick Runtime Rebuild](../planning/tick-runtime-rebuild.md) — the runtime rebuild and later integration phases
-- [Agent Guide](../../AGENTS.md) — source of truth for repository rules
+- [System Overview](01_OVERVIEW.md)
+- [Paper Runtime and Engines](18_PAPER_RUNTIME_AND_ENGINES.md)
+- [IQ Model Ownership](20_IQ_MODEL_OWNERSHIP.md)
+- [Active Build Plan](../planning/active-build-plan.md)
+
+---
+
+*Last updated: 2026-12-12*

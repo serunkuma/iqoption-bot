@@ -79,7 +79,7 @@ The receiver recognises the identity fields above when formatting logs. They are
 5. Copy `msg` into a dictionary and stamp `received_at` if absent.
 6. Append the dictionary to `history_by_active_id[active_id]`.
 7. Call `process_tick`, which logs OHLCV values and the current buffer length.
-8. Call the optional tick sink, which `runner.py serve` wires to `StreamStore`.
+8. Call the optional tick sink, which `runner.py paper` wires to the feed.
 
 ### Buffer Semantics
 
@@ -157,13 +157,16 @@ The current stream store exposes event, candle-close, gap-minute, late-reject, i
 
 ## Persistence
 
-`runner.py serve` persists accepted events in Parquet parts, partitioned by UTC receipt date/hour under `data/stream/events/`, and finalized candles under `data/stream/candles/`. It also writes `state.json` for sequence/bucket recovery and the forming candle. Paper mode writes decision and trade journals under the stream root.
+The receiver itself does not persist. It validates, stamps `received_at`, buffers up to `HISTORY_LIMIT` raw messages per `active_id`, and calls the installed tick sink.
 
-The event part contains a `raw_json` column with the original receiver payload. The payload `at` value stays in that payload and is never promoted to a timestamp column. Exact part schemas and recovery behavior are documented in [Streaming Runtime and Store](../system/16_STREAMING_RUNTIME_AND_STORE.md).
+Persistence belongs to the consumer:
 
-`build` continues to read existing `.csv`, `.jsonl`, and `.parquet` files, and also accepts a stream events directory (the store root or its `events` directory). The hourly parts are concatenated and stable-sorted by `(timestamp, sequence)`.
+- `runner.py paper` journals ticks, signals, and trades per run under `data/runs/{run_id}/`.
+- A dataset store (planned) writes an append-only Parquet corpus under `data/dataset/`.
 
-Use `runner.py serve --capture-only` to store events/candles without model inference, or `--shadow` to load a model and journal decisions without opening paper trades. This is still persistent capture; there is no `--raw-dir ''` option.
+The payload `at` value is retained as a field and is never promoted to a timestamp column. Exact run-journal schemas are documented in [Paper Runtime and Engines](../system/18_PAPER_RUNTIME_AND_ENGINES.md).
+
+Run journals are session-scoped, not training data. See [Dataset Store](11_DATASET_STORE.md).
 
 ### Duplicate Policy
 

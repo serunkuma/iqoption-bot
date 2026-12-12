@@ -2,7 +2,7 @@
 
 Status: Historical
 
-> This roadmap describes the previous IQ-specific AMT/ML build. The active direction is now the tick-runtime rebuild in [Tick Runtime Rebuild](planning/tick-runtime-rebuild.md); the implementation status and sequence below are historical context until that plan supersedes them.
+> This roadmap describes the previous IQ-specific AMT/ML build. The active direction is the [Active Build Plan](planning/active-build-plan.md); the implementation status and sequence below are historical context.
 
 ---
 

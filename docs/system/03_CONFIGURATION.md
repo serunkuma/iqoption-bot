@@ -2,235 +2,135 @@
 
 Status: Current
 
-> One TOML file configures the whole engine. Every section is validated at startup; an unknown key or an impossible combination fails loudly with exit code 2.
+> One typed JSON document, `settings.json`, configures the lane. `iqoption_bot/settings.py` validates it at startup; an unknown key, a wrong type, or an unsafe mode raises `SettingsError` and the command exits `2`.
 
 ---
 
 ## Loading
 
 | Source | Default |
-|--------|---------|
-| Config file | `config/default.toml` |
-| Override | `runner.py --config <path>` |
+|---|---|
+| Settings file | `settings.json` |
+| Override | `runner.py <command> --settings <path>` |
 
-`load_config` reads the file with `tomllib`, builds typed dataclasses, and validates them. `ConfigError` is raised for a missing file, an unknown key, a wrong type, an out-of-range value, or an inconsistent pair such as a payout for a horizon without labels. Snapshot timing has one candle-close cadence; there is no offset list.
-
-There are no environment-variable overrides yet. CLI flags override only per-command arguments such as `--input`, `--dataset`, `--model`, `--host`, `--port`, `--stream-dir`, and `--capture-only`.
-
-`config_hash(config)` serialises every field, sorts keys, and returns the first 16 hex characters of a SHA-256 digest. It is recorded in the build summary and on the model suite.
+There are no environment-variable overrides. `Settings.settings_hash()` produces a stable digest recorded in run metadata.
 
 ---
 
-## `[instrument]`
+## Top Level
 
-| Key | Default | Validation |
-|-----|---------|------------|
-| `symbol` | `"EURUSD"` | Display only |
-| `active_id` | `0` | Non-negative, or omitted/null to auto-select the first id present |
-| `pip_size` | `0.0001` | Positive |
-| `bin_size` | `0.00005` | Positive; TPO bin width in price units |
-
-`active_id` is how single-instrument operation is enforced. The sampler filters the store to this id before building anything. `null` means "use whichever id appears first", which is convenient for a test capture but ambiguous in production.
-
-`bin_size` should be small enough that a typical minute spans several bins and large enough that bins are not mostly single prints. For EURUSD, `0.00005` is five sub-pips.
+| Key | Values | Meaning |
+|---|---|---|
+| `schema_version` | `1` | Settings schema version |
+| `mode` | `paper` | Only `paper` is accepted in this slice |
 
 ---
 
-## `[candles]`
+## `asset`
 
-| Key | Default | Validation |
-|-----|---------|------------|
-| `interval_seconds` | `60` | At least 1 |
+| Key | Meaning |
+|---|---|
+| `active_id` | IQ `active_id` at capture time. `null` means "not yet discovered"; the feed rejects ticks until it is pinned. |
+| `pocket_asset` | Asset label handed to the vendored engine, e.g. `BTCUSD_otc`. Scheduled rename to `symbol`; the **value** must not change. |
+| `display_name` | Human-readable label, e.g. `BTC/USD OTC` |
 
-Changing the interval changes the meaning of `macro_candles`, `fast_candles`, and `min_ticks_per_bar`. It also invalidates `CANDLE_VERSION`.
-
----
-
-## `[context]`
-
-| Key | Default | Validation |
-|-----|---------|------------|
-| `macro_candles` | `7` | At least 1 |
-| `fast_candles` | `3` | At least 1, not greater than `macro_candles` |
-| `profile_min_ticks` | `30` | At least 1 |
-| `value_area_target` | `0.70` | In `(0, 1]` |
-| `tail_bins` | `3` | At least 1 |
-| `single_print_max_ticks` | `1` | Non-negative |
-| `volatility_min_changes` | `10` | At least 1 |
-| `epsilon` | `1e-9` | Positive; reserved for numerical guards |
-
-The macro window supplies the profile and `sigma_7`; the fast window supplies recent activity; the last completed candle supplies the most recent activity values. The forming candle is excluded from the feature vector. See [TPO and Value Area](../data/04_TPO_VALUE_AREA.md) and [Model inputs](../data/09_MODEL_INPUTS.md).
+`active_id` is how single-instrument operation is enforced.
 
 ---
 
-## `[snapshot]`
+## `signal`
 
-| Key | Default | Validation |
-|-----|---------|------------|
-| `entry_delay_ms` | `250` | Non-negative |
-| `entry_tolerance_seconds` | `1.0` | Non-negative |
-| `exit_tolerance_seconds` | `5.0` | Non-negative |
-| `min_ticks_per_bar` | `1` | At least 1 |
+| Key | Meaning |
+|---|---|
+| `calibration_path` | Event calibration overlay, e.g. `config/event_driven.btcusd.paper.json` |
 
-Offline sampling produces at most one snapshot per eligible minute at candle close. The runtime decision is triggered when the first event in a later minute closes the preceding candle. `entry_delay_ms`, entry tolerance, and exit tolerance apply after that close.
-
-Raising `min_ticks_per_bar` trades data volume for density confidence. The default accepts any non-empty completed bar; a real capture should probably use a higher value once tick cadence is known.
+The overlay is intentionally small: the vendored default calibration supplies detector bands, weights, expiry, and chain-filter defaults.
 
 ---
 
-## `[labels]`
+## `receiver`
 
-| Key | Default | Validation |
-|-----|---------|------------|
-| `horizons_seconds` | `[60, 90, 120, 180]` | Non-empty, positive, unique, ascending |
-| `tie_policy` | `"exclude"` | `exclude` or `keep` |
+| Key | Default | Meaning |
+|---|---|---|
+| `host` | `127.0.0.1` | Bind address |
+| `port` | `8765` | WebSocket port |
 
-`tie_policy = "keep"` retains tie rows in the dataset but they still carry `label = "tie"`, so they remain non-directional. The model trains on `label == "call"`; ties are never a direction.
-
-Every horizon must have a payout in `[router.payouts]`, and every payout must map to a configured horizon.
+Other receiver constants stay in `components/receiver.py`: `HISTORY_LIMIT` (500 raw messages per `active_id`) and `ASSET_NAMES_PATH`.
 
 ---
 
-## `[router]`
+## `execution`
 
 | Key | Default | Validation |
-|-----|---------|------------|
-| `min_ev` | `0.03` | In `[-1, 1)` |
-| `tie_break` | `"earliest_horizon"` | `earliest_horizon` or `highest_ev` |
-| `payouts` | see below | Table of `horizon = payout`; payout positive |
-
-```toml
-[router.payouts]
-60 = 0.80
-90 = 0.82
-120 = 0.84
-180 = 0.86
-```
-
-Payouts are configured, not scraped. They must be updated when the platform changes its rates, because EV and the win threshold depend on them directly. A stale payout silently changes every decision.
-
-`min_ev = 0.03` requires a 3% expected return per unit stake. See [Signal router](13_SIGNAL_ROUTER.md).
-
----
-
-## `[models]`
-
-| Key | Default | Validation |
-|-----|---------|------------|
-| `engine` | `"lightgbm"` | `lightgbm` or `sklearn` |
-| `calibration` | `"auto"` | `auto`, `isotonic`, `platt`, or `none` |
-| `purge_seconds` | `180` | Non-negative |
-| `embargo_seconds` | `0` | Non-negative |
-| `n_splits` | `5` | At least 2 |
-| `min_train_rows` | `500` | At least 1 |
-| `random_seed` | `7` | Any integer |
-| `n_estimators` | `300` | Any positive integer |
-| `learning_rate` | `0.03` | Any positive float |
-| `num_leaves` | `15` | Any positive integer |
-| `min_child_samples` | `50` | Any positive integer |
-| `runtime_path` | `"data/models/suite.joblib"` | Required configured runtime artifact path |
-
-`calibration = "auto"` selects isotonic when the calibration slice has at least 500 rows and Platt otherwise. A non-increasing Platt fit is rejected regardless of this setting.
-
-`purge_seconds = 180` matches the longest horizon: a training row whose label window overlaps the first test row is excluded. See [Model suite](12_MODEL_SUITE.md).
-
----
-
-## `[execution]`
-
-| Key | Default | Validation |
-|-----|---------|------------|
-| `mode` | `"paper"` | `paper`, `demo`, or `live` |
+|---|---|---|
 | `stake` | `1.0` | Positive |
-| `max_open_trades` | `1` | At least 1 |
-| `cooldown_seconds` | `0` | Non-negative pause after a paper trade resolves |
-| `daily_loss_limit` | `5.0` | Positive realized-loss limit, or `null` to disable |
+| `payout` | `null` | Required for paper mode; positive |
+| `max_open_trades` | `1` | Must be `1` in this slice |
+| `settlement_grace_seconds` | `5.0` | Non-negative |
+| `cooldown_seconds` | `0.0` | Non-negative |
 
-The runtime paper engine applies the one-open-trade, cooldown, and daily realized-loss gates. `demo` and `live` validate but raise `ExecutionError` when the broker is constructed; no order adapter ships.
-
----
-
-## `[stream]`
-
-| Key | Default | Validation / behavior |
-|-----|---------|-----------------------|
-| `root` | `"data/stream"` | Required non-empty store root |
-| `rotation_seconds` | `3600` | Positive multiple of `candles.interval_seconds`; hourly paths are currently fixed |
-| `flush_events` | `500` | At least 1 event before a count-based flush |
-| `compression` | `"zstd"` | `zstd`, `snappy`, `gzip`, or `none` |
-| `max_buffer_events` | `50000` | At least `flush_events`; exceeding the limit fails ingestion |
-
-`decisions_dir` and `state_file` are derived from `root`; they are not TOML keys.
+Paper mode fails closed when `payout` is `null`, because profit and breakeven are undefined without it.
 
 ---
 
-## `[store]`
+## `storage`
 
 | Key | Default | Meaning |
-|-----|---------|---------|
-| `root` | `"data"` | Build output directory |
-| `ticks_path` | `"data/ticks.parquet"` | Canonical tick store |
-| `snapshots_path` | `"data/snapshots.parquet"` | Reserved; snapshots are not written separately yet |
-| `models_path` | `"data/models"` | Model suite directory |
-| `reports_path` | `"reports"` | Backtest report directory |
+|---|---|---|
+| `data_root` | `data` | Base for local artifacts |
+| `run_root` | `data/runs` | Per-run journals and metadata |
+| `ledger_root` | `data/event_ledger` | Vendored candidate ledger |
+| `chain_root` | `data/event_memory` | Vendored chain memory |
+| `model_root` | `data/signal_models` | Imported or trained packages |
+| `manifest_root` | `data/models` | Manifests |
 
-`build` writes `features.parquet`, `labels.parquet`, and `dataset.parquet` under `root` in addition to `ticks_path`.
+All paths are repository-relative unless absolute. `data/` is gitignored.
 
 ---
 
-## `[data]`
+## `telemetry`
 
 | Key | Default | Meaning |
-|-----|---------|---------|
-| `input_path` | `"data/ticks.csv"` | Default input for `build` and `diagnose` |
+|---|---|---|
+| `heartbeat_seconds` | `5.0` | Heartbeat interval |
 
 ---
 
-## Receiver Constants
+## Planned Sections
 
-The capture component still uses module constants rather than the TOML file:
+| Section | Purpose | Milestone |
+|---|---|---|
+| `broker` | transport, ssid source, order journal path, caps | A2/A6 |
+| `dataset` | store root, flush thresholds | B1 |
 
-| Constant | Default | Meaning |
-|----------|---------|---------|
-| `HOST` | `"localhost"` | Bind address |
-| `PORT` | `8765` | WebSocket port |
-| `HISTORY_LIMIT` | `500` | Raw messages retained per `active_id` |
-| `ASSET_NAMES_PATH` | `asset_names.json` at the repo root | Display-name map |
-
-`runner.py serve` can override host and port. Moving these into the TOML file is backlog, not done.
+The dataset store gets its own root under `data/dataset/`; run journals stay run-scoped.
 
 ---
 
-## Version Constants
+## Validation Rules
 
-| Constant | Value | Scope |
-|----------|-------|-------|
-| `FEATURE_VERSION` | `amt-v4` | Full diagnostic table |
-| `CORE_FEATURE_VERSION` | `core16-v2` | Model inputs |
-| `LABEL_VERSION` | `snapshot-horizon-v1` | Labels |
-| `CANDLE_VERSION` | `1m-clock-v1` | Minute bucketing |
-| `DECISION_VERSION` | `candle-close-v1` | Decision cadence |
-| `MODEL_FORMAT_VERSION` | `joblib-v1` | Runtime model serialization |
-
-These are not configurable. Changing a definition requires a code change and a version bump, so an artefact can always be traced to the code that produced it.
+1. Unknown keys and wrong types fail.
+2. `mode` must be `paper`.
+3. `execution.payout` must be present and positive.
+4. `asset.active_id` may be `null` for discovery, but ticks are rejected until pinned.
+5. Paths resolve against the repository root.
 
 ---
 
 ## Secrets
 
 - `.env`, credentials, and account data stay local and gitignored.
-- No SSID, token, or account identifier belongs in `config/`, `asset_names.json`, docs, or logs.
-- Future execution credentials must come from environment variables or an OS secret store, never from the TOML file.
+- No `ssid`, token, or account identifier belongs in `settings.json`, `asset_names.json`, docs, or logs.
+- Broker credentials come from the live browser session or an OS secret store, never from this file.
 
 ---
 
 ## Related Documentation
 
-- [Runtime and entry point](11_RUNTIME_AND_ENTRYPOINT.md)
-- [Model suite](12_MODEL_SUITE.md)
-- [Signal router](13_SIGNAL_ROUTER.md)
-- [Security](06_SECURITY.md)
+- [Runtime and Entry Point](11_RUNTIME_AND_ENTRYPOINT.md)
+- [Security and Safety](06_SECURITY.md)
+- [Paper Runtime and Engines](18_PAPER_RUNTIME_AND_ENGINES.md)
 
 ---
 
-*Last updated: 2026-11-21*
+*Last updated: 2026-12-12*

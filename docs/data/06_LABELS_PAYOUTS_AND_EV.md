@@ -1,243 +1,99 @@
 # Labels, Payouts, and Expected Value
 
-Status: Current
+Status: Planning
 
-> This document defines the prediction target, binary-option payoff math, and the evaluation gate. Labels are attached to candle-close snapshots, priced at a delayed entry tick, and versioned `snapshot-horizon-v1`.
+> How a Blitz outcome becomes a label, and why the payout decides whether any win rate is profitable. Replaces the removed snapshot-horizon labels.
 
 ---
 
-## Binary Option Mechanics
+## Blitz Expiry
 
-A binary option pays a fixed profit if the chosen direction wins and loses the stake if it loses.
+A Blitz round expires on the **wall-clock minute boundary**, not `entry + 60`.
 
-| Outcome | Profit / loss per unit stake |
-|---------|-----------------------------|
-| Win | `+payout` |
-| Loss | `-1` |
-| Tie / refund | Configured; typically `0` or `-1` depending on platform rules |
+| Entry | Expiry | Exposure |
+|---|---|---|
+| `12:30:05` | `12:31:00` | 55 s |
+| `12:30:45` | `12:31:00` | 15 s |
+| `12:30:59` | `12:31:00` | 1 s |
 
-Where `payout` is the broker's profit rate, for example `0.80` for an 80% payout.
+Two consequences:
 
-### Breakeven Win Rate
+1. `expiry = ceil(entry_time, 60)`, derived from the quote, never from a duration argument.
+2. Late entries are short exposure and high execution risk. Gate entries to land several seconds before the boundary.
 
-With no tie and no fees:
+The current paper lane computes `entry + 60`, which is a known mismatch to fix before broker parity is measured.
 
-```text
-E[V] = q * payout - (1 - q)
-```
+---
 
-Setting `E[V] = 0`:
+## Labels
 
-```text
-q_breakeven = 1 / (1 + payout)
-```
+| Label | Rule |
+|---|---|
+| `win` | `CALL` and exit > entry, or `PUT` and exit < entry |
+| `loss` | the opposite |
+| `draw` | exit price equals entry price |
+| `excluded` | no valid exit tick |
+
+Rules:
+
+- `draw` and `excluded` never become a direction.
+- `excluded` is not a loss; treating it as one biases every metric.
+- Entry is the price actually available at decision time, not the signal's reference price.
+
+---
+
+## Payout Arithmetic
+
+| Quantity | Formula |
+|---|---|
+| Breakeven win rate | `1 / (1 + payout)` |
+| EV per unit stake | `q × (1 + payout) − 1` |
+| Profit on win | `stake × payout` |
+| Loss on loss | `−stake` |
 
 | Payout | Breakeven win rate |
-|--------|--------------------|
-| 0.70 | 58.82% |
-| 0.80 | 55.56% |
-| 0.85 | 54.05% |
-| 0.90 | 52.63% |
+|---|---|
+| 0.80 | 55.6% |
+| 0.85 | 54.1% |
+| 0.90 | 52.6% |
+| 0.95 | 51.3% |
 
-A model with 54% accuracy is profitable at 90% payout and unprofitable at 70% payout. Accuracy alone is not a sufficient metric.
-
----
-
-## Prediction Target
-
-Predictions are attached to **snapshots**, not to every tick. One snapshot is emitted per eligible completed minute at candle close.
-
-| Element | Definition |
-|---------|------------|
-| Decision time | End of the last completed candle |
-| Features | The contiguous completed-candle window through that candle |
-| Entry time | First tick at or after `decision + 250ms` within 1s tolerance |
-| Entry price | That tick's price |
-| Horizons | 60, 90, 120, 180 seconds (configurable) |
-| Exit | First tick at or after `entry + horizon` within the 5s tolerance |
-| Tie | Exit price exactly equals entry price |
-
-Label for one snapshot and one horizon `h`:
-
-```text
-target_h     = actual_entry_time + h
-exit_price_h = price of the first tick with timestamp >= target_h
-               and timestamp <= target_h + exit_tolerance
-
-label_h = call    if exit_price_h > entry_price
-        = put     if exit_price_h < entry_price
-        = tie     if exit_price_h == entry_price
-        = missing if no tick satisfies the exit window
-```
-
-Defaults: `entry_delay_ms = 250`, `entry_tolerance_seconds = 1.0`, `exit_tolerance_seconds = 5.0`, `tie_policy = exclude`.
-
-The exit is measured from the **actual entry time**, not from the decision time. A 60s horizon from a candle close at `12:07:00` that entered at `12:07:00.31` expires at `12:08:00.31`.
-
-Ties are never mapped to Put. A missing exit is never mapped to a directional label. Both stay explicit, and rows that are not `call` or `put` are marked unusable for directional training.
-
-### Why snapshot labels
-
-The candle-close cadence defines one reproducible decision point per minute. Entry and exit are still priced from actual events after the decision. Evaluating every tick would create thousands of near-identical rows with overlapping outcomes.
-
-The cost is overlapping observations: a 180-second horizon sampled once per minute still overlaps multiple rows. Validation handles this with purging and overlap weights.
-
-### Candle close is the decision point
-
-The decision candle is included in the macro and fast context windows. The forming candle is excluded. No empty-minute candle or decision is fabricated; in streaming mode, a close is recognized when the first event in a later minute arrives.
+A 54% hit rate is a losing strategy at 0.85 payout. Never report accuracy as profitability.
 
 ---
 
-## Alternative Labels
+## Payout Is a Quote, Not a Constant
 
-These are documented for future research, not the default:
-
-| Label type | Definition | Trade-off |
-|------------|------------|-----------|
-| Snapshot fixed-offset (default) | Sign of price change at entry plus a fixed horizon | Matches arbitrary entry; overlapping observations |
-| Candle close | Exit at the close of a later completed candle | Cleaner for 60/120/180; cannot express 90s exactly |
-| Touch / barrier | Whether price touches a barrier before expiry | Closer to some platform mechanics; path-dependent |
-| Triple barrier | Profit target, stop, and time barrier | More realistic risk modelling; more complex |
-
-A candle-close variant is a research label, not the default. It must carry its own `label_version`.
-
-Any change to the label definition requires a dataset version bump.
+- Read the payout from the quote stream at entry.
+- Record it on the trade and on every candidate row.
+- A stale payout silently changes every decision.
+- `execution.payout` in settings is a paper-mode requirement, not a market truth.
 
 ---
 
-## Expected Value and Trade Decision
+## Labels and Progress
 
-For a predicted win probability `q_hat`:
-
-```text
-EV_per_unit = q_hat * payout - (1 - q_hat)
-            = q_hat * (1 + payout) - 1
-```
-
-Trade only if:
-
-```text
-EV_per_unit >= min_ev
-```
-
-`min_ev` defaults to `0.03` in `[router]`. It covers calibration error, model drift, and execution uncertainty. It is a configuration value, not a hard-coded constant.
-
-### No-Trade Output
-
-The system must support three outputs:
-
-1. Call
-2. Put
-3. No trade
-
-No-trade is required when:
-
-- The calibrated probability is below the threshold.
-- The regime is `ambiguous`.
-- Features are missing.
-- The data stream has a gap or quality flag.
-- Risk limits block a new trade.
+A `draw` is genuinely ambiguous for binary settlement: the broker may void or resolve it by rule. Capture the broker's own settlement for a known draw once, and pin the result as a fixture before trusting a local guess.
 
 ---
 
-## Calibration
+## Costs Not Yet Modeled
 
-Probabilities must be calibrated before they are used for trade decisions.
+- Entry/exit price slippage between the decision tick and the broker fill.
+- Rejected orders when the round closes during send.
+- Payout movement between quote and fill.
 
-Required metrics:
-
-| Metric | Purpose |
-|--------|---------|
-| Brier score | Overall probability accuracy |
-| Log loss | Penalises confident wrong predictions |
-| Reliability curve | Visual calibration check |
-| Expected calibration error | Summary calibration error |
-| Precision at threshold | Quality of actionable signals |
-| Coverage | Share of rows that produce a trade |
-
-A model can have good AUC and poor calibration. Calibration is mandatory.
-
----
-
-## Dataset Construction
-
-One row per:
-
-- `snapshot_id`
-- Expiry horizon
-
-The feature table has one row per snapshot. The label table is long format: one row per snapshot per horizon. Joining them on `snapshot_id` gives the training dataset.
-
-Required columns:
-
-| Column | Meaning |
-|--------|---------|
-| `snapshot_id` | Snapshot ordinal within the build |
-| `timestamp` | Snapshot time, ISO 8601 with offset |
-| `active_id` | Instrument |
-| `entry_timestamp` | Receipt time of the delayed entry tick |
-| `entry_price` | Price of the delayed entry tick |
-| `horizon_seconds` | 60, 90, 120, or 180 |
-| `exit_timestamp` | Receipt time of the exit tick, or null |
-| `exit_price` | Exit tick price, or null |
-| `exit_delay_seconds` | Delay beyond the exact horizon, or null |
-| `label` | `call`, `put`, `tie`, or `missing` |
-| `usable` | `1` when the row may be used for directional training |
-| `feature_version` | `amt-v4` |
-| `core_feature_version` | `core16-v2` |
-| `decision_version` | `candle-close-v1` |
-| `label_version` | `snapshot-horizon-v1` |
-
-Payout is not stored per row; it is configured per horizon in `[router.payouts]`. Diagnostics such as `profile_missing` and `gap_in_window` are carried by the feature columns.
-
-### Exclusion Rules
-
-Exclude rows when:
-
-- `label` is `tie` and `tie_policy = "exclude"`.
-- `label` is `missing`.
-- The snapshot failed the continuity gate (it is never built).
-- No event is removed as an exact duplicate; repeated timestamp/price pairs are preserved.
-
-Exclusions must be counted and reported, not silently dropped.
-
----
-
-## Leakage Rules
-
-1. Features at time `t` may use only data up to `t`.
-2. The label uses data after `t`; it must never enter the feature vector.
-3. Train, validation, and test splits are chronological.
-4. Purge rows whose label window crosses a split boundary; the purge length is the longest horizon plus tolerance (`models.purge_seconds = 180`).
-5. Do not use future payout or future instrument metadata in historical labels unless the value was known at the time.
-6. Overlapping label windows are expected. They reduce effective sample size and are handled with purging and overlap weights, not by pretending rows are independent.
-
----
-
-## Evaluation Gate
-
-Before any execution work:
-
-1. Out-of-sample, walk-forward EV per trade is positive after using the actual payout.
-2. Win rate exceeds the payout breakeven by the configured margin.
-3. Calibration error is within the configured tolerance.
-4. Results are stable across instruments and weekday/weekend splits.
-5. Trade count is large enough to be statistically meaningful.
-6. A rule-based AMT baseline and a random baseline are both beaten.
-
-If the gate fails, the project returns to feature research or declares the hypothesis unsupported.
+Each of these reduces EV and must be measured before any promotion.
 
 ---
 
 ## Related Documentation
 
-- [Snapshots and continuity](08_SNAPSHOTS_AND_CONTINUITY.md)
-- [TPO and Value Area](04_TPO_VALUE_AREA.md)
-- [AMT Feature Specification](05_AMT_FEATURE_SPEC.md)
-- [Model Validation](../system/09_MODEL_VALIDATION.md)
 - [ML Pipeline](../system/08_ML_PIPELINE.md)
-- [AMT on OTC](../research/AMT_ON_OTC.md)
+- [Dataset Store](11_DATASET_STORE.md)
+- [Execution and Resolution](../system/14_EXECUTION_AND_RESOLUTION.md)
+- [IQ Model Ownership](../system/20_IQ_MODEL_OWNERSHIP.md)
 
 ---
 
-*Last updated: 2026-11-21*
+*Last updated: 2026-12-12*

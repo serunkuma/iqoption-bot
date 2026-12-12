@@ -1,6 +1,8 @@
 # Tick Store
 
-Status: Current
+Status: Historical
+
+> **Superseded 2026-12-12.** This describes the removed batch `TickStore`. Ticks are now consumed live by the feed, and the training corpus will be the planned [Dataset Store](11_DATASET_STORE.md). Kept as a record.
 
 > The batch tick store is the canonical file-loaded tick table. It enforces the tick contract, preserves duplicates and sequence, stably orders rows, and exposes point-in-time lookups. Live streaming is owned by `engine.stream.StreamStore`.
 

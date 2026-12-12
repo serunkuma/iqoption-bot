@@ -4,46 +4,77 @@ Status: Current
 
 > **This file is the single source of truth for any AI agent or developer working in this repository.** Read it fully before making changes. Keep it current when architecture, commands, or decisions change.
 
+---
+
 ## Rebuild Status
 
-The previous root `runner.py` and singular `engine/` implementation have been intentionally removed from the working tree. Do not restore or rely on their old commands or candle-close architecture. The receiver and Chrome extension remain the IQ tick-feed boundary. The target is a tick-by-tick runner that vendors the required Pocket Auto v3 data/signal parts into `pocket_core/` through `tools/sync_pocket.py` and uses IQ-owned adapters under `iqoption_bot/engines/`. IQ owns collection/export, event calibration overlays, artifact import, paper execution/settlement, and future extension-mediated broker execution; model training stays in Pocket Auto 3.
+This repository trades **IQ Option**, not Pocket Option. The previous root `runner.py` and the singular `engine/` package have been intentionally removed from the working tree. Do not restore them or rely on their old commands, `config/default.toml`, `core16-v2`, or `amt-v4`.
 
-The first runnable path is **paper-only** and trades `BTCUSD_otc` with the Pocket-trained `v8h_pool9_entry30_push` event package. It uses a fixed stake, one open trade, local-tick settlement, and no martingale. `runner.py` provides `paper`, `check`, `asset-discover`, and `replay`. See [the paper runtime doc](docs/system/18_PAPER_RUNTIME_AND_ENGINES.md) and [the rebuild plan](docs/planning/tick-runtime-rebuild.md). The existing `tools/` directory remains; it is not the former runtime engine.
+The current runnable path is **paper only**:
 
-Sections below that describe the deleted implementation are legacy reference until replaced by the rebuild.
+- Ticks arrive from IQ Option through the Chrome extension and `components/receiver.py`.
+- `runner.py paper` consumes them, runs the vendored event engine in `pocket_core/`, and settles paper trades on local ticks.
+- `runner.py` exposes `paper`, `check`, `asset-discover`, and `replay`.
 
----
+The two active build targets are the **IQ Option API** (`iqoption_api/`) — broker history fetching and Blitz trade execution — and **IQ-owned machine learning** trained on IQ-collected ticks. See [Active Build Plan](docs/planning/active-build-plan.md).
 
-## 1. What This System Does
+### IQ Option Bot is not Pocket Auto v3
 
-> Current implementation: the paper lane is documented in [Paper Runtime and Engines](docs/system/18_PAPER_RUNTIME_AND_ENGINES.md). The legacy engine/streaming description below is historical.
+Pocket Auto v3 is a separate project for a different broker. It solved feature construction, signal generation, and model training. This repository **borrows those concepts**; it does not import Pocket's runner, does not install Pocket at runtime, and does not transfer Pocket-trained artifacts.
 
-IQ Option Bot is a local, documentation-driven project with four working layers:
+Two things are unique to IQ Option Bot:
 
-1. **Capture** — a Chrome extension forwards IQ Option WebSocket frames to `components/receiver.py`, which validates and timestamps accepted events.
-2. **Streaming** — `engine/stream/` sequences events, builds completed candles, persists hourly Parquet parts, and maintains recoverable state.
-3. **Analysis and training** — `engine/` builds candle-close snapshots, the `core16-v2` input vector and `amt-v4` diagnostics, labels, datasets, and four calibrated classifiers.
-4. **Prediction and paper evaluation** — a manifest-validated `.joblib` suite can drive candle-close runtime inference and deterministic EV paper decisions; offline backtests replay held-out probabilities.
+1. **Tick ingress** — the WebSocket / receiver boundary feeding tick-by-tick data.
+2. **The execution engine** — Blitz orders, positions, and broker settlement through the IQ Option API.
 
-There is **no broker order execution, no learned direction/horizon/no-trade selector, no complete risk manager or kill switch, and no multi-instrument support.** Runtime paper decisions exist, but the pipeline has not demonstrated an edge on real data. Never describe it as a working trading bot.
-
-The four per-horizon classifiers estimate probabilities; the final router is deterministic. Runtime inference requires a compatible `.joblib` artifact with a manifest and fails closed if validation fails. Legacy pickle suites remain for analysis/backtest only. The learned selector and evidence-based promotion remain planned. See [docs/planning/ml-runtime-and-signal-selection.md](docs/planning/ml-runtime-and-signal-selection.md). Pocket Auto v3 is the upstream source for `pocket_core`; IQ does not import or run its runner.
+IQ trains its own models on its own data and owns its own dataset and artifacts.
 
 ---
 
-## 2. Repository Layout
+## 1. Canonical Vocabulary
 
-Current rebuild layout:
+Use these terms exactly. Do not invent synonyms in individual documents.
+
+| Term | Means exactly | Never means |
+|---|---|---|
+| **Tick ingress** | Chrome extension → `components/receiver.py` → `runner.py`. Unique to this repository. | a Pocket Auto feature |
+| **Data Engine** | Ticks → candles, tick profiles, market snapshot. Concept borrowed; code vendored in `pocket_core/`. | "Pocket Auto 3" |
+| **Signal Engine** | Context → candidate events and signals. Concept borrowed; vendored in `pocket_core/`. | the whole bot |
+| **Execution Engine** | Blitz order placement, position tracking, settlement. Unique to this repository. | paper bookkeeping only |
+| **IQ Option API** | The private in-repo package `iqoption_api/`: broker history and trade execution. | the donor project |
+| **Vendored engine** | The generated `pocket_core/` snapshot. Provenance record, never hand-edited. | an installed dependency |
+| **Concept donor** | Pocket Auto v3: a design source we borrow from. | an upstream of this repository |
+| **Candidate event** | One evaluated setup the Signal Engine proposed. | a placed trade |
+| **Blitz round** | A fixed one-minute market that expires on the wall-clock minute boundary. | `entry_time + 60` |
+| **Paper trade** | A locally recorded trade with local-tick settlement. No broker order. | a demo or live order |
+
+---
+
+## 2. What This System Does
+
+Four layers, in order:
+
+1. **Tick ingress** — a Chrome extension forwards IQ Option WebSocket frames to `components/receiver.py`, which validates, stamps `received_at`, and exposes accepted events. Unique to this repository.
+2. **Data Engine** — `pocket_core/` turns ticks into clock-aligned candles, tick profiles, and a market snapshot. Concept borrowed from the donor project.
+3. **Signal Engine** — `pocket_core/` evaluates the snapshot and proposes candidate events. Concept borrowed from the donor project.
+4. **Execution Engine** — `iqoption_bot/engines/execution/` settles paper trades today. Broker execution through `iqoption_api/` is the active target.
+
+**Not implemented:** broker order placement, a complete risk manager or kill switch, multi-instrument rotation, and any demonstrated edge on real data. Never describe this as a working trading bot.
+
+Trading is **Blitz only**: fixed one-minute expiry on the wall-clock boundary. Start on the demo account.
+
+---
+
+## 3. Repository Layout
 
 ```text
 iqoption-bot/
 ├── runner.py                       # paper | check | asset-discover | replay
-├── settings.json                   # Paper asset, stake/payout, receiver, storage, calibration path
+├── settings.json                   # Asset, signal, receiver, execution, storage, telemetry
 ├── config/
-│   ├── default.toml                # Legacy configuration (removed engine)
-│   └── event_driven.btcusd.paper.json  # Trained-mode calibration overlay
-├── pocket_core/                    # Vendored Pocket event-lane snapshot (generated; do not edit)
-├── data/                           # Local run/model/ledger/chain artifacts (gitignored)
+│   └── event_driven.btcusd.paper.json   # Event calibration overlay
+├── pocket_core/                    # Vendored Data + Signal engine snapshot (generated; do not edit)
+├── iqoption_api/                   # Planned: broker history + trade execution (see docs/system/19)
 ├── iqoption_bot/
 │   ├── settings.py                 # Typed settings loader
 │   └── engines/
@@ -52,8 +83,9 @@ iqoption-bot/
 │       ├── execution/              # Execution protocol, paper engine, settlement
 │       ├── risk/                   # Fixed stake
 │       ├── storage/                # Runs, journals, candidate ledger wiring
-│       └── telemetry/              # Heartbeat/event lines
+│       └── telemetry/              # Heartbeat and event lines
 ├── components/receiver.py          # IQ tick-feed boundary
+├── chrome-extension/               # MV3 extension: inject.js (MAIN world), content.js (forwarder)
 ├── tools/
 │   ├── check_docs.py
 │   ├── install_hooks.py
@@ -61,467 +93,257 @@ iqoption-bot/
 │   ├── sync_pocket.py
 │   └── discover_asset.py
 ├── tests/                          # Focused unittest coverage
-└── docs/
+└── docs/                           # Documentation tree (start at docs/00_ORIENTATION.md)
 ```
 
-Legacy layout (removed; reference only):
-
-```text
-iqoption-bot/
-├── README.md                       # Project entry point
-├── AGENTS.md                       # THIS FILE — agent guide and source of truth
-├── RUNBOOK.md                      # Operating procedures
-├── runner.py                       # Entry point: serve/build/train/backtest/model-check/replay/diagnose/docs-check
-├── pocket_core/                    # Vendored Pocket Auto v3 event-lane snapshot (generated; do not edit)
-├── requirements.txt                # Python dependencies
-├── asset_names.json                # active_id → display-name map
-├── .githooks/
-│   └── pre-commit                  # Runs the documentation checker before each commit
-├── .gitattributes                  # Forces LF endings for shell hooks and pocket_core
-├── tools/
-│   ├── check_docs.py               # Documentation status/link/index checker
-│   ├── install_hooks.py            # Points core.hooksPath at .githooks/
-│   ├── pocket_sync.json            # Pocket source allowlist and pinned hashes
-│   └── sync_pocket.py              # pocket_core sync, rewrite, and conflict tool
-├── config/
-│   └── default.toml                # Active configuration for the whole engine
-├── components/
-│   ├── __init__.py
-│   └── receiver.py                 # Tick-capture component
-├── engine/
-│   ├── __init__.py                 # Imports .models first (LightGBM ordering)
-│   ├── config.py                   # TOML schema, validation, version constants
-│   ├── store.py                    # Batch tick store, duplicate reporting, point-in-time lookup
-│   ├── stream/                     # Sequenced events, candles, Parquet, recovery
-│   ├── runtime.py                  # Candle-close inference and paper decisions
-│   ├── sampler.py                  # Snapshot gate, continuity, entry/exit timing
-│   ├── features.py                 # core16-v2 vector + amt-v4 diagnostics
-│   ├── models.py                   # Calibration, walk-forward, model suite
-│   ├── router.py                   # EV hurdle and proposal selection
-│   ├── execution.py                # Paper broker, trade, journal
-│   ├── backtest.py                 # Held-out replay
-│   ├── reports.py                  # Calibration, importance, report bundle
-│   ├── build.py                    # Pipeline assembly and artifact writing
-│   └── domain/
-│       ├── __init__.py
-│       ├── timeframes.py           # Minute buckets and candles
-│       ├── profile.py              # TPO profile, POC/VAH/VAL, excess
-│       └── labels.py               # snapshot-horizon-v1 labels
-├── chrome-extension/
-│   ├── manifest.json               # MV3 manifest
-│   ├── inject.js                   # Page-world WebSocket interception
-│   └── content.js                  # Local forwarder with reconnect and queue
-├── tests/                          # Unit tests for offline and streaming paths
-├── docs/                           # Documentation tree (start at docs/00_ORIENTATION.md)
-└── .gitignore
-```
-
-Removed and recoverable from git history: `amt/`, root `receiver.py`, root `test_receiver.py`, `sources/`, `scripts/`, scaffold tools.
+`data/` is local and gitignored. `pocket_core/` and `pocket_core/SYNC_MANIFEST.json` are tracked provenance.
 
 ---
 
-## 3. How to Run / Setup
+## 4. How to Run
 
 ### Prerequisites
 
-- Windows with PowerShell.
-- Python 3.11 or newer.
-- Google Chrome or a Chromium-based browser.
-- An IQ Option account and access to the Traderoom.
-
-### Create the environment
+- Windows with PowerShell, Python 3.11 or newer, Chrome or a Chromium-based browser.
+- An IQ Option account with access to the Traderoom.
 
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 py -m pip install -r requirements.txt
-```
-
-### Install the git hooks (once per clone)
-
-```powershell
 .\.venv\Scripts\python.exe tools\install_hooks.py
 ```
 
-Points `core.hooksPath` at `.githooks/` so the `pre-commit` hook runs the documentation checker on every commit. Check it with `--status`; remove it with `git config --local --unset core.hooksPath`.
+`install_hooks.py` points `core.hooksPath` at `.githooks/` so the documentation checker runs before each commit. Check with `--status`; remove with `git config --local --unset core.hooksPath`.
 
-### Capture ticks
-
-```powershell
-.\.venv\Scripts\python.exe runner.py serve
-```
-
-Listens on `ws://localhost:8765` and persists accepted events and completed candles under `data/stream/`. Use `--capture-only` to store data without loading a model, or `--shadow` to load the model and journal decisions without opening paper trades; otherwise a compatible runtime `.joblib` artifact is required and paper trades are allowed. See [RUNBOOK.md](RUNBOOK.md).
-
-### Load the extension
-
-1. Open `chrome://extensions`.
-2. Enable Developer mode.
-3. Choose **Load unpacked** and select the `chrome-extension` folder.
-4. Open or reload an IQ Option page.
-
-### Build the dataset
+### Paper lane
 
 ```powershell
-.\.venv\Scripts\python.exe runner.py diagnose --input data\ticks.csv
-.\.venv\Scripts\python.exe runner.py build --input data\ticks.csv
+# Discover the IQ active_id; do not run alongside the paper receiver
+.\.venv\Scripts\python.exe runner.py asset-discover
+
+# Validate settings, calibration, and the event package
+.\.venv\Scripts\python.exe runner.py check
+
+# Deterministic fixture replay, no browser
+.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\btcusd_ticks.jsonl --data-root .tmp\paper-replay
+
+# Live paper lane (extension + receiver)
+.\.venv\Scripts\python.exe runner.py paper
 ```
 
-Inputs may be `.csv`, `.jsonl`, or `.parquet`. Default input is `data/ticks.csv`. Outputs are `data/ticks.parquet`, `data/features.parquet`, `data/labels.parquet`, and `data/dataset.parquet`.
-
-### Train and test
-
-```powershell
-.\.venv\Scripts\python.exe runner.py train
-.\.venv\Scripts\python.exe runner.py backtest
-```
-
-`train` writes a timestamped `.joblib` suite and manifest; `model-check` validates runtime compatibility. `backtest` writes `reports/backtest.json` and `reports/backtest.md`.
-
-### Run the tests
+### Tests and documentation
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -t . -v
+.\.venv\Scripts\python.exe tools\check_docs.py
 ```
 
-### Check the documentation
+### Extension
 
-```powershell
-.\.venv\Scripts\python.exe runner.py docs-check
-```
-
-Verifies that every doc under `docs/` has a status label, every relative link resolves, and every doc is reachable from `docs/index.md`. Exit code `0` means clean; `1` lists the offending files. Run it after any documentation change. It needs no configuration, so it works even when the TOML file is broken.
-
-### Stop the receiver
-
-Press `Ctrl+C`.
+1. Open `chrome://extensions`, enable Developer mode.
+2. **Load unpacked**, select `chrome-extension/`.
+3. Open or reload an IQ Option page. The forwarder reconnects every two seconds and queues up to 500 messages while disconnected.
 
 ---
 
-## 4. System Architecture
-
-### Current Data Flow
+## 5. Architecture
 
 ```text
 IQ Option Traderoom
-    -> chrome-extension/inject.js        (MAIN world, filters name == "candle-generated")
-    -> window.postMessage                (source = IQ_TICK_BRIDGE)
-    -> chrome-extension/content.js       (isolated world, validates sender)
-    -> ws://localhost:8765
-    -> components/receiver.py            (validate, stamp received_at, buffer)
-    -> engine.stream.StreamStore         (sequenced events, candles, state)
-    -> engine.runtime.RuntimeEngine      (candle-close inference, paper decision)
-    -> decision and trade journals       (JSONL; no broker orders)
-
-Offline research:
-    -> CSV / JSONL / Parquet
-    -> runner.py build
-    -> engine.store.TickStore            (stable timestamp/sequence order; duplicates preserved)
-    -> engine.sampler                    (continuity gate, entry, exits)
-    -> engine.features                   (core16-v2 + amt-v4)
-    -> engine.domain.labels              (snapshot-horizon-v1)
-    -> data/dataset.parquet
-    -> engine.models                     (four calibrated classifiers)
-    -> engine.router                     (EV hurdle, one proposal or no-trade)
-    -> engine.backtest + execution        (paper trades, held-out replay)
-    -> reports/backtest.{json,md}
+  -> chrome-extension/inject.js      (MAIN world; observes the page WebSocket)
+  -> window.postMessage              (source = IQ_TICK_BRIDGE)
+  -> chrome-extension/content.js     (validated forwarder, reconnect + queue)
+  -> ws://localhost:8765
+  -> components/receiver.py          (validate, stamp received_at, buffer, sink)
+  -> iqoption_bot/engines/market/    (normalize to TickData; filter active_id)
+  -> iqoption_bot/engines/signal/    (pocket_core Data Engine + TriggerEngine)
+  -> iqoption_bot/engines/execution/ (paper settlement)
+  -> journals, telemetry, run store
 ```
 
-The streaming runtime and offline path are implemented; they use the same causal feature function. The runtime router is deterministic and payout-aware. A learned selector, full risk layer, and broker execution remain unimplemented.
+Planned additions:
 
-### Component Table
+```text
+pocket_core Data Engine -> iqoption_api/ history  -> dataset store -> IQ-owned models
+iqoption_bot signal     -> iqoption_api/ trade    -> Blitz order (demo first)
+```
 
-| Component | Responsibility | Location |
-|-----------|----------------|----------|
-| WebSocket intercept | Observe page WebSocket messages | `chrome-extension/inject.js` |
-| Local forwarder | Forward raw payloads to the receiver | `chrome-extension/content.js` |
-| Receiver | Validate, stamp `received_at`, buffer, call sink | `components/receiver.py` |
-| Stream store | Sequenced events, candles, hourly Parquet, recovery | `engine/stream/` |
-| Batch tick store | Contract, stable ordering, point-in-time lookup; preserves duplicates | `engine/store.py` |
-| Snapshot sampler | Candle-close continuity gate, causal slice, entry/exit | `engine/sampler.py` |
-| Domain primitives | Buckets, TPO profile, labels | `engine/domain/` |
-| Feature engine | Stateless `core16-v2` + `amt-v4` | `engine/features.py` |
-| Dataset builder | Join features and labels, write Parquet | `engine/build.py` |
-| Model suite | Walk-forward training, calibration | `engine/models.py` |
-| Router | EV hurdle, direction/horizon selection | `engine/router.py` |
-| Paper broker | Open, hold, resolve paper trades | `engine/execution.py` |
-| Backtest | Held-out replay | `engine/backtest.py` |
-| Reports | Calibration, importance, JSON/Markdown | `engine/reports.py` |
-| Runtime engine | Candle-close inference and paper decisions | `engine/runtime.py` |
-| Risk controls | One open paper trade, cooldown, daily loss stop; not a full manager | `engine/runtime.py` |
-| Execution adapters | Planned: demo/live | Planned |
+There is no root-level `engines/` package. `iqoption_api/` must not import `pocket_core`.
 
 ---
 
-## 5. Configuration
+## 6. Configuration
 
-`config/default.toml` configures the engine. `engine/config.py` validates every section and raises `ConfigError` on unknown keys, wrong types, or impossible combinations. `runner.py --config <path>` selects another file.
+`settings.json` is a single typed document validated by `iqoption_bot/settings.py`. Unknown keys, wrong types, and unsafe modes raise `SettingsError`.
 
-| Section | Key | Default | Description |
-|---------|-----|---------|-------------|
-| `instrument` | `symbol` | `EURUSD` | Display name |
-| `instrument` | `active_id` | `0` | Single active instrument |
-| `instrument` | `pip_size` | `0.0001` | Pip size |
-| `instrument` | `bin_size` | `0.00005` | TPO bin width |
-| `candles` | `interval_seconds` | `60` | Bucket width |
-| `context` | `macro_candles` | `7` | Completed bars in the macro window |
-| `context` | `fast_candles` | `3` | Completed bars in the fast window |
-| `context` | `profile_min_ticks` | `30` | Minimum ticks for a profile |
-| `context` | `value_area_target` | `0.70` | Value Area share |
-| `context` | `tail_bins` | `3` | Bins per tail |
-| `context` | `single_print_max_ticks` | `1` | Single-print threshold |
-| `context` | `volatility_min_changes` | `10` | Minimum changes for `sigma_7` |
-| `context` | `epsilon` | `1e-9` | Numerical guard |
-| `snapshot` | `entry_delay_ms` | `250` | Decision-to-entry delay |
-| `snapshot` | `entry_tolerance_seconds` | `1.0` | Entry tick tolerance |
-| `snapshot` | `exit_tolerance_seconds` | `5.0` | Exit tick tolerance |
-| `snapshot` | `min_ticks_per_bar` | `1` | Completed-bar density gate |
-| `labels` | `horizons_seconds` | `[60, 90, 120, 180]` | Prediction horizons |
-| `labels` | `tie_policy` | `exclude` | `exclude` or `keep` |
-| `router` | `min_ev` | `0.03` | EV hurdle per unit stake |
-| `router` | `tie_break` | `earliest_horizon` | or `highest_ev` |
-| `router.payouts` | per horizon | `0.80/0.82/0.84/0.86` | Payout by expiry |
-| `models` | `engine` | `lightgbm` | or `sklearn` |
-| `models` | `calibration` | `auto` | `isotonic`, `platt`, `none` |
-| `models` | `purge_seconds` | `180` | Walk-forward purge |
-| `models` | `embargo_seconds` | `0` | Optional embargo |
-| `models` | `n_splits` | `5` | Walk-forward folds |
-| `models` | `min_train_rows` | `500` | Skip threshold |
-| `models` | `random_seed` | `7` | |
-| `models` | `n_estimators` | `300` | |
-| `models` | `learning_rate` | `0.03` | |
-| `models` | `num_leaves` | `15` | |
-| `models` | `min_child_samples` | `50` | |
-| `models` | `runtime_path` | `data/models/suite.joblib` | Configured runtime artifact; timestamped training output is not auto-promoted |
-| `execution` | `mode` | `paper` | `demo`/`live` are rejected |
-| `execution` | `stake` | `1.0` | Fixed stake |
-| `execution` | `max_open_trades` | `1` | Concurrency limit |
-| `execution` | `cooldown_seconds` | `0` | Pause after a resolved paper trade |
-| `execution` | `daily_loss_limit` | `5.0` | Daily realized-loss stop; `null` disables |
-| `stream` | `root` | `data/stream` | Streaming event/candle store root |
-| `stream` | `rotation_seconds` | `3600` | Validated setting; paths are fixed hourly |
-| `stream` | `flush_events` | `500` | Count-based event flush threshold |
-| `stream` | `max_buffer_events` | `50000` | Ingestion fails if this pending-event limit is exceeded |
-| `store` | `root` | `data` | Artifact root |
-| `store` | `ticks_path` | `data/ticks.parquet` | Tick store |
-| `store` | `snapshots_path` | `data/snapshots.parquet` | Reserved |
-| `store` | `models_path` | `data/models` | Suite directory |
-| `store` | `reports_path` | `reports` | Report directory |
-| `data` | `input_path` | `data/ticks.csv` | Default input |
+| Section | Key | Meaning |
+|---------|-----|---------|
+| — | `schema_version` | Settings schema version |
+| — | `mode` | Must be `paper` in this slice |
+| `asset` | `active_id` | IQ `active_id`; discover and pin before paper mode |
+| `asset` | `pocket_asset` | Asset label handed to the vendored engine, e.g. `BTCUSD_otc` |
+| `asset` | `display_name` | Human-readable label |
+| `signal` | `calibration_path` | Event calibration overlay |
+| `receiver` | `host`, `port` | Receiver bind address and port |
+| `execution` | `stake` | Fixed stake |
+| `execution` | `payout` | Required payout; paper mode fails without it |
+| `execution` | `max_open_trades` | One open trade |
+| `execution` | `settlement_grace_seconds` | Lateness allowed before `late_estimate` |
+| `execution` | `cooldown_seconds` | Pause after a resolved trade |
+| `storage` | `data_root`, `run_root`, `ledger_root`, `chain_root`, `model_root`, `manifest_root` | Local artifact roots |
+| `telemetry` | `heartbeat_seconds` | Heartbeat interval |
 
-### Receiver constants
+Receiver host and port may be overridden per run; other receiver constants stay in `components/receiver.py`.
 
-| Key | Default | Description |
-|-----|---------|-------------|
-| `HOST` | `localhost` | Bind address |
-| `PORT` | `8765` | WebSocket port |
-| `HISTORY_LIMIT` | `500` | Raw messages per `active_id` |
-| `ASSET_NAMES_PATH` | `asset_names.json` | Display-name map |
-
-### Version constants
-
-| Constant | Value |
-|----------|-------|
-| `FEATURE_VERSION` | `amt-v4` |
-| `CORE_FEATURE_VERSION` | `core16-v2` |
-| `LABEL_VERSION` | `snapshot-horizon-v1` |
-| `CANDLE_VERSION` | `1m-clock-v1` |
-| `DECISION_VERSION` | `candle-close-v1` |
-| `MODEL_FORMAT_VERSION` | `joblib-v1` |
+`asset.pocket_asset` is the asset label, not a Pocket Auto value. It is scheduled to be renamed to `asset.symbol`; the **value** (`BTCUSD_otc`) must not change because emitter manifests reference it.
 
 ---
 
-## 6. Key Domain Concepts
+## 7. Domain Concepts
 
 | Concept | Definition |
 |---------|------------|
 | Tick event | One accepted live price update forwarded by the extension; not an exchange trade print |
 | `active_id` | Primary instrument key in the tick payload |
 | Whole-minute bucket | Clock-aligned 60-second interval built from ticks |
-| Forming bar | The current, incomplete minute; never enters the profile |
+| Forming bar | The current, incomplete minute; never enters a profile |
 | TPO | Time-Price Opportunity: tick count per price bin, a volume proxy |
-| POC | Price bin with the highest tick count |
-| VAH / VAL | Edges of the range containing about 70% of recent ticks |
-| Excess / single print | Rejection tail with very few ticks at an extreme |
-| Snapshot | A validated decision point at a completed candle close |
-| Continuity gate | Requirement for 7 contiguous completed candles with enough ticks |
-| Delayed entry | First tick at or after snapshot time + 250ms within tolerance |
-| Exit | First tick at or after actual entry + horizon within tolerance |
-| Tie | Exit price equals entry price; non-directional, void in execution |
+| POC / VAH / VAL | Highest-tick price bin / value-area edges containing about 70% of ticks |
+| Candidate event | One setup the Signal Engine evaluated |
+| Blitz round | Fixed one-minute market; expires on the wall-clock minute boundary |
 | Payout | Broker profit rate on a winning binary option |
 | Breakeven win rate | `1 / (1 + payout)` |
-| EV per trade | `q_hat * (1 + payout) - 1` |
-| EV hurdle | Minimum EV required to trade (`router.min_ev`) |
-| No-trade | Explicit abstention with a reason code |
-| Held-out evaluation slice | Later 30% of walk-forward OOS; the only data the backtest may replay |
-| Overlap weight | `1 / max(1, horizon / snapshot spacing)` |
+| Paper trade | Locally settled trade; no broker order |
+| Provenance | Whether a row came from live ticks or from broker history (`broker_seed`) |
+
+Payload `volume` is not verified traded volume. The broker `at` field is never promoted to an event timestamp; `received_at` is.
 
 ---
 
-## 7. Known Decisions and Rationale
+## 8. Known Decisions and Rationale
 
 | Date | Decision | Rationale |
 |------|----------|-----------|
-| 2026-11-18 | Describe the capture layer as a PoC | At the time it had no candles, persistence, features, or models |
 | 2026-11-18 | Treat each accepted frame as a tick/price update | The frame is a live price update; exact candle semantics are unverified |
 | 2026-11-18 | Do not trust the payload `volume` field | Not verified as traded volume; tick density is the TPO proxy |
 | 2026-11-18 | Build 1-minute candles clock-aligned in absolute time | Avoids broker candle events and DST ambiguity |
 | 2026-11-18 | Treat AMT on OTC as a hypothesis with a validation gate | OTC pricing may be synthetic and lacks real auction participants |
 | 2026-11-18 | Payout-aware evaluation is mandatory | Accuracy below the payout breakeven loses money |
-| 2026-11-18 | One timestamp per tick: local receipt time with offset | Removes the unverified `at` ambiguity |
-| 2026-11-18 | One active instrument at a time | Simplifies storage, features, and validation |
-| 2026-11-18 | Value Area expands in pairs over non-empty bins | Prevents empty edge bins from distorting VAH/VAL |
-| 2026-11-18 | Drop exact duplicate `(timestamp, price)` ticks (superseded 2026-11-21) | Former policy to prevent inflated tick density |
-| 2026-11-19 | Rename the entry point to `runner.py`; move capture to `components/receiver.py` | Tick capture is one component, not the system |
-| 2026-11-19 | Absorb `amt/` into a single `engine/` package | One importable, testable engine with domain primitives separate |
-| 2026-11-19 | Evaluate snapshots at configurable minute offsets, default `:30` (superseded 2026-11-21) | Former fixed decision point to avoid tick-level row explosion |
-| 2026-11-19 | Require 7 contiguous completed bars before a snapshot | Makes the feature window unambiguous and gap-free |
-| 2026-11-19 | Entry is the first tick at or after snapshot + 250ms | Prices the trade at a moment the engine could act |
-| 2026-11-19 | Exit is measured from actual entry, not snapshot time | The contract expires from the real fill |
-| 2026-11-19 | Keep exactly 16 model inputs (`core16-v1`, version superseded) | Normalised features transfer; raw levels and time features invite overfitting |
-| 2026-11-19 | Four binary classifiers instead of one multi-class model | Horizons have different payouts and noise; skipping is clean |
-| 2026-11-19 | Purged walk-forward with 180s purge and overlap weights | Overlapping label windows must not be treated as independent |
-| 2026-11-19 | Split walk-forward OOS 70/30 chronologically | Calibrator and evaluation must not share rows |
-| 2026-11-19 | The backtest may only replay the held-out evaluation slice | Prevents in-sample replay, which produced invalid results earlier |
-| 2026-11-19 | Reject a non-increasing Platt fit | A negative slope would invert every decision |
-| 2026-11-19 | EV hurdle `+0.03`, single best candidate, explicit no-trade | Conservative and auditable; never clamp a probability |
-| 2026-11-19 | Paper execution only; demo/live raise `ExecutionError` | No risk layer or execution adapter exists |
-| 2026-11-19 | Persist ticks as daily JSONL, analysis as Parquet (superseded 2026-11-21) | Former append-only capture design; streaming now writes hourly Parquet parts |
-| 2026-11-19 | Import LightGBM before pandas | Prevents a Windows DLL access violation in `LGBM_DatasetSetField` |
-| 2026-11-19 | Keep the two-stage regime design as research only | No validated regime rule and not enough rows per regime |
-| 2026-11-20 | Version the pre-commit hook in `.githooks/` and install it by setting `core.hooksPath` | Hooks stay reviewable with the code; no copy step into `.git/hooks` |
-| 2026-11-20 | Have the hook call `tools/check_docs.py` directly | Needs only the standard library, so it still runs when LightGBM or the venv is broken |
-| 2026-11-20 | Treat Pocket Auto v3 as reference material, not the IQ Option implementation target (superseded 2026-12-12) | Keep repository facts and project plans distinct |
-| 2026-11-20 | Plan `.joblib` as the runtime artifact naming convention; retain `suite.pkl` as current behavior (superseded 2026-11-21) | Former offline-only artifact design; current runtime uses manifest-validated `.joblib` |
-| 2026-11-20 | Evaluate a learned direction/horizon/no-trade selector against the deterministic EV router; keep payout/risk/execution constraints as hard gates | ML selection is the target, but market evidence and non-ML safety limits remain mandatory |
-| 2026-11-20 | Fail closed for ML proposals when a configured runtime artifact is missing or incompatible | No silent fallback to a stale or different model; surface an explicit diagnostic |
-| 2026-11-21 | Candle-close streaming runtime uses `core16-v2` / `amt-v4` and manifest-validated `.joblib`; paper decisions do not place broker orders | Keep current runtime behavior distinct from the learned selector and demo/live execution |
-| 2026-11-21 | Preserve repeated accepted events with distinct sequence identities; report exact timestamp/price repeats rather than deduplicating | Maintain the capture record and make tick-density impact measurable |
-| 2026-11-21 | Use one candle-close decision per eligible minute instead of the former `:30` snapshot offset | Align offline snapshots and runtime decisions to finalized candles |
-| 2026-11-21 | Synchronize operator and system docs with the streaming/runtime implementation | Document behavior and limitations without changing code |
-| 2026-11-22 | Implement `serve --shadow`; shadow journals router and gate outcomes without opening paper trades | Record baseline predictions for parity comparison without accumulating paper positions |
-| 2026-11-22 | Accept a stream events directory in `build` and `diagnose` | Close the capture-to-research loop without a manual conversion step |
-| 2026-11-22 | Reload paper trades from `trades.jsonl` at startup and fail closed on a corrupt journal | Keep the one-open-trade, cooldown, and daily loss gates across restarts |
-| 2026-11-22 | Use `docs/system/16_STREAMING_RUNTIME_AND_STORE.md` as the current implementation doc and keep the migration record in `docs/planning/streaming-runtime-and-store.md` | Separate current behavior from historical planning |
-| 2026-11-22 | Keep `[stream]` paths fixed under `root`; do not add `state_file`/`decisions_dir` keys | One validated root avoids path combinations the store does not support |
-| 2026-12-12 | Vendor the event-lane Pocket Auto v3 parts into `pocket_core/` through `tools/sync_pocket.py`; keep IQ-owned adapters in `iqoption_bot/engines/` | Two independent repos; no install-time Pocket dependency; a pinned allowlist and target manifest make the snapshot reviewable and reproducible |
-| 2026-12-12 | Run the first paper lane with the vendored event trigger directly (no `ModelRunner`), the pooled BTCUSD package, fixed stake, one open trade, local-tick settlement, and live warmup | Keeps data/signal logic vendored while IQ owns execution and settlement; the trained package is paper-only until review |
+| 2026-11-21 | Preserve repeated accepted events with distinct sequence identities | Maintain the capture record and make tick-density impact measurable |
+| 2026-12-12 | Vendor the event-lane parts into `pocket_core/` through `tools/sync_pocket.py` | Two independent repos; a pinned allowlist makes the snapshot reviewable |
+| 2026-12-12 | Run the paper lane with the vendored event trigger directly, fixed stake, one open trade, local-tick settlement | Keeps data/signal logic vendored while IQ owns execution and settlement |
+| 2026-11-20 | Treat Pocket Auto v3 as reference material, not the implementation target | Keep repository facts and project plans distinct |
+| 2026-12-12 | IQ Option Bot is not Pocket Auto v3; Pocket Auto v3 is a concept donor | Prevents conflating two projects with different brokers and data |
+| 2026-12-12 | IQ trains its own models on its own data; no Pocket artifact transfer | The donor project's data is a different instrument feed; IQ artifacts must match IQ ticks |
+| 2026-12-12 | Training corpus is IQ-collected ticks; broker history is context only | Tick-profile features exist only in the tick stream; training on candles would discard them |
+| 2026-12-12 | Trade Blitz only, demo first | Fixed one-minute expiry removes horizon selection and bounds the first live experiment |
+| 2026-12-12 | History and execution live in a private `iqoption_api/` package | One boundary for broker protocol; the bot keeps risk and selection |
 
 ### Known Limitations
 
 - Frame semantics, real tick cadence, and feed completeness are unverified.
-- Runtime inference, shadow mode, and paper decisions exist, but sustained shadow/paper parity and a real-data edge have not been established.
-- No broker order adapter, learned selector, complete risk manager, or kill switch.
-- Streaming events and candles persist in hourly parts; offline snapshots are not stored separately, and stream retention/compaction is undefined.
-- Batch `build` is not incremental; the runtime rolling candle window warms up after restart.
-- Single instrument only; the sampler filters to one `active_id`.
-- Held-out evaluation is small; metrics are noisy.
-- No rule-based baseline, drift monitoring, or per-fold/per-session report breakdowns.
-- Receiver host/port have CLI overrides, but capture buffer and other receiver constants remain in code.
-- The router is deterministic. Selector target, scope, and promotion criteria remain unimplemented.
+- Paper decisions exist, but no broker execution, complete risk manager, or kill switch.
+- No introduced-model edge on real data has been demonstrated.
+- Broker history depth, rate limits, and tick backfill availability are unknown until probed.
+- Historical ticks cannot be backfilled, so the training corpus starts when collection starts.
+- Single instrument only; the feed filters to one `active_id`.
+- No IQ-trained artifact exists yet; the lane currently runs a trained-mode package imported earlier.
 
-See [`docs/system/10_LIMITATIONS_AND_BACKLOG.md`](docs/system/10_LIMITATIONS_AND_BACKLOG.md).
+See [Limitations and Backlog](docs/system/10_LIMITATIONS_AND_BACKLOG.md).
 
 ---
 
-## 7a. Documentation Audiences
+## 9. Documentation Audiences
 
 | Audience | Primary Docs | Purpose |
 |----------|--------------|---------|
-| Newcomers and returning developers | `docs/00_ORIENTATION.md` | Pipeline with real numbers, the 16/31 feature split, reading order |
+| Newcomers | `docs/00_ORIENTATION.md` | The four layers, what is proven vs assumed, reading order |
 | AI agents and developers | `AGENTS.md` | Source of truth, architecture, commands, decisions |
 | Operators | `README.md`, `RUNBOOK.md` | Setup, running, troubleshooting |
-| System designers | `docs/system/` | Current architecture and contracts |
-| Data and ML researchers | `docs/data/`, `docs/research/` | Contracts, formulas, validation, OTC caveats |
-| Project planning | `docs/planning.md`, `docs/planning/` | Phases, milestones, acceptance criteria |
-| Everyone | `docs/index.md` | File finder; enforced by `runner.py docs-check` |
+| System designers | `docs/system/` | Current architecture and contracts, including the IQ Option API |
+| Data and ML researchers | `docs/data/`, `docs/research/` | Contracts, provenance, dataset, labels, OTC caveats |
+| Project planning | `docs/planning/active-build-plan.md` | Active milestones and acceptance criteria |
+| Everyone | `docs/index.md` | File finder; enforced by `tools/check_docs.py` |
 
 ---
 
-## 7b. Removed Features and Anti-Patterns
+## 10. Removed Features and Anti-Patterns
 
-Removed and recoverable from git history: `amt/` package, root `receiver.py`, root `test_receiver.py`, `sources/`, `scripts/`, scaffold tools.
+Removed and recoverable from git history: the `engine/` package, root `receiver.py`, `sources/`, `scripts/`, and the `core16-v2` / `amt-v4` feature stack.
+
+Still present but orphaned and scheduled for deletion with the A0 cleanup:
+
+- `config/default.toml` — no code reads it.
+- 16 test modules under `tests/` that import the removed `engine.*` package (`test_backtest`, `test_config`, `test_execution`, `test_features`, `test_labels`, `test_models`, `test_profile`, `test_replay`, `test_reports`, `test_router`, `test_runtime`, `test_sampler`, `test_store`, `test_stream`, `test_timeframes`, and `helpers.py`). They fail at import, so `unittest discover` currently reports import errors. The runnable suite is the `iqoption_bot` / `components` / `pocket_core` subset listed in [Testing Strategy](docs/system/05_TESTING.md).
 
 ### Anti-Patterns
 
+- Describing IQ Option Bot as Pocket Auto v3, or `pocket_core/` as "the engine we run".
+- Importing or transferring Pocket-trained artifacts.
+- Training on broker candles when tick-profile features are used at inference.
+- Hand-editing `pocket_core/`; change the donor or `tools/pocket_sync.json` and re-sync.
 - Treating the payload `volume` field as real traded volume.
 - Assuming `at` is a tick timestamp without verification.
 - Using future data in features or labels.
 - Random-splitting time-series data.
-- Calling `predict_vector` in a backtest instead of replaying the held-out evaluation slice.
-- Fitting a calibrator on the evaluation slice.
-- Lowering `min_ev` until trades appear.
+- Retrying a `buy` frame, or sending one without a journaled intent.
+- Treating a Blitz expiry as `entry_time + 60` instead of the minute boundary.
+- Lowering `min_ev` or a threshold until trades appear.
 - Reporting AUC or accuracy as profitability.
 - Mapping a tie or a missing exit to a direction.
-- Trading before payout breakeven and calibration are measured.
 - Martingale or loss-doubling without explicit limits.
 - Live trading without a risk layer, kill switch, and audit log.
-- Hard-coding configuration that belongs in `config/default.toml`.
+- Hard-coding configuration that belongs in `settings.json`.
 - Writing bare `python` or `pytest`; use the virtual environment path.
 - Storing credentials, SSIDs, or account data in the repository.
 - Describing planned components as implemented.
-- Importing pandas before `engine` on Windows.
-- Adding or moving a doc without running `runner.py docs-check`.
+- Adding or moving a doc without running `tools/check_docs.py`.
 
 ---
 
-## 8. Agent Rules
+## 11. Agent Rules
 
-1. **Keep this file current** — update it when architecture, commands, or decisions change.
-2. **Do not overstate the system** — runtime paper inference exists, but there is no broker execution or validated edge.
-3. **Preserve the tick/candle distinction** — events are captured; streaming candles are persisted and offline candles are rebuilt from file inputs.
-4. **Record decisions** — add a row to the decision log and a change-log entry.
-5. **Use copy-paste-ready PowerShell commands** with the virtual environment path.
-6. **Run tests after changes** — `.\.venv\Scripts\python.exe -m unittest discover -s tests -t . -v`.
-7. **Keep docs organised** — concepts for why, data for what, system for how, research for history; `docs/00_ORIENTATION.md` is the entry point.
-8. **Use status labels** — `Status: Current`, `Status: Planning`, or `Status: Historical`.
-9. **Run the documentation checker** — `.\.venv\Scripts\python.exe runner.py docs-check` must exit `0` after any doc change. The `pre-commit` hook runs it automatically once `tools/install_hooks.py` has been run.
-10. **No lookahead** — feature and label code must be causal by construction.
-11. **No secrets in the repo** — `.env` and credentials stay local.
-12. **No live execution without the gate** — see `docs/system/09_MODEL_VALIDATION.md`.
-13. **Keep scaffold-time tools and removed inputs out of the repo.**
-14. **Never replay in-sample probabilities** — the backtest uses `ModelSuite.evaluate_snapshot` only.
-15. **Never map a tie or missing exit to a direction** — keep both explicit and unusable for directional training.
-16. **Import `engine` before pandas** — protects the LightGBM Windows DLL ordering.
-17. **Do not change a version string without changing the definition** — versions trace artefacts to code.
-18. **Keep current and planned ML behavior separate** — runtime `.joblib` loading and deterministic paper decisions exist; the learned selector and broker order execution do not.
-19. **Use Pocket Auto v3 as the `pocket_core` upstream** — do not import or run its runner, and do not conflate its optimizer ML with the IQ Option implementation.
-20. **Do not hand-edit `pocket_core/`** — change the Pocket source or `tools/pocket_sync.json` and re-sync; keep IQ-specific behavior in `iqoption_bot/engines/`.
-21. **Use the vendored event trigger directly** — the paper lane calls `TriggerEngine.update_from_context` and `generate_signal`; do not add Pocket `ModelRunner`, the arbiter, or a second signal path.
-22. **Keep the paper package paper-only** — imported trained manifests use `promotion_scope: "paper"` and `promotion_eligible: false` until explicit review; no live order placement in this slice.
-23. **Keep paper risk fixed** — one open trade, fixed stake, required payout, no martingale, sequence tracker, or daily loss limit until a later reviewed slice.
-24. **Wait for live warmup** — the trained event package requires seven live tick-profile candles; do not replay historical ticks or lower readiness for production paper mode.
+1. **Keep this file current.** Update it when architecture, commands, or decisions change.
+2. **Do not overstate the system.** Paper decisions exist; broker execution and a validated edge do not.
+3. **Preserve the tick/candle distinction.** Events are captured; candles are derived.
+4. **Record decisions.** Add a row to the decision log and a change-log entry; mark superseded rows rather than deleting them.
+5. **Use copy-paste-ready PowerShell** with the virtual environment path.
+6. **Run tests after changes:** `.\.venv\Scripts\python.exe -m unittest discover -s tests -t . -v`.
+7. **Keep docs organised.** Concepts for why, data for what, system for how, research for history.
+8. **Use status labels.** `Status: Current`, `Status: Planning`, or `Status: Historical`. `Current` means runnable today.
+9. **Run the documentation checker.** `tools/check_docs.py` must exit `0` after any doc change. It also rejects stale references in `Current` docs.
+10. **No lookahead.** Feature and label code must be causal by construction.
+11. **No secrets in the repo.** `.env` and credentials stay local.
+12. **No live execution without the gate.** See `docs/system/09_MODEL_VALIDATION.md`.
+13. **Never replay in-sample probabilities.**
+14. **Never map a tie or missing exit to a direction.**
+15. **Use the vendored event trigger directly.** Do not add the donor's `ModelRunner`, arbiter, or a second signal path.
+16. **`pocket_core/` is read-only.** IQ-specific behaviour lives in `iqoption_bot/` or `iqoption_api/`.
+17. **`iqoption_api/` must not import `pocket_core`.** It is a broker-protocol layer.
+18. **Every wire-protocol claim cites a fixture hash.** No guessed frame names.
+19. **Journal the order intent before sending.** Never retry a `buy` frame.
+20. **Keep paper risk fixed.** One open trade, fixed stake, no martingale, no sequence tracker.
+21. **Wait for live warmup.** Do not replay historical ticks to fake readiness.
+22. **Keep `broker_seed` and `live` provenance distinct** in every dataset and artifact.
+23. **Pin the feature schema in every model manifest.** A schema or vendored-commit change invalidates old artifacts.
+24. **Blitz only, demo first.** No real-money order path until the validation gate and kill switch exist.
 
 ---
 
-## 9. Change Log
+## 12. Change Log
 
 | Date | Change | Author |
 |------|--------|--------|
 | 2026-11-18 | Replaced the generic agent template with the project-specific guide | Documentation agent |
-| 2026-11-18 | Documented the tick-capture PoC and separated it from the target bot | Documentation agent |
-| 2026-11-18 | Added tick stream, candle, AMT, ML, validation, and backlog docs | Documentation agent |
-| 2026-11-18 | Added the phased roadmap, improvement backlog, and go/no-go gate | Documentation agent |
-| 2026-11-18 | Locked one receipt timestamp, one instrument, and the 7/3/forming model | Documentation agent |
-| 2026-11-18 | Added the offline `amt` package with 36 unit tests | Implementation agent |
-| 2026-11-18 | Removed `sources/` and `scripts/`; introduced the documentation checklist | Documentation agent |
-| 2026-11-19 | Introduced `runner.py` and the `engine/` package; retired `amt/` and root `receiver.py` | Implementation agent |
-| 2026-11-19 | Added tick store, snapshot gate, `core16-v1`, `amt-v3`, `snapshot-horizon-v1` | Implementation agent |
-| 2026-11-19 | Added the calibrated model suite, held-out evaluation table, router, and paper backtest | Implementation agent |
-| 2026-11-19 | Added system docs 11–15, data docs 07–09, and rewrote the affected docs | Documentation agent |
-| 2026-11-19 | Rewrote README, RUNBOOK, and the docs index for the `engine/` layout and `runner.py` commands | Documentation agent |
-| 2026-11-19 | Added `docs/00_ORIENTATION.md` and moved the docs checker into `tools/check_docs.py` with `runner.py docs-check` | Documentation agent |
-| 2026-11-19 | Test suite expanded to 111 unit tests | Implementation agent |
-| 2026-11-19 | Test suite expanded to 117 with `tests/test_docs.py` | Implementation agent |
-| 2026-11-20 | Added the versioned `.githooks/pre-commit` documentation check and `tools/install_hooks.py`; test suite is 121 | Implementation agent |
-| 2026-11-20 | Documented the distinction between current offline ML, deterministic routing, and the planned `.joblib` runtime and learned selector | Documentation agent |
-| 2026-11-21 | Updated the guide for streaming persistence, candle-close inference, model manifests, paper runtime gates, and remaining validation gaps | Documentation agent |
-| 2026-11-22 | Added shadow mode, stream-directory build input, and restart-safe paper gates; recorded the migration deviations | Implementation agent |
-| 2026-12-12 | Added the `pocket_core` vendored snapshot, allowlist sync tool, conflict policy, and system doc; updated the rebuild direction to vendoring | Implementation agent |
-| 2026-12-12 | Added model-package sync, typed paper settings, IQ market/signal/storage/telemetry engines, paper execution/settlement, `runner.py` paper/check/replay/discovery, tests, and paper runtime docs | Implementation agent |
+| 2026-11-19 | Introduced `runner.py` and the `engine/` package | Implementation agent |
+| 2026-11-21 | Documented streaming persistence, candle-close inference, and model manifests | Documentation agent |
+| 2026-12-12 | Added the `pocket_core` vendored snapshot and allowlist sync tool | Implementation agent |
+| 2026-12-12 | Added the paper lane: typed settings, IQ market/signal/storage/telemetry engines, paper execution | Implementation agent |
+| 2026-12-12 | Corrected the documentation set: IQ Option Bot is not Pocket Auto v3; IQ owns its data, dataset, and models; Blitz-only direction; `iqoption_api` boundary; removed stale deleted-code references | Documentation agent |
 
 ---
 
-## 10. Last Updated
+## 13. Last Updated
 
-**2026-12-12 by Implementation agent**
+**2026-12-12 — documentation correction pass**

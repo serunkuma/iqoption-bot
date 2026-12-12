@@ -2,101 +2,83 @@
 
 Status: Current
 
-> This document covers the current security posture, secret handling, live-trading safety, and platform/legal considerations. It is not legal advice.
-
----
-
-## Current Security Posture
-
-| Area | Current state |
-|------|---------------|
-| Receiver binding | `localhost` only |
-| Authentication | None |
-| Transport | Plain WebSocket on localhost |
-| Remote access | None |
-| Extension permissions | `http://localhost/*`; content scripts on `*://*.iqoption.com/*` |
-| Secrets in repo | None detected |
-| Logging | Plain text; no credentials logged today |
-
-The capture layer is designed for a single local machine. It is not safe to expose the receiver to a network or the internet as-is. The analysis engine and the paper broker run locally in-process and touch no network resources.
-
----
-
-## Threat Model
-
-| Threat | Impact | Mitigation |
-|--------|--------|------------|
-| Malicious local process connects to the receiver | Can inject fake ticks | Bind to localhost; add an optional shared token before remote use |
-| Malicious page posts forged `window` messages | Can inject fake ticks | `content.js` validates `event.source`, `event.origin`, and `source` marker |
-| Extension compromised or updated unexpectedly | Can exfiltrate or alter data | Keep the extension local; review changes; minimal permissions |
-| Dependency supply-chain attack | Code execution or data theft | Pin versions; review dependency updates; run in a virtual environment |
-| Credentials leaked in logs or git | Account compromise | Never log secrets; use `.env`; gitignore local secrets |
-| Over-permissive trading mode | Real-money loss | Demo/paper default; explicit live flag; kill switch |
-| Broker or platform policy violation | Account restriction | Review platform terms and jurisdiction before live trading |
+> The system has no broker order path today. This document covers what must stay true before one exists.
 
 ---
 
 ## Secrets
 
-Planned secret sources:
+- `.env`, credentials, and account data stay local and gitignored.
+- No `ssid`, session token, balance id, or account identifier belongs in `settings.json`, `asset_names.json`, docs, fixture files, or logs.
+- Captured frames are sensitive: they can contain account context. Treat `data/` and any fixture as private until reviewed.
+- Broker credentials come from the live browser session or an OS secret store, never from the repository.
 
-- Environment variables.
-- OS keychain or a local secret manager.
-- A gitignored `.env` file for local development only.
+A leak checklist before any commit touching `data/`, fixtures, or docs:
 
-Rules:
-
-1. Never commit credentials, SSIDs, session tokens, or account identifiers.
-2. Never print secrets in logs, errors, or screenshots.
-3. Rotate any credential that appears in a log.
-4. Do not store secrets in `asset_names.json`, docs, or source code.
-5. Add `.env` and local secret files to `.gitignore` before execution work begins.
+1. No `ssid` value in plaintext.
+2. No account or balance identifiers.
+3. No absolute paths containing a username in committed docs.
+4. No raw frame dumps containing session context.
 
 ---
 
-## Live-Trading Safety
+## Trading Safety
 
-The current project cannot place trades. `engine/execution.py` simulates paper trades only; `demo` and `live` are accepted by the config validator and then rejected with `ExecutionError`. Before any execution component is enabled:
+The current lane is paper. It records intent and outcome; it cannot move money.
 
-- Paper mode must be the default.
-- Demo mode must be tested before live mode.
-- Live mode must require an explicit configuration flag and a confirmation step.
-- A kill switch must block new orders immediately.
-- Risk limits must include maximum stake, daily loss limit, and maximum consecutive losses.
-- Every order must have an idempotency key and an audit record.
-- The system must fail closed: if data quality or model state is uncertain, do not trade.
-- No martingale or loss-doubling strategy without explicit, documented risk limits.
-- A human must be able to stop the bot without editing code.
+Before a broker order path exists, all of the following are prerequisites:
 
----
+| Control | Requirement |
+|---|---|
+| Kill switch | One flag, checked immediately before send and on every broker event |
+| Journal-before-send | Intent is fsync'd before the frame leaves |
+| At-most-once | No retry of a `buy` frame, ever |
+| Caps | Max amount, max open trades, trades per session, daily loss |
+| Reconcile on start | An unknown open position halts the lane |
+| Demo first | The first order path targets the demo account only |
+| Audit log | Every send, response, and settlement recorded |
 
-## Platform and Legal Considerations
-
-- Automated trading may violate IQ Option's terms of service or local regulations.
-- OTC binary options are restricted or prohibited in some jurisdictions.
-- The project owner is responsible for confirming eligibility, tax obligations, and platform rules.
-- This documentation is not financial, legal, or tax advice.
-- Do not use real money until the validation gate in [Model Validation](09_MODEL_VALIDATION.md) is satisfied and the risk controls are tested.
+No control above exists yet. Do not add a live order path without them.
 
 ---
 
-## Data Handling
+## Platform and Legal
 
-- Tick and trade data may reveal account behaviour. Treat local data as sensitive.
-- Do not publish raw account data or credentials in issues, logs, or screenshots.
-- Anonymise fixtures used in tests.
-- Define a retention policy before capturing long histories.
+- Automating trade placement may violate IQ Option's terms of service.
+- Realistic consequences include account restriction and voided profits.
+- Binary options are restricted or prohibited in many jurisdictions.
+- This is a research project, not financial advice.
+
+Verify eligibility and platform rules before any real-money use.
+
+---
+
+## Data Safety
+
+- `data/` is local and gitignored.
+- `pocket_core/` and its manifest are tracked provenance; do not put account data there.
+- A dataset store keeps training data for a long time; review it before sharing or exporting.
+
+---
+
+## Failure Modes That Matter
+
+| Failure | Consequence | Mitigation |
+|---|---|---|
+| Duplicate order send | Two real positions | At-most-once + intent journal |
+| Order sent without a record | Unaccounted position | Journal before send |
+| Stale artifact loaded | Confident wrong decisions | Manifest pins and fail-closed validation |
+| Warmup faked with history | Signals on unready context | Live-only warmup rule |
+| Silent feed stall | Decisions on stale prices | Heartbeat staleness counters |
 
 ---
 
 ## Related Documentation
 
-- [Configuration](03_CONFIGURATION.md)
-- [Execution and resolution](14_EXECUTION_AND_RESOLUTION.md)
-- [Model Validation](09_MODEL_VALIDATION.md)
-- [Limitations and backlog](10_LIMITATIONS_AND_BACKLOG.md)
-- [RUNBOOK](../../RUNBOOK.md)
+- [Configuration](03_CONFIGURATION.md) — secrets handling
+- [Model Validation](09_MODEL_VALIDATION.md) — the live gate
+- [IQ Option API](19_IQ_OPTION_API.md) — caps, journal, reconcile rules
 
 ---
 
-*Last updated: 2026-11-19*
+*Last updated: 2026-12-12*

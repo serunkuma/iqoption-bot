@@ -2,7 +2,7 @@
 
 Status: Current
 
-> This document specifies how tick density becomes a rolling Time-Price Opportunity (TPO) profile and how the Point of Control (POC), Value Area High (VAH), and Value Area Low (VAL) are computed. The implementation is `engine/domain/profile.py`.
+> This document specifies how tick density becomes a rolling Time-Price Opportunity (TPO) profile and how the Point of Control (POC), Value Area High (VAH), and Value Area Low (VAL) are computed. The implementation is the vendored Data Engine in `pocket_core/`; IQ does not maintain a second profile implementation.
 
 ---
 

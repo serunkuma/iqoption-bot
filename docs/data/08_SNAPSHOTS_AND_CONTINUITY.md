@@ -1,6 +1,8 @@
 # Snapshots and Continuity
 
-Status: Current
+Status: Historical
+
+> **Superseded 2026-12-12.** This describes the removed candle-close sampler and its continuity gate. The current design evaluates candidate events on the live tick stream; see [Paper Runtime and Engines](../system/18_PAPER_RUNTIME_AND_ENGINES.md). Kept as a record.
 
 > A snapshot is the offline representation of a candle-close decision point. The sampler verifies that the required completed 1-minute bars exist and are contiguous, freezes that causal feature window, and attaches a delayed entry price plus one exit outcome per horizon.
 

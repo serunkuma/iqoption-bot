@@ -2,99 +2,79 @@
 
 Status: Current
 
-> Documents in this folder specify **data structures, fields, calculation formulas, pipeline stages, and validation rules** — the precise definition of what data flows through the system and how it transforms at each stage.
+> Documents in this folder specify data structures, fields, formulas, provenance, and validation rules.
 
 ---
 
 ## What Goes Here
 
-This category answers **"what are the data and how are they computed?"** — the unambiguous specification of every data element.
+This category answers **"what is the data, and how is it computed?"**
 
-| Type | Examples in this project | When to Create |
-|------|--------------------------|----------------|
-| Data models / schemas | `TickEvent`, `Candle`, `FeatureSnapshot`, `Signal` | When domain models are defined |
-| Calculation formulas | POC/VAH/VAL, `Z_POC`, tick velocity, expected value | When algorithms are specified |
-| Pipeline stages | Tick ingestion → candles → AMT features → labels | When data flows are designed |
-| Validation rules | OHLC invariants, causal windows, gap handling | When data quality matters |
-| Output formats | JSONL ticks, SQLite candles, Parquet feature sets | When interfaces are defined |
+| Type | Example in this project |
+|---|---|
+| Wire contracts | Tick envelope, `received_at`, the requested history frames |
+| Domain formulas | POC/VAH/VAL, value-area expansion, payout arithmetic |
+| Pipeline stages | Tick → candle → profile → candidate event → dataset |
+| Validation rules | Price positivity, causal windows, dedupe keys |
+| Storage formats | Run journals, dataset partitions, history cache |
+| Provenance | `live` versus `broker_seed` |
 
 ---
 
 ## Numbering Convention
 
-Pipeline stages should follow data flow order:
-
-```
+```text
 data/
 ├── README.md
-├── 01_TICK_STREAM.md
-├── 02_ASSET_IDENTITIES.md
-├── 03_CANDLE_AGGREGATION.md
-├── 04_TPO_VALUE_AREA.md
-├── 05_AMT_FEATURE_SPEC.md
-├── 06_LABELS_PAYOUTS_AND_EV.md
-├── 07_TICK_STORE.md
-├── 08_SNAPSHOTS_AND_CONTINUITY.md
-└── 09_MODEL_INPUTS.md
+├── 01_TICK_STREAM.md              ← Tick envelope and event semantics
+├── 02_ASSET_IDENTITIES.md         ← active_id, names, configured metadata
+├── 03_CANDLE_AGGREGATION.md       ← Whole-minute bucketing
+├── 04_TPO_VALUE_AREA.md           ← POC/VAH/VAL rules
+├── 05_AMT_FEATURE_SPEC.md         ← Historical: removed AMT stack
+├── 06_LABELS_PAYOUTS_AND_EV.md    ← Blitz labels and payout math (Planning)
+├── 07_TICK_STORE.md               ← Historical: removed batch store
+├── 08_SNAPSHOTS_AND_CONTINUITY.md ← Historical: removed sampler
+├── 09_MODEL_INPUTS.md             ← Vendored feature schema and pin (Planning)
+├── 10_BROKER_HISTORY.md           ← History protocol and provenance (Planning)
+└── 11_DATASET_STORE.md            ← Dataset layout and dedupe (Planning)
 ```
-
-The `DATA_CATALOG.md` pattern (a single-file reference of every field, its type, source, and description) is highly recommended for projects with many data elements.
-
----
-
-## Population Process
-
-1. **First pass** — Agent extracts data specifications from attached source documents
-2. **During implementation** — When code reveals data shapes or edge cases not covered in sources
-3. **During testing** — When validation rules are refined based on test findings
-
----
-
-## Relationship to Other Categories
-
-```
-docs/concepts/  ──►  "Why" — philosophy, beliefs, rationale
-docs/data/      ──►  "What" — data structures, formulas, pipelines  ← You are here
-docs/system/    ──►  "How" — architecture, components, deployment
-```
-
-Data docs are the contract between concepts (what we want to achieve) and system (how we achieve it). Every data element should trace back to a concept in `docs/concepts/`.
 
 ---
 
 ## Key Principles
 
-- **Precision over prose** — use tables, pseudocode, and schemas; minimise vague descriptions
-- **Single source of truth** — every field is defined in exactly one place (cross-reference don't duplicate)
-- **Examples required** — every calculation doc includes at least one worked example with inputs and expected output
-- **Validation rules explicit** — don't say "validated" — say "must be > 0 and ≤ 1000"
+- **Precision over prose** — tables, pseudocode, schemas.
+- **Single source of truth** — a field is defined in one place; cross-reference elsewhere.
+- **Worked examples** — every calculation includes inputs and expected output.
+- **Validation rules explicit** — "must be positive", not "validated".
+- **Provenance everywhere** — a row says whether it came from live ticks or broker history.
+- **Causality** — anything used at decision time must be computable at decision time.
+- **No deduplication of accepted events** — duplicate observations are reported, not removed.
 
 ---
 
-## Doc Template (Data Layer)
-
-When creating a new data layer doc, follow this structure:
+## Doc Template
 
 ```markdown
-# Layer Name — Brief Description
+# Layer Name
 
-## Overview
-What this layer does, when it runs, what it consumes.
+Status: Current
+
+> One-sentence purpose.
+
+---
 
 ## Input
-Table of input fields with types and sources.
+Fields, types, sources.
 
 ## Output
-Table of output fields with types, descriptions, and units.
+Fields, types, units.
 
 ## Calculation
-Pseudocode or formula in fenced code block.
-
-## Key Principles
-Design constraints or invariants that shape this layer.
+Pseudocode or formula.
 
 ## Validation Rules
-Assertions that must hold for output to be valid.
+Assertions that must hold.
 
 ## Related Documentation
 ```
@@ -103,10 +83,10 @@ Assertions that must hold for output to be valid.
 
 ## Related
 
-- `docs/concepts/README.md` — design philosophy behind the data
-- `docs/system/README.md` — component architecture that processes this data
-- `AGENTS.md` Section 6 (key concepts) draws from here
+- [Concepts guide](../concepts/README.md)
+- [System guide](../system/README.md)
+- [Agent Guide](../../AGENTS.md)
 
 ---
 
-*Last updated: 2026-11-19*
+*Last updated: 2026-12-12*
