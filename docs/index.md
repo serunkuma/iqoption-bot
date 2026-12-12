@@ -2,7 +2,7 @@
 
 Status: Current
 
-> File finder for the project. Every link below resolves to a file that exists, and every doc here carries a status label. Both are enforced by `runner.py docs-check`.
+> File finder for the project. Every link below resolves to a file that exists, and every doc here carries a status label. Both are enforced by `tools/check_docs.py`.
 
 ---
 
@@ -61,6 +61,7 @@ Planned: domain primitives, market-data bridge rationale, trading philosophy, op
 - [Execution and Resolution](system/14_EXECUTION_AND_RESOLUTION.md) — Paper broker, resolution, journal
 - [Reports and Diagnostics](system/15_REPORTS_AND_DIAGNOSTICS.md) — Command output and report fields
 - [Streaming Runtime and Store](system/16_STREAMING_RUNTIME_AND_STORE.md) — Live ingestion, persistence, candle-close inference, paper decisions, and replay
+- [Pocket Core Sync](system/17_POCKET_CORE_SYNC.md) — Vendored Pocket snapshot, allowlist, import rewrite, conflict policy, and sync commands
 
 **Use when:** You need to implement, operate, or debug the system.
 

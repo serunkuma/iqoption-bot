@@ -1,0 +1,224 @@
+{
+  "mode": "manual",
+  "expiry_seconds": 60,
+  "signal_valid_for_seconds": 8,
+  "min_delta_pips": 0.0,
+  "detector": {
+    "arrival_band_atr": 0.08,
+    "retrigger_band_atr": 0.25
+  },
+  "decision": {
+    "leader_z": 2.0,
+    "min_edge_hold": 0.55,
+    "min_edge_visits": 5,
+    "min_score_by_level": {
+      "1": 0.6,
+      "2": 0.65,
+      "3": 0.7
+    },
+    "min_probability_by_level": {}
+  },
+  "evidence_caps": {
+    "location": 0.5,
+    "acceptance": 0.5,
+    "turn": 0.5,
+    "drive": 0.5,
+    "coiling": 1.0,
+    "relation": 0.5,
+    "leader": 2.0,
+    "spell": 5.0,
+    "edge_visits": 8.0
+  },
+  "weights": {
+    "1": {
+      "rotation": {
+        "location": 1.0,
+        "turn": 1.0,
+        "rejection": 0.5,
+        "leader": 1.0,
+        "edge_hold": 1.0,
+        "spell": 0.5
+      },
+      "continuation": {
+        "acceptance": 1.0,
+        "drive": 1.0,
+        "rejection": 0.5,
+        "coiling": 0.5,
+        "relation": 0.5,
+        "leader": 1.0
+      }
+    },
+    "2": {
+      "rotation": {
+        "location": 0.5,
+        "turn": 1.0,
+        "rejection": 0.5,
+        "relation": 1.0,
+        "leader": 1.0,
+        "edge_hold": 0.5,
+        "spell": 0.5
+      }
+    },
+    "3": {
+      "rotation": {
+        "turn": 1.0,
+        "rejection": 0.5,
+        "leader": 1.0,
+        "spell": 0.5,
+        "relation": 0.5
+      },
+      "continuation": {
+        "drive": 1.0,
+        "acceptance": 1.0,
+        "relation": 1.0,
+        "leader": 1.0,
+        "coiling": 0.5
+      }
+    },
+    "4": {
+      "rotation": {
+        "location": 0.5,
+        "turn": 1.0,
+        "rejection": 1.0,
+        "leader": 1.0,
+        "spell": 0.5,
+        "edge_hold": 0.5
+      },
+      "continuation": {
+        "drive": 1.0,
+        "acceptance": 1.0,
+        "rejection": 0.5,
+        "coiling": 0.5,
+        "relation": 0.5,
+        "leader": 1.0
+      }
+    },
+    "5": {
+      "rotation": {
+        "location": 1.0,
+        "turn": 1.0,
+        "rejection": 0.5,
+        "leader": 1.0,
+        "edge_hold": 0.5,
+        "spell": 1.0
+      },
+      "continuation": {
+        "drive": 1.0,
+        "acceptance": 1.0,
+        "coiling": 0.5,
+        "relation": 0.5,
+        "leader": 1.0
+      }
+    }
+  },
+  "calibration": {
+    "fitted": false,
+    "slope": 0.0,
+    "intercept": 0.0
+  },
+  "min_tick_sizes": {
+    "EURUSD_otc": 1e-05,
+    "GBPUSD_otc": 1e-05,
+    "USDJPY_otc": 0.001,
+    "AUDUSD_otc": 1e-05,
+    "USDCAD_otc": 1e-05,
+    "EURJPY_otc": 0.001,
+    "GBPJPY_otc": 0.001,
+    "CHFJPY_otc": 0.001,
+    "CADJPY_otc": 0.001,
+    "EURCHF_otc": 1e-05,
+    "AUDCAD_otc": 1e-05,
+    "AUDCHF_otc": 1e-05,
+    "BTCUSD_otc": 0.001,
+    "ETHUSD_otc": 0.05,
+    "LTCUSD_otc": 0.0001,
+    "AVAX_otc": 0.001,
+    "ADA-USD_otc": 0.0001,
+    "BNB-USD_otc": 0.0001,
+    "DOGE_otc": 1e-05,
+    "DOTUSD_otc": 0.001,
+    "LINK_otc": 0.001,
+    "MATIC_otc": 0.0001,
+    "SOL_otc": 0.001,
+    "TON-USD_otc": 0.001,
+    "TRX-USD_otc": 1e-06,
+    "BITB_otc": 0.01,
+    "COIN_otc": 0.01,
+    "#AAPL_otc": 0.01,
+    "#AXP_otc": 0.001,
+    "#FB_otc": 0.01,
+    "#INTC_otc": 0.001,
+    "#MSFT_otc": 0.01,
+    "AMZN_otc": 0.01,
+    "BA_otc": 0.01,
+    "CITI_otc": 0.01,
+    "MARA_otc": 1e-05,
+    "VISA_otc": 0.01
+  },
+  "pip_sizes": {
+    "EURUSD_otc": 0.0001,
+    "GBPUSD_otc": 0.0001,
+    "USDJPY_otc": 0.01,
+    "AUDUSD_otc": 0.0001,
+    "USDCAD_otc": 0.0001,
+    "EURJPY_otc": 0.01,
+    "GBPJPY_otc": 0.01,
+    "CHFJPY_otc": 0.01,
+    "CADJPY_otc": 0.01,
+    "EURCHF_otc": 0.0001,
+    "AUDCAD_otc": 0.0001,
+    "AUDCHF_otc": 0.0001,
+    "BTCUSD_otc": 1.0,
+    "ETHUSD_otc": 0.1,
+    "LTCUSD_otc": 0.1,
+    "AVAX_otc": 0.01,
+    "ADA-USD_otc": 0.001,
+    "BNB-USD_otc": 0.1,
+    "DOGE_otc": 0.0001,
+    "DOTUSD_otc": 0.01,
+    "LINK_otc": 0.01,
+    "MATIC_otc": 0.001,
+    "SOL_otc": 0.01,
+    "TON-USD_otc": 0.01,
+    "TRX-USD_otc": 0.0001,
+    "BITB_otc": 0.1,
+    "COIN_otc": 0.1,
+    "#AAPL_otc": 0.1,
+    "#AXP_otc": 0.1,
+    "#FB_otc": 0.1,
+    "#INTC_otc": 0.1,
+    "#MSFT_otc": 0.1,
+    "AMZN_otc": 0.1,
+    "BA_otc": 0.1,
+    "CITI_otc": 0.1,
+    "MARA_otc": 0.1,
+    "VISA_otc": 0.1
+  },
+  "chain": {
+    "enabled": true,
+    "mode": "filter",
+    "min_samples": 20,
+    "min_prior_by_level": {
+      "1": 0.55,
+      "2": 0.57,
+      "3": 0.59
+    },
+    "unknown_policy": "allow",
+    "label_expiry_seconds": 60,
+    "seed": {
+      "enabled": true,
+      "directory": "data/event_memory",
+      "max_seed_samples": 100,
+      "max_age_days": 30
+    },
+    "memory": {
+      "max_events": 512,
+      "append": true
+    },
+    "blend": {
+      "parent_weight": 20.0
+    },
+    "score_weight": 0.0,
+    "max_adjustment": 0.05
+  }
+}

@@ -9,7 +9,7 @@ Status: Planning
 - Keep all IQ Option integration, configuration, tooling, tests, and documentation in this repository.
 - Rebuild the root `runner.py` as a thin command-line composition root.
 - Process the receiver's accepted messages tick by tick.
-- Reuse Pocket Auto v3's compatible runtime components rather than copying their implementations.
+- Vendor the required Pocket Auto v3 data/signal parts into `pocket_core/` through `tools/sync_pocket.py`; keep IQ-owned adapters under `iqoption_bot/engines/`.
 - Start with one configured instrument, while keeping interfaces asset-aware.
 - Use IQ's `settings.json` for explicit per-asset event-engine configuration, including required tick size; fail startup when a required value is absent rather than inferring it from ticks.
 - Support Pocket Auto's `manual` and `trained` event-engine modes in IQ as alternatives; select exactly one mode per runtime. Default to `manual`; `trained` requires an imported compatible artifact and fails closed otherwise. Training code and model creation remain in Pocket Auto 3.
@@ -47,24 +47,26 @@ The old phases are not marked as completed IQ work merely because Pocket Auto pr
 
 ## Package Boundary
 
-Pocket Auto v3 and the planned IQ application both use the top-level Python package name `engines`. To prevent import shadowing, IQ-owned code will live under the unique package `iqoption_bot`, including `iqoption_bot/engines/`. Pocket Auto's `core` and `engines` packages remain imported from its pinned source dependency.
+Pocket Auto v3 code is vendored into the top-level `pocket_core/` package with imports rewritten to the `pocket_core` namespace. IQ-owned code lives under the unique package `iqoption_bot`, including `iqoption_bot/engines/`. There is no root-level `engines` package in IQ Option.
 
 Do not:
 
 - Add another importable root-level `engines` package in IQ Option.
-- Copy Pocket Auto modules into this repository.
+- Hand-edit `pocket_core/`. Change the Pocket source or `tools/pocket_sync.json` and re-sync.
 - Import or run Pocket Auto's root `runner.py`; IQ's runner owns its process lifecycle.
 - Make IQ configuration masquerade as Pocket Auto settings. Use a typed configuration adapter and fail explicitly for unsupported settings.
 - Treat Pocket Auto confidence as a calibrated probability or route it through the retired IQ expected-value router.
 - Add ML training or model-promotion commands to IQ. IQ documentation may explain how to invoke Pocket Auto's trainer and import its artifact, but training itself stays there.
 
-The local checkout path is a development input, not a hard-coded machine path. Dependency resolution must be explicit, testable, and fail at startup with an actionable error if the selected revision is unavailable or incompatible.
+The local Pocket checkout path is a development input, not a hard-coded machine path. `tools/pocket_sync.json` pins the source hashes and `pocket_core/SYNC_MANIFEST.json` records the source commit. The sync is explicit, testable, and fails with an actionable error when the selected source or pinned hash is unavailable or incompatible.
 
 ## Target Layout
 
 ```text
 runner.py                         # New CLI and composition root
 settings.json                     # Required IQ runtime and per-asset event-engine settings
+pocket_core/                      # Vendored Pocket Auto v3 event-lane snapshot (generated)
+  SYNC_MANIFEST.json              # Source commit, concepts version, and hashes
 components/
   receiver.py                     # Existing IQ tick receiver; remains upstream
 iqoption_bot/
@@ -85,9 +87,12 @@ tools/
   check_docs.py                   # Retain and maintain repository documentation checks
   collect_ticks.py                # IQ receiver-backed capture/export command
   import_model.py                 # Validate/copy a Pocket Auto artifact and manifest
+  pocket_sync.json                # Pocket source allowlist and pinned hashes
+  sync_pocket.py                  # pocket_core sync, rewrite, and conflict tool
   ...                             # Focused operator/dev commands as needed
 tests/
   test_config.py
+  test_sync_pocket.py
   test_tick_runtime.py
   test_pocket_auto_adapter.py
   test_extension_bridge.py
@@ -119,11 +124,11 @@ Do not invent values for required Pocket Auto state or settings. The adapter wor
 
 ### Phase 0 — Dependency, event-engine, and extension API spike
 
-1. Resolve the local Pocket Auto source in the IQ development environment without modifying the Pocket Auto repository.
-2. Verify imports and exact APIs for both `manual` and `trained` event-engine modes, including `TickData`, `RuntimeState`, `DataEngine`, and `ModelRunner`.
+1. Run the IQ-owned `tools/sync_pocket.py` against a local Pocket Auto checkout; do not modify the Pocket repository.
+2. Verify imports and exact APIs for both `manual` and `trained` event-engine modes, including `TickData`, `RuntimeState`, `DataEngine`, and the event trigger; identify whether `ModelRunner` is required or whether the IQ adapter should call the event trigger directly.
 3. Audit `RuntimeState` construction, IQ-specific manual calibration, trained artifact/manifest loading, event-bus setup, optional Redis behavior, and event-engine initialization; do not initialize the legacy model suite for this runtime.
 4. Inspect the Chrome extension protocol for the future command, acknowledgement, order-state, and broker-result messages; do not add placement behavior in this phase.
-5. Record the pinned revision and verify that the IQ package layout does not shadow Pocket Auto's top-level `engines`.
+5. Record the pinned source hashes and source commit in `pocket_core/SYNC_MANIFEST.json`; verify that the IQ package layout does not shadow Pocket Auto's top-level `engines`.
 
 **Exit check:** a clean environment can import and instantiate both selected event-engine modes using explicit configuration, with Redis and broker execution disabled; the extension's existing communication contract and missing execution/result capabilities are documented.
 
@@ -182,19 +187,20 @@ Do not invent values for required Pocket Auto state or settings. The adapter wor
 
 ### Phase 6 — Pin dependencies and retire legacy IQ research
 
-1. Replace local development resolution with a pinned Pocket Auto Git revision and test installation from a clean environment.
-2. Update operator commands and runbooks for the new runner, collector, artifact importer, and extension bridge.
+1. Keep the `pocket_core` allowlist pinned and test a clean-checkout sync from a clean environment. Do not reintroduce an install-time Pocket dependency.
+2. Update operator commands and runbooks for the new runner, collector, artifact importer, `pocket_core` sync, and extension bridge.
 3. Keep old IQ Phase 1–4 and ML-runtime plans as historical records, removed from active planning.
 4. Remove legacy IQ AMT/ML code and documentation in reviewed, named changes.
 5. Inventory generated datasets, models, reports, and raw tick captures separately. Preserve or delete each class intentionally; never remove a whole data directory as a shortcut.
 
-**Exit check:** a clean clone can install the pinned dependency, run signal-only inference, capture/export compatible ticks, and pass focused tests; docs no longer instruct users to run deleted commands.
+**Exit check:** a clean clone can sync the pinned `pocket_core` snapshot, run signal-only inference, capture/export compatible ticks, and pass focused tests; docs no longer instruct users to run deleted commands.
 
 ## Testing Plan
 
 - Unit tests for configuration validation, tick normalization, timestamp conversion, ordering, and signal serialization.
+- Unit tests for the `pocket_core` sync: pinned hashes, import rewrite, idempotency, conflict handling, unsafe target paths, and missing allowlist dependencies.
 - Adapter contract tests with fake `DataEngine` and `ModelRunner` instances; assert exactly one call per accepted tick and explicit handling of rejected/invalid input.
-- Integration smoke tests for both manual and trained modes against the pinned Pocket Auto revision using deterministic ticks and no Redis or broker connection.
+- Integration smoke tests for both manual and trained modes against the pinned `pocket_core` snapshot using deterministic ticks and no Redis or broker connection.
 - Data collector round-trip test against Pocket Auto's confirmed native training input schema.
 - Collector test proving raw receiver data is preserved alongside its normalized training export.
 - Runner lifecycle test covering startup failure, signal-only execution, and orderly shutdown.
@@ -208,8 +214,9 @@ Do not invent values for required Pocket Auto state or settings. The adapter wor
 
 ## Open Before Implementation
 
+- Which additional Pocket modules (proposal models, `ModelRunner`, arbiter) must be added to `tools/pocket_sync.json` for later runtime phases.
 - Which Pocket Auto settings and trained artifact manifest fields IQ must validate, and the final import directory/layout.
-- The exact fields, schema version, and validation rules for the IQ-owned manual calibration mirror, to verify against the pinned Pocket Auto revision.
+- The exact fields, schema version, and validation rules for the IQ-owned manual calibration mirror, to verify against the pinned `pocket_core` snapshot.
 - The exact Pocket Auto native tick-training input contract and IQ collector output partitioning/retention.
 - The deployment-specific fixed demo stake and its hard maximum values.
 - The extension command and broker-result message schemas, and how to represent fills, rejection, expiry, and unresolved state.

@@ -1,2 +1,5 @@
 # Shell hooks must keep LF endings; Git for Windows cannot run a CRLF shebang.
 .githooks/* text eol=lf
+
+# Vendored Pocket snapshot hashes are computed from LF bytes.
+pocket_core/** text eol=lf

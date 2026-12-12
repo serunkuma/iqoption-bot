@@ -27,6 +27,9 @@ models/
 *.db
 *.db-journal
 
+# Pocket core sync conflict files
+*.incoming
+
 # Local secrets
 .env
 .env.*

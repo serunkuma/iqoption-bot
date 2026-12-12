@@ -2,7 +2,7 @@
 
 Status: Planning
 
-> **Rebuild in progress:** The previous root `runner.py` and singular `engine/` implementation have been removed from the working tree. The extension and receiver remain, but the replacement runner is not implemented yet. The agreed tick-by-tick design is in the [rebuild plan](docs/planning/tick-runtime-rebuild.md). The legacy commands and architecture below are not currently runnable.
+> **Rebuild in progress:** The previous root `runner.py` and singular `engine/` implementation have been removed from the working tree. The extension and receiver remain, but the replacement runner is not implemented yet. The agreed tick-by-tick design is in the [rebuild plan](docs/planning/tick-runtime-rebuild.md). The required Pocket Auto v3 event-lane parts are vendored into `pocket_core/` through `tools/sync_pocket.py`; the snapshot is generated and must not be hand-edited. The legacy commands and architecture below are not currently runnable.
 
 ## Legacy Implementation (Not Runnable)
 

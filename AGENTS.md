@@ -6,7 +6,7 @@ Status: Current
 
 ## Rebuild Status
 
-The previous root `runner.py` and singular `engine/` implementation have been intentionally removed from the working tree. Do not restore or rely on their old commands or candle-close architecture. The receiver and Chrome extension remain the IQ tick-feed boundary. The target is a tick-by-tick runner that reuses Pocket Auto v3's `manual` or `trained` event engine through IQ-owned adapters. IQ owns collection/export, static manual calibration, artifact import, extension-mediated execution, and broker-reported trade resolution; model training stays in Pocket Auto 3. The first runnable path is signal-only. See [the rebuild plan](docs/planning/tick-runtime-rebuild.md). IQ-owned Python code will use `iqoption_bot/engines/` to avoid colliding with Pocket Auto's top-level `engines` package. The existing `tools/` directory remains; it is not the former runtime engine.
+The previous root `runner.py` and singular `engine/` implementation have been intentionally removed from the working tree. Do not restore or rely on their old commands or candle-close architecture. The receiver and Chrome extension remain the IQ tick-feed boundary. The target is a tick-by-tick runner that vendors the required Pocket Auto v3 data/signal parts into `pocket_core/` through `tools/sync_pocket.py` and uses IQ-owned adapters under `iqoption_bot/engines/`. IQ owns collection/export, static manual calibration, artifact import, extension-mediated execution, and broker-reported trade resolution; model training stays in Pocket Auto 3. The first runnable path is signal-only. See [the rebuild plan](docs/planning/tick-runtime-rebuild.md). The existing `tools/` directory remains; it is not the former runtime engine.
 
 Sections below that describe the deleted implementation are legacy reference until replaced by the rebuild.
 
@@ -23,7 +23,7 @@ IQ Option Bot is a local, documentation-driven project with four working layers:
 
 There is **no broker order execution, no learned direction/horizon/no-trade selector, no complete risk manager or kill switch, and no multi-instrument support.** Runtime paper decisions exist, but the pipeline has not demonstrated an edge on real data. Never describe it as a working trading bot.
 
-The four per-horizon classifiers estimate probabilities; the final router is deterministic. Runtime inference requires a compatible `.joblib` artifact with a manifest and fails closed if validation fails. Legacy pickle suites remain for analysis/backtest only. The learned selector and evidence-based promotion remain planned. See [docs/planning/ml-runtime-and-signal-selection.md](docs/planning/ml-runtime-and-signal-selection.md). Pocket Auto v3 is a reference repository only.
+The four per-horizon classifiers estimate probabilities; the final router is deterministic. Runtime inference requires a compatible `.joblib` artifact with a manifest and fails closed if validation fails. Legacy pickle suites remain for analysis/backtest only. The learned selector and evidence-based promotion remain planned. See [docs/planning/ml-runtime-and-signal-selection.md](docs/planning/ml-runtime-and-signal-selection.md). Pocket Auto v3 is the upstream source for `pocket_core`; IQ does not import or run its runner.
 
 ---
 
@@ -35,14 +35,17 @@ iqoption-bot/
 ├── AGENTS.md                       # THIS FILE — agent guide and source of truth
 ├── RUNBOOK.md                      # Operating procedures
 ├── runner.py                       # Entry point: serve/build/train/backtest/model-check/replay/diagnose/docs-check
+├── pocket_core/                    # Vendored Pocket Auto v3 event-lane snapshot (generated; do not edit)
 ├── requirements.txt                # Python dependencies
 ├── asset_names.json                # active_id → display-name map
 ├── .githooks/
 │   └── pre-commit                  # Runs the documentation checker before each commit
-├── .gitattributes                  # Forces LF endings for the shell hooks
+├── .gitattributes                  # Forces LF endings for shell hooks and pocket_core
 ├── tools/
 │   ├── check_docs.py               # Documentation status/link/index checker
-│   └── install_hooks.py            # Points core.hooksPath at .githooks/
+│   ├── install_hooks.py            # Points core.hooksPath at .githooks/
+│   ├── pocket_sync.json            # Pocket source allowlist and pinned hashes
+│   └── sync_pocket.py              # pocket_core sync, rewrite, and conflict tool
 ├── config/
 │   └── default.toml                # Active configuration for the whole engine
 ├── components/
@@ -351,7 +354,7 @@ The streaming runtime and offline path are implemented; they use the same causal
 | 2026-11-19 | Keep the two-stage regime design as research only | No validated regime rule and not enough rows per regime |
 | 2026-11-20 | Version the pre-commit hook in `.githooks/` and install it by setting `core.hooksPath` | Hooks stay reviewable with the code; no copy step into `.git/hooks` |
 | 2026-11-20 | Have the hook call `tools/check_docs.py` directly | Needs only the standard library, so it still runs when LightGBM or the venv is broken |
-| 2026-11-20 | Treat Pocket Auto v3 as reference material, not the IQ Option implementation target | Keep repository facts and project plans distinct |
+| 2026-11-20 | Treat Pocket Auto v3 as reference material, not the IQ Option implementation target (superseded 2026-12-12) | Keep repository facts and project plans distinct |
 | 2026-11-20 | Plan `.joblib` as the runtime artifact naming convention; retain `suite.pkl` as current behavior (superseded 2026-11-21) | Former offline-only artifact design; current runtime uses manifest-validated `.joblib` |
 | 2026-11-20 | Evaluate a learned direction/horizon/no-trade selector against the deterministic EV router; keep payout/risk/execution constraints as hard gates | ML selection is the target, but market evidence and non-ML safety limits remain mandatory |
 | 2026-11-20 | Fail closed for ML proposals when a configured runtime artifact is missing or incompatible | No silent fallback to a stale or different model; surface an explicit diagnostic |
@@ -364,6 +367,7 @@ The streaming runtime and offline path are implemented; they use the same causal
 | 2026-11-22 | Reload paper trades from `trades.jsonl` at startup and fail closed on a corrupt journal | Keep the one-open-trade, cooldown, and daily loss gates across restarts |
 | 2026-11-22 | Use `docs/system/16_STREAMING_RUNTIME_AND_STORE.md` as the current implementation doc and keep the migration record in `docs/planning/streaming-runtime-and-store.md` | Separate current behavior from historical planning |
 | 2026-11-22 | Keep `[stream]` paths fixed under `root`; do not add `state_file`/`decisions_dir` keys | One validated root avoids path combinations the store does not support |
+| 2026-12-12 | Vendor the event-lane Pocket Auto v3 parts into `pocket_core/` through `tools/sync_pocket.py`; keep IQ-owned adapters in `iqoption_bot/engines/` | Two independent repos; no install-time Pocket dependency; a pinned allowlist and target manifest make the snapshot reviewable and reproducible |
 
 ### Known Limitations
 
@@ -443,7 +447,8 @@ Removed and recoverable from git history: `amt/` package, root `receiver.py`, ro
 16. **Import `engine` before pandas** — protects the LightGBM Windows DLL ordering.
 17. **Do not change a version string without changing the definition** — versions trace artefacts to code.
 18. **Keep current and planned ML behavior separate** — runtime `.joblib` loading and deterministic paper decisions exist; the learned selector and broker order execution do not.
-19. **Use Pocket Auto v3 only as reference material** — do not conflate its optimizer ML or signal engines with the IQ Option implementation.
+19. **Use Pocket Auto v3 as the `pocket_core` upstream** — do not import or run its runner, and do not conflate its optimizer ML with the IQ Option implementation.
+20. **Do not hand-edit `pocket_core/`** — change the Pocket source or `tools/pocket_sync.json` and re-sync; keep IQ-specific behavior in `iqoption_bot/engines/`.
 
 ---
 
@@ -470,9 +475,10 @@ Removed and recoverable from git history: `amt/` package, root `receiver.py`, ro
 | 2026-11-20 | Documented the distinction between current offline ML, deterministic routing, and the planned `.joblib` runtime and learned selector | Documentation agent |
 | 2026-11-21 | Updated the guide for streaming persistence, candle-close inference, model manifests, paper runtime gates, and remaining validation gaps | Documentation agent |
 | 2026-11-22 | Added shadow mode, stream-directory build input, and restart-safe paper gates; recorded the migration deviations | Implementation agent |
+| 2026-12-12 | Added the `pocket_core` vendored snapshot, allowlist sync tool, conflict policy, and system doc; updated the rebuild direction to vendoring | Implementation agent |
 
 ---
 
 ## 10. Last Updated
 
-**2026-11-22 by Implementation agent**
+**2026-12-12 by Implementation agent**
