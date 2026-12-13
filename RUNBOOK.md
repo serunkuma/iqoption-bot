@@ -19,53 +19,84 @@ Status: Current
 
 ## Data Collection (Active)
 
-Paper trading is on hold until an IQ-trained artifact exists, so tick capture has its own tool.
+History is collected on demand: open the chart, scroll, run one command, press Ctrl+C.
 
-### 1. Pin the asset id
+### 1. Prepare
 
-```powershell
-.\.venv\Scripts\python.exe runner.py asset-discover
-```
+- IQ Option Traderoom open and logged in.
+- The **IQ Option Tick Bridge** extension loaded (reload it in `chrome://extensions` after any extension change, then reload the page).
+- The chart set to the timeframe you want (5s for detail, 1m for depth).
 
-Copy the printed `active_id` into `settings.json` as `asset.active_id`. Do not run this at the same time as the recorder; both bind port `8765`.
-
-### 2. Capture ticks
+### 2. Harvest
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools history_data record
+.\.venv\Scripts\python.exe -m tools history_data harvest
 ```
-
-Expected log lines:
 
 ```text
-[START] capture run=... asset=BTCUSD_otc active_id=... root=...\data\history receiver=127.0.0.1:8765
-Waiting for the extension on ws://127.0.0.1:8765 (Ctrl+C to stop)
-[CAPTURE] frames=... accepted=... buffered=... parts=... rows=...
+capture  : ...\data\capture\20261213T093000000000Z
+Now scroll the IQ Option chart left. Press Ctrl+C when you have gone far enough.
+  frames=1240 candles=38
+  frames=3980 candles=142
 ```
 
-With the extension loaded and an IQ Option page open, `accepted` should climb in step with the platform's ticks.
+Scroll left as far as you need. The counter confirms the page is answering.
 
-Parts land at `data/history/BTCUSD_otc/2026-12-12/part-0000.csv`. A part is written every `--flush-rows` rows (default 10 000) or `--flush-seconds` seconds (default 60).
+To keep only part of what you scrolled, add a window:
 
-### 3. Check what was captured
+```powershell
+# from Friday's close until now (the weekend gap)
+.\.venv\Scripts\python.exe -m tools history_data harvest --from friday-close
+
+# yesterday only
+.\.venv\Scripts\python.exe -m tools history_data harvest --from yesterday
+
+# the last 12 hours
+.\.venv\Scripts\python.exe -m tools history_data harvest --last 12h
+
+# an explicit range
+.\.venv\Scripts\python.exe -m tools history_data harvest --from 2026-12-01 --to 2026-12-08
+```
+
+The resolved window is always printed in UTC and local time, with the percentage of it you actually captured. Bars outside the window are not stored, and nothing already stored is deleted.
+
+### 3. Stop
+
+Press `Ctrl+C`. Harvest then parses and stores everything:
+
+```text
+stopped  : frames=3980 candles=142
+session  : 20261213T093000000000Z
+frames   : 3980
+requests : 65
+responses: 57
+candles  : BCHUSD-OTC 5s  count=2820  2026-12-10 20:21:00 -> 2026-12-12 19:30:00
+derived  : 11280 ticks (ohlc4-v1)
+wrote    : ...\data\history\assets\BCHUSD-OTC\candles-5s.csv
+wrote    : ...\data\history\assets\BCHUSD-OTC\derived-ticks.csv (11280 rows)
+```
+
+### 4. Check what you have
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools history_data status
 ```
 
 ```text
-history root : ...\data\history
-parts      : 4
-rows       : 38120
-span_hours : 6.41
-asset      : BTCUSD_otc rows=38120
+history root : ...\data\history\assets
+
+asset        : BCHUSD-OTC
+  candles    : 5s  count=2820  2026-12-10 20:21:00 -> 2026-12-12 19:30:00  span=47h
+  derived    : 11280 ticks  2026-12-10 20:21:00 -> 2026-12-12 19:30:45
 ```
 
-### 4. Stop
+### Re-parsing an old capture
 
-Press `Ctrl+C`. The open buffer is flushed before exit; a partial part is never left behind.
+```powershell
+.\.venv\Scripts\python.exe -m tools history_data harvest --session 20261212T192931777857Z
+```
 
-Captured ticks cannot be backfilled, so treat every missed session as lost training data.
+Nothing is sent to the broker, so this is always safe.
 
 ---
 

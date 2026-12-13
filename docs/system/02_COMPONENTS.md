@@ -29,7 +29,7 @@ Status: Current
 | Telemetry | Heartbeat and event lines | `engines/telemetry/status.py` |
 | Settings | Typed settings loader and validation | `settings.py` |
 
-Planned: `iqoption_api/` for broker history and Blitz execution.
+Broker history and order placement are not implemented. History is collected by scrolling the chart through `tools history_data harvest`.
 
 ---
 
@@ -38,7 +38,7 @@ Planned: `iqoption_api/` for broker history and Blitz execution.
 1. `runner.py` may import every component; no component imports `runner`.
 2. `components/` is upstream of `engines/`. The engine never imports the receiver's internals; it installs a sink.
 3. `pocket_core/` is imported, never edited.
-4. `iqoption_api/` imports neither `pocket_core` nor `engines`.
+4. `tools/history_data` may import `engines/`; it never edits `pocket_core/`.
 5. Components exchange dataclasses (`TickData`, `Signal`, `PaperTrade`, `Settlement`), not private state.
 
 ---

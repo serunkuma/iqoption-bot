@@ -32,8 +32,8 @@ Status: Current
 - [TPO and Value Area](data/04_TPO_VALUE_AREA.md) — POC/VAH/VAL rules and worked example
 - [Labels, Payouts, and EV](data/06_LABELS_PAYOUTS_AND_EV.md) — Blitz expiry labels, breakeven, payout arithmetic
 - [Model Inputs](data/09_MODEL_INPUTS.md) — The vendored event feature schema and its pin
-- [Broker History](data/10_BROKER_HISTORY.md) — Planned: history frames, pagination, provenance, fixture pinning
-- [Dataset Store](data/11_DATASET_STORE.md) — CSV tick capture, atomic parts, dedupe, provenance
+- [Broker History](data/10_BROKER_HISTORY.md) - Scrolling the chart, request/response pairing, timeframe trade-offs, validation
+- [Dataset Store](data/11_DATASET_STORE.md) - Canonical candles, derived ticks, provenance, what history cannot support
 - [AMT Feature Specification](data/05_AMT_FEATURE_SPEC.md) — Historical: the removed AMT feature stack
 - [Tick Store](data/07_TICK_STORE.md) — Historical: the removed batch tick table
 - [Snapshots and Continuity](data/08_SNAPSHOTS_AND_CONTINUITY.md) — Historical: the removed candle-close sampler
@@ -60,7 +60,7 @@ Status: Current
 - [Execution and Resolution](system/14_EXECUTION_AND_RESOLUTION.md) — Paper broker now, Blitz broker settlement next
 - [Vendored Engine Sync](system/17_POCKET_CORE_SYNC.md) — Pinned snapshot, allowlist, conflict policy, sync commands
 - [Paper Runtime and Engines](system/18_PAPER_RUNTIME_AND_ENGINES.md) — Paper lane end to end: warmup, settlement, storage
-- [IQ Option API](system/19_IQ_OPTION_API.md) — Planned: history fetching and Blitz trade execution
+- [IQ Option API](system/19_IQ_OPTION_API.md) - Historical: removed broker package; kept for a future order path
 - [IQ Model Ownership](system/20_IQ_MODEL_OWNERSHIP.md) — Planned: schemas, labels, splits, calibration, manifests
 - [Signal Router](system/13_SIGNAL_ROUTER.md) — Historical: the removed EV router
 - [Reports and Diagnostics](system/15_REPORTS_AND_DIAGNOSTICS.md) — Historical: the removed report bundle
@@ -72,7 +72,7 @@ Status: Current
 
 ## Planning — How We’re Building It
 
-- [Active Build Plan](planning/active-build-plan.md) — The single active plan: IQ Option API, history, dataset, IQ-owned models
+- [Active Build Plan](planning/active-build-plan.md) - The single active plan: history harvesting, dataset export, IQ-owned models
 - [Historical: Phase 3 ML Pipeline](planning/phase-3-ml-pipeline-and-validation.md) — Superseded IQ training plan; IQ now owns training
 - [Historical: ML Runtime and Signal Selection](planning/ml-runtime-and-signal-selection.md) — Superseded router design; the event filter concept survives
 - [Historical: Phase 1 Tick Capture](planning/phase-1-tick-capture-hardening.md) — Former receiver/store plan

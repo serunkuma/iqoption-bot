@@ -55,22 +55,21 @@ The legacy string form is still accepted, so a partially populated file keeps wo
 
 ## Provenance
 
-The mapping comes from the instrument catalogue the broker sends after the handshake.
+The mapping comes from the instrument catalogue the broker sends after the handshake, and is resolved automatically during harvest.
 
 ```powershell
-# capture frames, then extract the catalogue
-.\.venv\Scripts\python.exe -m tools history_data listen
-# reload the IQ page here
-.\.venv\Scripts\python.exe -m tools history_data assets --write
+# scrolling captures the catalogue along with the bars
+.\.venv\Scripts\python.exe -m tools history_data harvest
 ```
 
-`history_data assets` scans captured **incoming** frames and reports every list of
-objects that carries an id-like key (`active_id`, `asset_id`, `id`) and a
-name-like key (`name`, `symbol`, `ticker`). It does not assume a frame name, so a
-renamed frame still resolves. Candidates are printed with their item count and
-keys; the largest is selected.
+Harvest scans captured **incoming** frames and finds every list of objects that
+carries an id-like key (`active_id`, `asset_id`, `id`) and a name-like key
+(`name`, `symbol`, `ticker`). It does not assume a frame name, so a renamed frame
+still resolves.
 
-`--pin` also writes `asset.active_id` for the configured symbol.
+The frame that can answer for the configured symbol is chosen over any larger
+frame, and same-family frames (`underlying-list` + `underlying-list-changed`) are
+merged, because the broker splits the catalogue across snapshots and deltas.
 
 ---
 
@@ -83,7 +82,35 @@ keys; the largest is selected.
 | `id_for(name)` | `active_id` or `None` |
 | `name_for(active_id)` | canonical name or `None` |
 | `display_name(active_id)` | display label, falling back to the name |
-| `matches(active_id, symbol)` | case-insensitive identity check |
+| `matches(active_id, symbol)` | token-based identity check |
+
+### Token matching
+
+Names are compared **by token**, not by substring. A name is split on
+non-alphanumerics, so `BTCUSD-OTC-op` becomes `{btcusd, otc, op}`.
+
+| Candidate | Symbol | Match |
+|---|---|---|
+| `BTCUSD-OTC-op` | `BTCUSD_otc` | yes — every symbol token present, `op` is allowed extra |
+| `BTCUSD` | `BTCUSD_otc` | **no** — the `otc` token is missing; different instrument |
+| `BTCUSD-XL` | `BTCUSD_otc` | **no** — an unrelated token disqualifies |
+
+This matters: a plain `BTCUSD` contract is not the OTC instrument, and accepting
+it would attribute the wrong prices to the configured symbol.
+
+### Catalogue selection
+
+Harvest selects the frame that can answer for the configured
+symbol, never the largest list:
+
+1. a frame whose entries contain the symbol wins over any larger frame;
+2. frames of the same family (`underlying-list` + `underlying-list-changed`) are
+   merged, because the broker splits the catalogue across snapshots and deltas;
+3. the capture's own candle stream is checked, so you can see whether the
+   resolved id was actually ticking.
+
+If the symbol is absent from every candidate, nothing is written unless
+`--force` is passed.
 
 ### Tick filtering
 

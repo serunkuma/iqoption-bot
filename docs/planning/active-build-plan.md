@@ -17,53 +17,44 @@ Status: Planning
 
 | IQ owns | IQ reuses |
 |---|---|
-| `data/history` corpus, dataset store | Data Engine concepts (candles, profiles, POC/VAH/VAL) |
+| `data/history` corpus (candles + derived ticks) | Data Engine concepts (candles, profiles, POC/VAH/VAL) |
 | Blitz labels and outcomes | Signal Engine concepts (detection, candidates) |
 | Training pipeline and `iq-artifact-v1` | The vendored feature builder and its schema |
 | Execution engine (paper, later broker) | `TickData`, `Signal`, `RuntimeState` contracts |
-| `iqoption_api/` broker boundary | `CandidateLedger`, calibration, package inference |
+| — | `CandidateLedger`, calibration, package inference |
 
 **Rule:** a concept may be reused; it is never reimplemented. `pocket_core/` is imported and left alone.
 
 ---
 
-## Phase 1 — Data collection (active)
-
-Paper trading is parked, so collection runs through its own tool.
+## Phase 1 — History collection (active)
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools history_data record
+.\.venv\Scripts\python.exe -m tools history_data harvest
 .\.venv\Scripts\python.exe -m tools history_data status
 ```
 
 | Item | State |
 |---|---|
 | Root-level `settings.py` and `engines/` layout | done |
-| `tools` CLI hub | done |
-| `tools/history_data` recorder | done |
-| CSV dataset store with atomic parts | done |
-| Dead tests and orphaned TOML removed | done |
+| `tools` CLI hub, reduced to `harvest` + `status` | done |
+| Scroll capture → candles, deduped by `(start, size)` | done |
+| Derived ticks, `ohlc4-v1`, provenance `candle_derived` | done |
+| 5s→60s rollup validation | done |
+| Asset resolution from the captured catalogue | done |
 
-**Acceptance (met):** `unittest discover` green, `tools/check_docs.py` exits 0, `record` writes `data/history/{asset}/{date}/part-NNNN.csv`, `status` reports rows and span.
+**Acceptance (met):** `unittest discover` green, `tools/check_docs.py` exits 0, `harvest` writes `data/history/assets/{asset}/candles-{size}s.csv` and `derived-ticks.csv`, `status` reports both.
 
-**Still open:** a first real capture session of meaningful length, and a decision on when to stop collecting.
+**Still open:** a 5s capture session (the existing capture is 1m), and a decision on how deep to scroll.
 
-### Broker history fetch (scaffolding done, frame pending)
+### Removed in the simplification
 
-Date-range fetching is implemented end to end except for the wire frame.
-
-| Item | State |
+| Removed | Reason |
 |---|---|
-| `resolve_range`: `--start/--end/--hours/--days`, `--max-days` | done |
-| Session window: `--weekdays`, `--time-window` UTC | done |
-| Pagination, pacing, timeout, max pages, anchor guard | done |
-| Checkpoint, resume, coverage, merge, split by day | done |
-| Storage under `data/history/assets/{asset}/` | done |
-| `fetch`, `probe`, `status`, `merge`, `split` commands | done |
-| `--dry-run` request plan | done |
-| **Wire request frame** | **pending discovery** |
-
-`fetch` and `probe` fail closed until `review` identifies the frame; they never invent one.
+| live tick capture (`record`) | history is the chosen source |
+| `listen`, `mark`, `review`, `assets`, `handshake` | absorbed into `harvest` |
+| `fetch`, `probe`, `merge`, `split` | scrolling already gets history; no send path |
+| `iqoption_api/` package | unused; history needs no wire writes |
 
 ---
 

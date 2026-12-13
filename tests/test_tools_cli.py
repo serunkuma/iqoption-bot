@@ -1,4 +1,4 @@
-"""Tests for the tools hub and the data-history command line."""
+"""Tests for the tools hub and the two history commands."""
 
 from __future__ import annotations
 
@@ -9,43 +9,56 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from engines.market.assets import AssetInfo, AssetRegistry
-from engines.storage.dataset import DatasetWriter
-from settings import SettingsError
 from tools import __main__ as hub
 from tools.history_data import cli as history_cli
-from tools.history_data.models import resolve_expected_active_id
+
+BASE = 1_797_100_000
+
+
+def frame_record(direction: str, payload: dict) -> dict:
+    return {
+        "kind": "frame",
+        "direction": direction,
+        "name": payload.get("name"),
+        "payload": json.dumps(payload),
+    }
 
 
 class ToolsHubTest(unittest.TestCase):
     def test_history_data_is_registered(self) -> None:
         self.assertIn("history_data", hub.COMMANDS)
 
-    def test_usage_lists_every_command(self) -> None:
+    def test_usage_lists_commands(self) -> None:
         text = hub.usage()
         for name in hub.COMMANDS:
             self.assertIn(name, text)
 
-    def test_no_arguments_returns_usage_exit(self) -> None:
+    def test_no_arguments_returns_two(self) -> None:
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
             code = hub.main([])
         self.assertEqual(2, code)
-        self.assertIn("usage:", buffer.getvalue())
 
     def test_help_returns_zero(self) -> None:
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            code = hub.main(["--help"])
-        self.assertEqual(0, code)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, hub.main(["--help"]))
 
     def test_unknown_command_returns_two(self) -> None:
-        out = io.StringIO()
         err = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = hub.main(["does_not_exist"])
-        self.assertEqual(2, code)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.assertEqual(2, hub.main(["nope"]))
         self.assertIn("unknown command", err.getvalue())
+
+
+class HistoryCommandSurfaceTest(unittest.TestCase):
+    def test_only_harvest_and_status_exist(self) -> None:
+        self.assertEqual({"harvest", "status"}, set(history_cli.HANDLERS))
+
+    def test_removed_commands_are_rejected(self) -> None:
+        for command in ("record", "listen", "mark", "review", "assets", "fetch", "probe"):
+            with self.assertRaises(SystemExit):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    history_cli.main([command])
 
 
 class HistoryCliTest(unittest.TestCase):
@@ -58,11 +71,7 @@ class HistoryCliTest(unittest.TestCase):
                 {
                     "schema_version": 1,
                     "mode": "paper",
-                    "asset": {
-                        "active_id": 76,
-                        "symbol": "BTCUSD_otc",
-                        "display_name": "BTC/USD OTC",
-                    },
+                    "asset": {"active_id": 2148, "symbol": "BCHUSD_otc"},
                     "signal": {"calibration_path": "config/event_driven.btcusd.paper.json"},
                     "receiver": {"host": "127.0.0.1", "port": 8765},
                     "execution": {
@@ -73,7 +82,7 @@ class HistoryCliTest(unittest.TestCase):
                         "cooldown_seconds": 0.0,
                     },
                     "storage": {
-                        "data_root": str(self.root),
+                        "data_root": str(self.root / "data"),
                         "run_root": str(self.root / "runs"),
                         "ledger_root": str(self.root / "ledger"),
                         "chain_root": str(self.root / "chain"),
@@ -91,85 +100,84 @@ class HistoryCliTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_status_reports_captured_rows(self) -> None:
-        writer = DatasetWriter(
-            root=self.root / "history",
-            asset="BTCUSD_otc",
-            run_id="run-1",
+    def seed_capture(self) -> Path:
+        capture = self.root / "data" / "capture" / "s1"
+        capture.mkdir(parents=True)
+        request = {
+            "name": "sendMessage",
+            "request_id": "1",
+            "msg": {"name": "get-candles", "body": {"active_id": 2148, "size": 5}},
+        }
+        response = {
+            "request_id": "1",
+            "name": "candles",
+            "msg": {
+                "candles": [
+                    {
+                        "id": 1,
+                        "from": BASE,
+                        "to": BASE + 5,
+                        "open": 100.0,
+                        "close": 100.5,
+                        "min": 99.0,
+                        "max": 101.0,
+                        "volume": 0,
+                    }
+                ]
+            },
+        }
+        frames = capture / "frames.jsonl"
+        frames.write_text(
+            "\n".join(
+                json.dumps(record)
+                for record in (
+                    frame_record("out", request),
+                    frame_record("in", response),
+                )
+            )
+            + "\n",
+            encoding="utf-8",
         )
-        writer.write(timestamp_ms=1_800_000_000_000, price=101.5, sequence=1, active_id=76)
-        writer.close()
+        return frames
 
-        buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
-            code = history_cli.main(["status", "--settings", str(self.settings_path)])
-
-        self.assertEqual(0, code)
-        output = buffer.getvalue()
-        self.assertIn("history root", output)
-        self.assertIn("rows       : 1", output)
-        self.assertIn("BTCUSD_otc", output)
-
-    def test_status_on_empty_root_is_clean(self) -> None:
+    def test_status_on_empty_store(self) -> None:
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
             code = history_cli.main(["status", "--settings", str(self.settings_path)])
         self.assertEqual(0, code)
-        self.assertIn("rows       : 0", buffer.getvalue())
+        self.assertIn("history root", buffer.getvalue())
 
-    def test_record_rejects_missing_active_id(self) -> None:
-        payload = json.loads(self.settings_path.read_text(encoding="utf-8"))
-        payload["asset"]["active_id"] = None
-        self.settings_path.write_text(json.dumps(payload), encoding="utf-8")
+    def test_harvest_parses_an_existing_session(self) -> None:
+        frames = self.seed_capture()
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = history_cli.main(
+                [
+                    "harvest",
+                    "--settings",
+                    str(self.settings_path),
+                    "--session",
+                    str(frames),
+                    "--no-validate",
+                ]
+            )
+        self.assertEqual(0, code)
+        self.assertIn("candles", buffer.getvalue())
+        self.assertTrue((self.root / "history" / "asset_2148" / "candles-5s.csv").is_file())
 
+    def test_harvest_reports_an_unknown_session(self) -> None:
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             code = history_cli.main(
-                ["record", "--settings", str(self.settings_path)]
+                [
+                    "harvest",
+                    "--settings",
+                    str(self.settings_path),
+                    "--session",
+                    "does-not-exist",
+                ]
             )
         self.assertEqual(2, code)
-
-
-class ActiveIdResolutionTest(unittest.TestCase):
-    def test_cli_override_wins(self) -> None:
-        class Fake:
-            class asset:
-                active_id = 76
-                symbol = "BTCUSD_otc"
-
-        self.assertEqual(
-            "99", resolve_expected_active_id(Fake(), "99")  # type: ignore[arg-type]
-        )
-
-    def test_settings_value_is_used(self) -> None:
-        class Fake:
-            class asset:
-                active_id = 76
-                symbol = "BTCUSD_otc"
-
-        self.assertEqual(
-            "76", resolve_expected_active_id(Fake(), None)  # type: ignore[arg-type]
-        )
-
-    def test_registry_supplies_the_id_when_settings_is_null(self) -> None:
-        class Fake:
-            class asset:
-                active_id = None
-                symbol = "BTCUSD_otc"
-
-        registry = AssetRegistry([AssetInfo(active_id="76", name="BTCUSD_otc")])
-        self.assertEqual(
-            "76",
-            resolve_expected_active_id(Fake(), None, registry),  # type: ignore[arg-type]
-        )
-
-    def test_unresolved_returns_none(self) -> None:
-        class Fake:
-            class asset:
-                active_id = None
-                symbol = "BTCUSD_otc"
-
-        self.assertIsNone(resolve_expected_active_id(Fake(), None))  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

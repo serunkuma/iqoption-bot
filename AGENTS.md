@@ -16,7 +16,7 @@ The current runnable path is **paper only**:
 - `runner.py paper` consumes them, runs the vendored event engine in `pocket_core/`, and settles paper trades on local ticks.
 - `runner.py` exposes `paper`, `check`, `asset-discover`, and `replay`.
 
-The two active build targets are the **IQ Option API** (`iqoption_api/`) — broker history fetching and Blitz trade execution — and **IQ-owned machine learning** trained on IQ-collected ticks. See [Active Build Plan](docs/planning/active-build-plan.md).
+The active build target is the **history pipeline**: scroll the chart, harvest candles, derive ticks, and train IQ-owned models on them. A broker order path is a later target and no longer has a package scaffold.
 
 ### IQ Option Bot is not Pocket Auto v3
 
@@ -41,7 +41,7 @@ Use these terms exactly. Do not invent synonyms in individual documents.
 | **Data Engine** | Ticks → candles, tick profiles, market snapshot. Concept borrowed; code vendored in `pocket_core/`. | "Pocket Auto 3" |
 | **Signal Engine** | Context → candidate events and signals. Concept borrowed; vendored in `pocket_core/`. | the whole bot |
 | **Execution Engine** | Blitz order placement, position tracking, settlement. Unique to this repository. | paper bookkeeping only |
-| **IQ Option API** | The private in-repo package `iqoption_api/`: broker history and trade execution. | the donor project |
+| **IQ Option API** | A future private broker package for order placement. **Removed 2026-12-13**; history is collected by scrolling instead. | the donor project |
 | **Vendored engine** | The generated `pocket_core/` snapshot. Provenance record, never hand-edited. | an installed dependency |
 | **Concept donor** | Pocket Auto v3: a design source we borrow from. | an upstream of this repository |
 | **Candidate event** | One evaluated setup the Signal Engine proposed. | a placed trade |
@@ -57,7 +57,7 @@ Four layers, in order:
 1. **Tick ingress** — a Chrome extension forwards IQ Option WebSocket frames to `components/receiver.py`, which validates, stamps `received_at`, and exposes accepted events. Unique to this repository.
 2. **Data Engine** — `pocket_core/` turns ticks into clock-aligned candles, tick profiles, and a market snapshot. Concept borrowed from the donor project.
 3. **Signal Engine** — `pocket_core/` evaluates the snapshot and proposes candidate events. Concept borrowed from the donor project.
-4. **Execution Engine** — `engines/execution/` settles paper trades today. Broker execution through `iqoption_api/` is the active target.
+4. **Execution Engine** — `engines/execution/` settles paper trades today. A broker order path is a later target.
 
 **Not implemented:** broker order placement, a complete risk manager or kill switch, multi-instrument rotation, and any demonstrated edge on real data. Never describe this as a working trading bot.
 
@@ -76,7 +76,6 @@ iqoption-bot/
 ├── config/
 │   └── event_driven.btcusd.paper.json   # Event calibration overlay
 ├── pocket_core/                    # Vendored Data + Signal engine snapshot (generated; do not edit)
-├── iqoption_api/                   # Planned: broker history + trade execution (see docs/system/19)
 ├── engines/
 │   ├── market/                     # Asset registry, receiver -> TickData feed
 │   ├── signal/                     # Calibration, package preflight, event runtime
@@ -123,32 +122,19 @@ py -m pip install -r requirements.txt
 
 ### Data collection (active)
 
-Paper trading is on hold until an IQ-trained artifact exists. Tick capture runs through the data-history tool.
+History is collected on demand: open the chart, scroll, run one command, press Ctrl+C.
 
 ```powershell
-# Capture live ticks to data/history/{asset}/{date}/part-NNNN.csv
-.\.venv\Scripts\python.exe -m tools history_data record
+# scroll the chart; Ctrl+C parses and stores everything
+.\.venv\Scripts\python.exe -m tools history_data harvest
 
-# Rows, span, parts, and dedupe counters
-.\.venv\Scripts\python.exe -m tools history_data status
-
-# Reverse engineering: record every browser frame, label actions, review
-.\.venv\Scripts\python.exe -m tools history_data listen
-.\.venv\Scripts\python.exe -m tools history_data mark "page_load"
-.\.venv\Scripts\python.exe -m tools history_data review --write
-.\.venv\Scripts\python.exe -m tools history_data assets --write
-.\.venv\Scripts\python.exe -m tools history_data handshake
-
-# Broker history ranges (needs the discovered frame), plus inspection
-.\.venv\Scripts\python.exe -m tools history_data fetch --days 30 --dry-run
+# what is stored
 .\.venv\Scripts\python.exe -m tools history_data status
 ```
 
-Broker `fetch` and `probe` fail closed until the history request frame is discovered from a capture. `--dry-run` always works.
+Output lands in `data/history/assets/{asset}/` as `candles-{size}s.csv` (`broker_seed`) and `derived-ticks.csv` (`candle_derived`).
 
-Only one process may own the receiver port (`8765`) at a time. The capture listener uses `8766`, so discovery and capture never fight over the paper lane.
-
-The ssid comes from `IQ_SSID` or the gitignored `ssid.env`; it is never logged or committed.
+The capture listener uses port `8766`, so it never conflicts with the paper lane on `8765`.
 
 ### Paper lane (on hold)
 
@@ -199,11 +185,11 @@ IQ Option Traderoom
 Planned additions:
 
 ```text
-pocket_core Data Engine -> iqoption_api/ history  -> data/history  -> IQ-owned models
-engines/signal     -> iqoption_api/ trade    -> Blitz order (demo first)
+chart history -> tools history_data harvest -> candles + derived ticks -> IQ-owned models
+signal        -> (future) broker order      -> Blitz (demo first)
 ```
 
-There is no root-level `engines/` package collision: the vendored engine is namespaced under `pocket_core`, so `engines/` is free to be IQ-owned. `iqoption_api/` must not import `pocket_core`.
+`engines/` is a root package; the vendored engine is namespaced under `pocket_core`, so there is no shadowing.
 
 ---
 
@@ -216,7 +202,7 @@ There is no root-level `engines/` package collision: the vendored engine is name
 | — | `schema_version` | Settings schema version |
 | — | `mode` | Must be `paper` in this slice |
 | `asset` | `active_id` | Optional override; resolved from the asset registry when null |
-| `asset` | `symbol` | **Primary identity**, e.g. `BTCUSD_otc` |
+| `asset` | `symbol` | **Primary identity**, e.g. `BCHUSD_otc` |
 | `asset` | `display_name` | Human-readable label |
 | `signal` | `calibration_path` | Event calibration overlay |
 | `receiver` | `host`, `port` | Receiver bind address and port |
@@ -230,7 +216,7 @@ There is no root-level `engines/` package collision: the vendored engine is name
 
 Receiver host and port may be overridden per run; other receiver constants stay in `components/receiver.py`.
 
-The symbol is the identity; `active_id` is a wire detail. The registry at `asset_names.json` is generated from a captured instrument catalogue by `tools history_data assets --write`, and `AssetRegistry` resolves id ↔ name at runtime. A frame whose id does not resolve to the configured symbol is rejected, never silently attributed to it.
+The symbol is the identity; `active_id` is a wire detail. The registry at `asset_names.json` is resolved from the captured instrument catalogue during `history_data harvest`, and `AssetRegistry` resolves id ↔ name at runtime. A frame whose id does not resolve to the configured symbol is rejected, never silently attributed to it.
 
 ---
 
@@ -272,18 +258,21 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 | 2026-12-12 | IQ trains its own models on its own data; no Pocket artifact transfer | The donor project's data is a different instrument feed; IQ artifacts must match IQ ticks |
 | 2026-12-12 | Training corpus is IQ-collected ticks; broker history is context only | Tick-profile features exist only in the tick stream; training on candles would discard them |
 | 2026-12-12 | Trade Blitz only, demo first | Fixed one-minute expiry removes horizon selection and bounds the first live experiment |
-| 2026-12-12 | History and execution live in a private `iqoption_api/` package | One boundary for broker protocol; the bot keeps risk and selection |
+| 2026-12-12 | History and execution live in a private `iqoption_api/` package | One boundary for broker protocol; the bot keeps risk and selection (superseded 2026-12-13) |
+| 2026-12-13 | Collect history by scrolling the chart and harvesting the page's own requests | No protocol guessing, no send path, and the data arrives as the broker serves it |
+| 2026-12-13 | Candles are canonical; ticks are derived with `ohlc4-v1` | History has no ticks or volume, so the corpus must be reproducible from bars |
 | 2026-12-12 | Asset name is the identity; `active_id` is resolved from a captured catalogue | Ids are re-listed by the broker and unreadable; every other layer already keys on the name |
+| 2026-12-12 | Configured asset is Bitcoin Cash OTC: symbol `BCHUSD_otc`, broker name `BCHUSD-OTC`, active_id `2148` | The working asset was mislabelled as BTC; the capture confirmed the id from the live tick stream |
 
 ### Known Limitations
 
-- Frame semantics, real tick cadence, and feed completeness are unverified.
+- History is **bars, not ticks**: no tick density, no real POC, no volume (`volume` is `0` on every frame).
+- Training features from history are structure-only; derived ticks are a compatibility view, not observations.
+- Scrollback depth is whatever the platform serves; the report shows the oldest bar reached.
 - Paper decisions exist, but no broker execution, complete risk manager, or kill switch.
+- No IQ-trained model artifact and no training pipeline yet.
 - No introduced-model edge on real data has been demonstrated.
-- Broker history depth, rate limits, and tick backfill availability are unknown until probed.
-- Historical ticks cannot be backfilled, so the training corpus starts when collection starts.
-- Single instrument only; the feed filters to one `active_id`.
-- No IQ-trained artifact exists yet; the lane currently runs a trained-mode package imported earlier.
+- Single instrument per capture; the paper lane filters to one `active_id`.
 
 See [Limitations and Backlog](docs/system/10_LIMITATIONS_AND_BACKLOG.md).
 
@@ -351,16 +340,18 @@ Deleted 2026-12-12: the orphaned `config/default.toml` and 16 dead test modules 
 13. **Never replay in-sample probabilities.**
 14. **Never map a tie or missing exit to a direction.**
 15. **Use the vendored event trigger directly.** Do not add the donor's `ModelRunner`, arbiter, or a second signal path.
-16. **`pocket_core/` is read-only.** IQ-specific behaviour lives in `engines/` or `iqoption_api/`.
-17. **`iqoption_api/` must not import `pocket_core`.** It is a broker-protocol layer.
-18. **Capture through `tools history_data`.** Do not add a second capture path or bind port `8765` twice.
-19. **Every wire-protocol claim cites a fixture hash.** No guessed frame names.
-20. **Journal the order intent before sending.** Never retry a `buy` frame.
-21. **Keep paper risk fixed.** One open trade, fixed stake, no martingale, no sequence tracker.
-22. **Wait for live warmup.** Do not replay historical ticks to fake readiness.
-23. **Keep `broker_seed` and `live` provenance distinct** in every dataset and artifact.
-24. **Pin the feature schema in every model manifest.** A schema or vendored-commit change invalidates old artifacts.
-25. **Blitz only, demo first.** No real-money order path until the validation gate and kill switch exist.
+16. **`pocket_core/` is read-only.** IQ-specific behaviour lives in `engines/` or `tools/`.
+17. **Collect history by scrolling.** Do not add a send path for history; the page already asks for it.
+18. **Candles are canonical.** Never delete `candles-*s.csv`; derived ticks are reproducible.
+19. **Never call derived ticks observations.** They carry `provenance=candle_derived` and `ohlc4-v1`.
+20. **Capture through `tools history_data harvest`.** Do not add a second capture path or bind the capture port twice.
+21. **Every wire-protocol claim cites a fixture hash.** No guessed frame names.
+22. **Journal the order intent before sending.** Never retry a `buy` frame.
+23. **Keep paper risk fixed.** One open trade, fixed stake, no martingale, no sequence tracker.
+24. **Wait for live warmup.** Do not replay historical ticks to fake readiness.
+25. **Keep `broker_seed` and `candle_derived` distinct** in every dataset and artifact.
+26. **Pin the feature schema in every model manifest.** A schema or vendored-commit change invalidates old artifacts.
+27. **Blitz only, demo first.** No real-money order path until the validation gate and kill switch exist.
 
 ---
 
@@ -377,6 +368,8 @@ Deleted 2026-12-12: the orphaned `config/default.toml` and 16 dead test modules 
 | 2026-12-12 | Flattened the package layout to root-level `settings.py` and `engines/`; added the `tools` CLI hub and `tools/history_data` CSV recorder; added the dataset store; deleted dead `engine.*` tests and the orphaned TOML config | Implementation agent |
 | 2026-12-12 | Added the `iqoption_api` session boundary, browser frame capture (both directions), and date-range broker history with session-window filters, checkpoints, merge, and split | Implementation agent |
 | 2026-12-12 | Made the asset name the identity: `asset.symbol`, a generated `asset_names.json` registry, name-based tick filtering, and `history_data assets` extraction | Implementation agent |
+| 2026-12-13 | Simplified the history tool to `harvest` + `status`; deleted live capture, fetch, probe, review, and the `iqoption_api` scaffold; candles are canonical and ticks are derived | Implementation agent |
+| 2026-12-13 | Added friendly time windows to `harvest` (`--from yesterday`, `--from friday-close`, `--last 12h`) with coverage reporting | Implementation agent |
 
 ---
 

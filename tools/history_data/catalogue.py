@@ -1,9 +1,8 @@
-"""Build the asset registry from a captured instrument catalogue.
+"""Find the instrument catalogue in a captured session.
 
-The broker sends a catalogue of instruments right after the handshake. Its frame
+The broker sends a list of instruments shortly after the handshake. Its frame
 name and key spellings are not documented, so this module does not assume them:
-it scans captured frames for a list of objects that carry both an id-like key and
-a name-like key, and reports the candidates it found.
+it looks for a list of objects carrying both an id-like and a name-like key.
 """
 
 from __future__ import annotations
@@ -13,7 +12,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
-from engines.market.assets import AssetInfo, AssetRegistry
+from engines.market.assets import (
+    AssetInfo,
+    AssetRegistry,
+    match_score,
+    name_tokens,
+    normalize_asset_name,
+)
 
 ID_KEYS = ("active_id", "asset_id", "instrument_id", "id")
 NAME_KEYS = ("name", "symbol", "ticker", "instrument", "code")
@@ -21,6 +26,21 @@ DISPLAY_KEYS = ("display_name", "displayName", "full_name", "title", "descriptio
 
 DEFAULT_MIN_ITEMS = 5
 MIN_NAME_COVERAGE = 0.8
+
+#: Frame suffixes that carry deltas rather than a full snapshot.
+DELTA_SUFFIXES = ("-changed", "-updated", "-delta")
+
+
+def catalogue_family(frame_name: str) -> str:
+    base = str(frame_name)
+    for suffix in DELTA_SUFFIXES:
+        if base.endswith(suffix):
+            base = base[: -len(suffix)]
+    return base
+
+
+def _is_delta(frame_name: str) -> bool:
+    return any(str(frame_name).endswith(suffix) for suffix in DELTA_SUFFIXES)
 
 
 @dataclass(frozen=True)
@@ -37,6 +57,38 @@ class Catalogue:
     @property
     def count(self) -> int:
         return len(self.entries)
+
+    @property
+    def family(self) -> str:
+        return catalogue_family(self.frame_name)
+
+    def exact_contains(self, symbol: str) -> bool:
+        return any(
+            normalize_asset_name(entry.name) == normalize_asset_name(symbol)
+            for entry in self.entries
+        )
+
+    def best_match(self, symbol: str):
+        best = None
+        best_score = 0.0
+        for entry in self.entries:
+            score = match_score(entry.name, symbol)
+            if score > best_score:
+                best, best_score = entry, score
+        return best, best_score
+
+    def contains(self, symbol: str) -> bool:
+        entry, score = self.best_match(symbol)
+        return entry is not None and score >= 1.0
+
+    def id_for(self, symbol: str) -> Optional[str]:
+        for entry in self.entries:
+            if normalize_asset_name(entry.name) == normalize_asset_name(symbol):
+                return entry.active_id
+        entry, score = self.best_match(symbol)
+        if entry is not None and score >= 1.0:
+            return entry.active_id
+        return None
 
     def describe(self) -> str:
         display = self.display_key or "-"
@@ -65,8 +117,6 @@ def _frame_records(records: Iterable[Mapping[str, Any]]) -> Iterable[dict[str, A
 
 
 def _candidate_lists(payload: Mapping[str, Any]) -> Iterable[tuple[str, Sequence[Any]]]:
-    """Yield ``(path, list)`` candidates one level below the envelope."""
-
     message = payload.get("msg")
     if isinstance(message, list):
         yield "msg", message
@@ -86,7 +136,9 @@ def _candidate_lists(payload: Mapping[str, Any]) -> Iterable[tuple[str, Sequence
 
 def _pick_key(items: Sequence[Mapping[str, Any]], keys: Sequence[str]) -> Optional[str]:
     for key in keys:
-        if sum(1 for item in items if key in item) >= max(1, int(len(items) * MIN_NAME_COVERAGE)):
+        if sum(1 for item in items if key in item) >= max(
+            1, int(len(items) * MIN_NAME_COVERAGE)
+        ):
             return key
     return None
 
@@ -107,7 +159,8 @@ def find_catalogues(
         frame_name = str(payload.get("name", "<unnamed>"))
         for path, raw in _candidate_lists(payload):
             items = [item for item in raw if isinstance(item, Mapping)]
-            if len(items) < min_items:
+            required = 1 if _is_delta(frame_name) else min_items
+            if len(items) < required:
                 continue
             id_key = _pick_key(items, ID_KEYS)
             name_key = _pick_key(items, NAME_KEYS)
@@ -119,7 +172,7 @@ def find_catalogues(
                 for item in items
                 if item.get(id_key) is not None and _is_name(item.get(name_key))
             ]
-            if len(named) < min_items or len(named) < len(items) * MIN_NAME_COVERAGE:
+            if len(named) < required or len(named) < len(items) * MIN_NAME_COVERAGE:
                 continue
 
             display_key = next(
@@ -147,7 +200,7 @@ def find_catalogues(
                         else None
                     ),
                 )
-            if len(entries) < min_items:
+            if len(entries) < required:
                 continue
 
             found.append(
@@ -157,7 +210,7 @@ def find_catalogues(
                     id_key=id_key,
                     name_key=name_key,
                     display_key=display_key,
-                    entries=tuple(sorted(entries.values(), key=lambda e: e.name)),
+                    entries=tuple(sorted(entries.values(), key=lambda entry: entry.name)),
                 )
             )
 
@@ -165,28 +218,72 @@ def find_catalogues(
     return found
 
 
-def best_catalogue(catalogues: Sequence[Catalogue]) -> Optional[Catalogue]:
-    return catalogues[0] if catalogues else None
+@dataclass(frozen=True)
+class Selection:
+    registry: AssetRegistry
+    chosen: Catalogue
+    merged_from: tuple[Catalogue, ...]
+    exact: bool
+    loose: bool
+
+    @property
+    def found(self) -> bool:
+        return self.exact or self.loose
 
 
-def registry_from(catalogue: Catalogue) -> AssetRegistry:
-    return AssetRegistry(catalogue.entries)
+def merge_catalogues(catalogues: Sequence[Catalogue]) -> AssetRegistry:
+    """Merge id→name entries. The first catalogue to define an id wins."""
+
+    merged: dict[str, AssetInfo] = {}
+    for catalogue in catalogues:
+        for entry in catalogue.entries:
+            merged.setdefault(entry.active_id, entry)
+    return AssetRegistry(merged.values())
 
 
-def write_registry(registry: AssetRegistry, path: Path | str) -> Path:
-    return registry.save(path)
+def select_catalogue(
+    catalogues: Sequence[Catalogue],
+    symbol: str,
+    *,
+    merge: bool = True,
+) -> Selection:
+    """Pick the catalogue that can answer for ``symbol``."""
+
+    if not catalogues:
+        raise ValueError("no catalogues to select from")
+
+    exact = [item for item in catalogues if item.exact_contains(symbol)]
+    loose = [item for item in catalogues if item.contains(symbol)]
+
+    if exact:
+        chosen = max(exact, key=lambda item: item.count)
+    elif loose:
+        chosen = max(loose, key=lambda item: item.count)
+    else:
+        chosen = max(catalogues, key=lambda item: item.count)
+
+    group: list[Catalogue] = [chosen]
+    if merge:
+        siblings = [
+            item for item in catalogues if item is not chosen and item.family == chosen.family
+        ]
+        siblings.sort(key=lambda item: item.count, reverse=True)
+        group.extend(siblings)
+
+    return Selection(
+        registry=merge_catalogues(group),
+        chosen=chosen,
+        merged_from=tuple(group),
+        exact=bool(exact),
+        loose=bool(loose) and not exact,
+    )
 
 
-def pin_active_id(settings_path: Path | str, registry: AssetRegistry, symbol: str) -> Optional[str]:
-    """Write ``asset.active_id`` for ``symbol``. Returns the new id or ``None``."""
-
-    resolved = registry.id_for(symbol)
-    if resolved is None:
-        return None
-
-    path = Path(settings_path)
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    asset = payload.setdefault("asset", {})
-    asset["active_id"] = int(resolved) if str(resolved).isdigit() else resolved
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    return resolved
+__all__ = [
+    "Catalogue",
+    "Selection",
+    "catalogue_family",
+    "find_catalogues",
+    "merge_catalogues",
+    "select_catalogue",
+]

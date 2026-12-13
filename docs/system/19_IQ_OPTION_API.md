@@ -1,8 +1,10 @@
 # IQ Option API
 
-Status: Planning
+Status: Historical
 
-> The private, in-repo `iqoption_api/` package: broker history fetching and Blitz trade execution. Not installable, not published — it exists to give the bot one clean boundary to the broker protocol.
+> **Removed 2026-12-13.** The `iqoption_api/` package was deleted: history is collected by scrolling the chart (`tools history_data harvest`), which needs no send path. Kept as a record for a future broker order path. See [Broker History](../data/10_BROKER_HISTORY.md) and [Active Build Plan](../planning/active-build-plan.md).
+
+> The private, in-repo `iqoption_api/` package: broker history fetching and Blitz trade execution.
 
 ---
 

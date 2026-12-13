@@ -18,6 +18,61 @@ from typing import Any, Iterable, Mapping, Optional
 
 DEFAULT_REGISTRY_PATH = "asset_names.json"
 
+#: Tokens that may appear on a broker name without changing the identity.
+ALLOWED_EXTRA_TOKENS = frozenset({"op"})
+
+
+def name_tokens(value: str) -> frozenset[str]:
+    """Split a broker name into lowercase tokens.
+
+    ``BTCUSD-OTC-op`` → ``{"btcusd", "otc", "op"}``.
+    """
+
+    parts = []
+    current = ""
+    for char in str(value):
+        if char.isalnum():
+            current += char.casefold()
+        elif current:
+            parts.append(current)
+            current = ""
+    if current:
+        parts.append(current)
+    return frozenset(parts)
+
+
+def normalize_asset_name(value: str) -> str:
+    """Strict form used for exact comparison: lowercase alphanumerics only."""
+
+    return "".join(char for char in str(value).casefold() if char.isalnum())
+
+
+def match_score(candidate: str, symbol: str) -> float:
+    """How completely ``candidate`` covers ``symbol``, from 0 to 1.
+
+    The symbol's tokens must all be present. A candidate carrying an unrelated
+    token (``BTCUSD-XL`` for ``BTCUSD_otc``) scores zero rather than partial,
+    because those are different instruments.
+    """
+
+    wanted = name_tokens(symbol)
+    found = name_tokens(candidate)
+    if not wanted or not found:
+        return 0.0
+    if not found.issubset(wanted | ALLOWED_EXTRA_TOKENS):
+        return 0.0
+    return len(found & wanted) / len(wanted)
+
+
+def names_match(left: str, right: str) -> bool:
+    """True only when the candidate covers every token of the symbol.
+
+    ``BTCUSD-OTC-op`` matches ``BTCUSD_otc``. ``BTCUSD`` does not, because it
+    omits the ``otc`` token — those are different instruments.
+    """
+
+    return match_score(left, right) >= 1.0
+
 
 @dataclass(frozen=True)
 class AssetInfo:
@@ -77,15 +132,16 @@ class AssetRegistry:
 
     def __init__(self, entries: Iterable[AssetInfo] = ()) -> None:
         self._by_id: dict[str, AssetInfo] = {}
-        self._by_name: dict[str, AssetInfo] = {}
+        self._entries: list[AssetInfo] = []
         for entry in entries:
             self.add(entry)
 
     # -- construction ------------------------------------------------------
 
     def add(self, entry: AssetInfo) -> None:
+        if entry.active_id not in self._by_id:
+            self._entries.append(entry)
         self._by_id[entry.active_id] = entry
-        self._by_name[entry.name.casefold()] = entry
 
     @classmethod
     def empty(cls) -> "AssetRegistry":
@@ -137,9 +193,22 @@ class AssetRegistry:
         return self._by_id.get(str(active_id).strip())
 
     def find(self, name: str) -> Optional[AssetInfo]:
+        """Best entry for ``name``. Exact form wins, then the fullest match."""
+
         if not name:
             return None
-        return self._by_name.get(str(name).strip().casefold())
+        key = str(name).strip()
+        best: Optional[AssetInfo] = None
+        best_score = 0.0
+        for entry in self._entries:
+            if normalize_asset_name(entry.name) == normalize_asset_name(key):
+                return entry
+            score = match_score(entry.name, key)
+            if score > best_score:
+                best, best_score = entry, score
+        if best is not None and best_score >= 1.0:
+            return best
+        return None
 
     def id_for(self, name: str) -> Optional[str]:
         entry = self.find(name)
@@ -154,12 +223,12 @@ class AssetRegistry:
         return entry.label if entry else ""
 
     def matches(self, active_id: Any, symbol: str) -> bool:
-        """True when the id resolves to ``symbol`` (case-insensitive)."""
+        """True when the id resolves to ``symbol`` (normalized comparison)."""
 
         entry = self.get(active_id)
         if entry is None:
             return False
-        return entry.name.casefold() == str(symbol).strip().casefold()
+        return names_match(entry.name, symbol)
 
     # -- serialisation -----------------------------------------------------
 

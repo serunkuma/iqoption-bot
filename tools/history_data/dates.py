@@ -1,59 +1,49 @@
-"""UTC range and session-window helpers for the history tool.
+"""Time windows: turn friendly phrases into UTC ranges.
 
-Mirrors the donor tool's ``dates.py``: one place that turns CLI arguments into a
-UTC range, so every command agrees about what a range means.
+``--from yesterday``, ``--from "last weekend"``, ``--last 12h`` and
+``--from asia`` all resolve here, so every command agrees about what a window
+means. Everything is UTC; local time is only ever used for display.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Iterator, Literal, Optional, Tuple
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Optional, Tuple
 
-DEFAULT_MAX_DAYS = 31
+UTC = timezone.utc
 
-WEEKDAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-WEEKDAY_INDEX = {name: index for index, name in enumerate(WEEKDAY_NAMES)}
+WEEKDAYS = {
+    "mon": 0, "monday": 0,
+    "tue": 1, "tuesday": 1,
+    "wed": 2, "wednesday": 2,
+    "thu": 3, "thursday": 3,
+    "fri": 4, "friday": 4,
+    "sat": 5, "saturday": 5,
+    "sun": 6, "sunday": 6,
+}
 
+#: Trading sessions, in UTC hours. Overlaps are real and intentional.
+SESSIONS = {
+    "asia": (0, 9),
+    "london": (7, 16),
+    "newyork": (13, 22),
+    "ny": (13, 22),
+}
 
-def now_ts() -> int:
-    return int(datetime.now(timezone.utc).timestamp())
+#: Most recent Friday 22:00 UTC, treated as the weekend boundary.
+FRIDAY_CLOSE_HOUR = 22
 
-
-def parse_timestamp(value: str) -> int:
-    """Parse ISO-8601, a date, or epoch seconds into UTC epoch seconds."""
-
-    text = str(value).strip()
-    if not text:
-        raise ValueError("empty timestamp")
-    try:
-        return int(float(text))
-    except ValueError:
-        pass
-
-    normalized = text.replace("Z", "+00:00")
-    try:
-        parsed = datetime.fromisoformat(normalized)
-    except ValueError as exc:
-        raise ValueError(
-            f"cannot parse date {value!r}; use YYYY-MM-DD, "
-            "YYYY-MM-DDTHH:MM, or an epoch timestamp"
-        ) from exc
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return int(parsed.timestamp())
+DURATION = re.compile(r"^(\d+(?:\.\d+)?)\s*([smhdw])$")
+DURATION_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 
 
 def format_utc(timestamp: int) -> str:
-    return datetime.fromtimestamp(int(timestamp), tz=timezone.utc).strftime(
-        "%Y-%m-%d %H:%M:%S"
-    )
+    return datetime.fromtimestamp(int(timestamp), tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def format_filename(timestamp: int) -> str:
-    return datetime.fromtimestamp(int(timestamp), tz=timezone.utc).strftime(
-        "%Y%m%dT%H%M%SZ"
-    )
+def format_local(timestamp: int) -> str:
+    return datetime.fromtimestamp(int(timestamp)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def format_duration(seconds: float) -> str:
@@ -67,246 +57,179 @@ def format_duration(seconds: float) -> str:
     return f"{secs}s"
 
 
-@dataclass(frozen=True)
-class SessionWindow:
-    """A repeating UTC time-of-week filter.
-
-    ``weekdays`` holds 0=Monday..6=Sunday. ``start_minute`` and ``end_minute``
-    are minutes from midnight UTC. An empty window allows everything.
-    """
-
-    weekdays: frozenset[int] = frozenset()
-    start_minute: int = 0
-    end_minute: int = 24 * 60
-
-    @property
-    def active(self) -> bool:
-        return bool(self.weekdays) or (self.start_minute, self.end_minute) != (0, 1440)
-
-    def allows(self, timestamp: int) -> bool:
-        if not self.active:
-            return True
-        moment = datetime.fromtimestamp(int(timestamp), tz=timezone.utc)
-        if self.weekdays and moment.weekday() not in self.weekdays:
-            return False
-        minute = moment.hour * 60 + moment.minute
-        if self.start_minute <= self.end_minute:
-            return self.start_minute <= minute < self.end_minute
-        # Window wraps past midnight.
-        return minute >= self.start_minute or minute < self.end_minute
-
-    def describe(self) -> str:
-        if not self.active:
-            return "all hours"
-        if self.weekdays:
-            days = ",".join(
-                WEEKDAY_NAMES[index]
-                for index in sorted(self.weekdays)
-                if 0 <= index < len(WEEKDAY_NAMES)
-            )
-        else:
-            days = "all days"
-        return (
-            f"{days} "
-            f"{self.start_minute // 60:02d}:{self.start_minute % 60:02d}-"
-            f"{self.end_minute // 60:02d}:{self.end_minute % 60:02d} UTC"
-        )
-
-
-def parse_weekdays(value: Optional[str]) -> frozenset[int]:
-    """Parse ``mon-fri``, ``sat,sun``, or ``1-5`` into weekday indexes."""
-
-    if not value or not str(value).strip():
-        return frozenset()
-
-    days: set[int] = set()
-    for token in str(value).replace(" ", "").split(","):
-        if not token:
-            continue
-        if "-" in token:
-            start_text, end_text = token.split("-", 1)
-            start = _weekday_index(start_text)
-            end = _weekday_index(end_text)
-            if start <= end:
-                days.update(range(start, end + 1))
-            else:
-                days.update(range(start, 7))
-                days.update(range(0, end + 1))
-        else:
-            days.add(_weekday_index(token))
-    return frozenset(days)
-
-
-def _weekday_index(text: str) -> int:
-    lowered = text.strip().lower()
-    if lowered in WEEKDAY_INDEX:
-        return WEEKDAY_INDEX[lowered]
-    try:
-        number = int(lowered)
-    except ValueError as exc:
+def parse_duration(text: str) -> int:
+    match = DURATION.match(str(text).strip().lower())
+    if not match:
         raise ValueError(
-            f"cannot parse weekday {text!r}; use mon..sun or 0..6"
-        ) from exc
-    if not 0 <= number <= 6:
-        raise ValueError("weekday numbers must be 0..6")
-    return number
+            f"cannot read duration {text!r}; use forms like 90m, 12h, 2d, 1w"
+        )
+    value, unit = match.groups()
+    return int(float(value) * DURATION_UNITS[unit])
 
 
-def parse_time_window(value: Optional[str]) -> Tuple[int, int]:
-    """Parse ``07:00-18:00`` into minute offsets."""
+def _day_start(timestamp: int) -> int:
+    moment = datetime.fromtimestamp(int(timestamp), tz=UTC)
+    return int(moment.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
 
-    if not value or not str(value).strip():
-        return 0, 24 * 60
 
-    text = str(value).strip()
-    if "-" not in text:
-        raise ValueError("--time-window must look like HH:MM-HH:MM")
-    start_text, end_text = text.split("-", 1)
-    start = _minute_of_day(start_text)
-    end = _minute_of_day(end_text)
-    if start == end:
-        raise ValueError("--time-window start and end must differ")
+def _most_recent_weekday(now: int, weekday: int, hour: int = 0) -> int:
+    """Most recent occurrence of ``weekday`` at ``hour`` UTC, never in the future."""
+
+    start = _day_start(now)
+    delta = (datetime.fromtimestamp(start, tz=UTC).weekday() - weekday) % 7
+    candidate = start - delta * 86400 + hour * 3600
+    if candidate > now:
+        candidate -= 7 * 86400
+    return candidate
+
+
+def _recent_session(start_hour: int, end_hour: int, now: int) -> Tuple[int, int]:
+    """Most recent occurrence of a daily session, end clamped to ``now``."""
+
+    start = _day_start(now) + start_hour * 3600
+    if now < start:
+        start -= 86400
+    length = (end_hour - start_hour) % 24 or 24
+    end = min(start + length * 3600, now)
     return start, end
 
 
-def _minute_of_day(text: str) -> int:
-    parts = text.strip().split(":")
-    if len(parts) != 2:
-        raise ValueError(f"cannot parse time {text!r}; use HH:MM")
+def resolve_instant(text: str, now: int) -> int:
+    """Resolve a name, ISO date/time, epoch value, or duration into epoch seconds."""
+
+    raw = str(text).strip()
+    if not raw:
+        raise ValueError("empty time value")
+    lowered = raw.lower()
+
+    if lowered == "now":
+        return now
+    if lowered == "today":
+        return _day_start(now)
+    if lowered == "yesterday":
+        return _day_start(now) - 86400
+    if lowered in ("friday-close", "market-close", "close"):
+        return _most_recent_weekday(now, 4, FRIDAY_CLOSE_HOUR)
+    if lowered in WEEKDAYS:
+        return _most_recent_weekday(now, WEEKDAYS[lowered])
+
+    if DURATION.match(lowered):
+        return now - parse_duration(lowered)
+
+    if raw.isdigit():
+        return int(raw)
+
+    normalized = raw.replace("Z", "+00:00")
     try:
-        hour, minute = int(parts[0]), int(parts[1])
+        parsed = datetime.fromisoformat(normalized)
     except ValueError as exc:
-        raise ValueError(f"cannot parse time {text!r}; use HH:MM") from exc
-    if not (0 <= hour <= 23 and 0 <= minute <= 59):
-        raise ValueError(f"time out of range: {text!r}")
-    return hour * 60 + minute
+        raise ValueError(
+            f"cannot read time {text!r}; use a date, a date-time, an epoch value, "
+            "or a name such as now, yesterday, friday-close, or 12h"
+        ) from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return int(parsed.timestamp())
 
 
-def build_window(
-    weekdays: Optional[str] = None,
-    time_window: Optional[str] = None,
-) -> SessionWindow:
-    start, end = parse_time_window(time_window)
-    return SessionWindow(
-        weekdays=parse_weekdays(weekdays),
-        start_minute=start,
-        end_minute=end,
+def resolve_window(text: str, now: int) -> Tuple[int, int]:
+    """Resolve a named window into ``(start, end)``, end clamped to ``now``."""
+
+    lowered = str(text).strip().lower()
+
+    if lowered in ("weekend", "last weekend", "the weekend"):
+        start = _most_recent_weekday(now, 5)  # Saturday 00:00
+        return start, min(start + 2 * 86400, now)
+
+    if lowered in ("week", "this week", "last week"):
+        start = _most_recent_weekday(now, 0)  # Monday 00:00
+        return start, now
+
+    if lowered in ("today", "yesterday"):
+        start = _day_start(now) if lowered == "today" else _day_start(now) - 86400
+        return start, min(start + 86400, now)
+
+    if lowered in SESSIONS:
+        return _recent_session(*SESSIONS[lowered], now)
+
+    if DURATION.match(lowered):
+        return now - parse_duration(lowered), now
+
+    raise ValueError(
+        f"cannot read window {text!r}; use weekend, today, yesterday, week, "
+        "asia, london, newyork, or a duration such as 12h"
     )
 
 
 def resolve_range(
     *,
-    start: Optional[str] = None,
-    end: Optional[str] = None,
-    hours: Optional[float] = None,
-    days: Optional[float] = None,
-    max_days: float = DEFAULT_MAX_DAYS,
+    from_text: Optional[str] = None,
+    to_text: Optional[str] = None,
+    last_text: Optional[str] = None,
     now: Optional[int] = None,
 ) -> Tuple[int, int]:
-    """Resolve a UTC start/end range.
+    """Resolve the harvest window from CLI values.
 
-    ``--days`` and ``--hours`` are relative to now and take precedence over an
-    explicit ``--start``. ``end`` defaults to now and is clamped to now.
+    With no values the caller gets ``(None, None)``-equivalent behaviour by
+    passing ``None``; this function always returns a concrete range.
     """
 
-    current = int(now if now is not None else now_ts())
-    if days is not None and hours is not None:
-        raise ValueError("use either --days or --hours, not both")
-    if days is not None:
-        if days <= 0:
-            raise ValueError("--days must be positive")
-        end_ts = current
-        start_ts = current - int(round(float(days) * 86400))
-    elif hours is not None:
-        if hours <= 0:
-            raise ValueError("--hours must be positive")
-        end_ts = current
-        start_ts = current - int(round(float(hours) * 3600))
-    else:
-        if not start:
-            raise ValueError("provide --start or --days/--hours")
-        start_ts = parse_timestamp(start)
-        end_ts = parse_timestamp(end) if end else current
+    current = int(now if now is not None else datetime.now(UTC).timestamp())
 
-    if end_ts > current:
-        end_ts = current
-    if start_ts >= end_ts:
-        raise ValueError("start must be before end")
-    if (end_ts - start_ts) > max_days * 86400:
+    if last_text:
+        if from_text or to_text:
+            raise ValueError("use --last on its own, or --from/--to")
+        return current - parse_duration(last_text), current
+
+    start: Optional[int] = None
+    end: Optional[int] = None
+
+    if from_text:
+        # A window name contributes its start; the end stays "now" unless given.
+        try:
+            start, _window_end = resolve_window(from_text, current)
+        except ValueError:
+            start = resolve_instant(from_text, current)
+
+    if to_text:
+        # A window name contributes its end.
+        try:
+            _window_start, end = resolve_window(to_text, current)
+        except ValueError:
+            end = resolve_instant(to_text, current)
+
+    if start is None:
+        start = _day_start(current)
+
+    if end is None:
+        end = current
+
+    if end > current:
+        end = current
+    if start >= end:
         raise ValueError(
-            f"range exceeds the {max_days:g}-day limit; "
-            "fetch in smaller chunks or raise --max-days"
+            f"window start ({format_utc(start)}) must be before end ({format_utc(end)})"
         )
-    return start_ts, end_ts
+    return start, end
 
 
-def iter_chunks(start: int, end: int, chunk_seconds: int) -> Iterator[Tuple[int, int]]:
-    """Yield ``(chunk_start, chunk_end)`` windows covering ``[start, end)``."""
+def describe_window(start: int, end: int) -> list[str]:
+    """Two lines: UTC and local, so the window is never ambiguous."""
 
-    if chunk_seconds <= 0:
-        raise ValueError("chunk_seconds must be positive")
-    cursor = int(start)
-    while cursor < end:
-        chunk_end = min(cursor + chunk_seconds, end)
-        yield cursor, chunk_end
-        cursor = chunk_end
+    return [
+        f"window   : {format_utc(start)} -> {format_utc(end)} UTC",
+        f"           {format_local(start)} -> {format_local(end)} local",
+        f"requested: {format_duration(end - start)}",
+    ]
 
 
-def plan_chunks(
-    start: int,
-    end: int,
-    *,
-    window: SessionWindow,
-    chunk_seconds: int = 86400,
-) -> list[Tuple[int, int]]:
-    """Return only the chunks that overlap the session window."""
-
-    selected: list[Tuple[int, int]] = []
-    for chunk_start, chunk_end in iter_chunks(start, end, chunk_seconds):
-        probe = chunk_start
-        while probe < chunk_end:
-            if window.allows(probe):
-                selected.append((chunk_start, chunk_end))
-                break
-            probe += 900
-    return selected
+def utc_date(timestamp: int) -> str:
+    return datetime.fromtimestamp(int(timestamp), tz=UTC).strftime("%Y-%m-%d")
 
 
-def window_for_day(timestamp: int) -> Tuple[int, int]:
-    """Return the UTC midnight boundaries around a timestamp."""
-
-    day = datetime.fromtimestamp(int(timestamp), tz=timezone.utc).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
-    start = int(day.timestamp())
-    return start, start + 86400
+def format_filename(timestamp: int) -> str:
+    return datetime.fromtimestamp(int(timestamp), tz=UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
-def next_day(timestamp: int) -> int:
-    start, _ = window_for_day(timestamp)
-    return start + 86400
-
-
-def weekday_name(timestamp: int) -> str:
-    moment = datetime.fromtimestamp(int(timestamp), tz=timezone.utc)
-    return WEEKDAY_NAMES[moment.weekday()]
-
-
-__all__ = [
-    "DEFAULT_MAX_DAYS",
-    "SessionWindow",
-    "build_window",
-    "format_duration",
-    "format_filename",
-    "format_utc",
-    "iter_chunks",
-    "next_day",
-    "now_ts",
-    "parse_timestamp",
-    "parse_time_window",
-    "parse_weekdays",
-    "plan_chunks",
-    "resolve_range",
-    "weekday_name",
-    "window_for_day",
-]
+def add_days(timestamp: int, days: int) -> int:
+    return int((datetime.fromtimestamp(int(timestamp), tz=UTC) + timedelta(days=days)).timestamp())

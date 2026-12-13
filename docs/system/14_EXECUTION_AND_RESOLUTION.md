@@ -60,8 +60,7 @@ Current paper behaviour computes `expiry = entry_tick_time + duration`. For Blit
 ## Broker Execution (planned)
 
 ```text
-signal -> iqoption_api.trade.buy(asset, amount, direction, demo=True)
-       -> journal intent (fsync) -> send once -> confirm by id or position event
+signal -> (future) broker order -> journal intent -> send once -> confirm by id
        -> settle from broker close events
        -> local tick comparison recorded as a shadow estimate only
 ```

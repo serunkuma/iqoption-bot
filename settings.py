@@ -85,7 +85,7 @@ class Settings:
         if self.execution.payout is None:
             raise SettingsError(
                 "execution.payout is required for paper settlement; set the "
-                "current BTCUSD_otc payout in settings.json"
+                f"current {self.asset.symbol} payout in settings.json"
             )
         calibration = self.resolve(self.signal.calibration_path)
         if not calibration.is_file():

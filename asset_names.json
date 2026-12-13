@@ -1,2 +1,8708 @@
 {
+  "1": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURUSD",
+    "type": ""
+  },
+  "100": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDCAD",
+    "type": ""
+  },
+  "1007": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURDKK",
+    "type": ""
+  },
+  "1009": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURPLN",
+    "type": ""
+  },
+  "101": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDJPY",
+    "type": ""
+  },
+  "1011": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURZAR",
+    "type": ""
+  },
+  "1018": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPSGD",
+    "type": ""
+  },
+  "102": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPCAD",
+    "type": ""
+  },
+  "1020": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPZAR",
+    "type": ""
+  },
+  "1024": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NOKJPY",
+    "type": ""
+  },
+  "103": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPCHF",
+    "type": ""
+  },
+  "1031": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NZDSGD",
+    "type": ""
+  },
+  "104": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPAUD",
+    "type": ""
+  },
+  "1041": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SGDJPY",
+    "type": ""
+  },
+  "1045": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDDKK",
+    "type": ""
+  },
+  "1048": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NZDCHF",
+    "type": ""
+  },
+  "105": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURCAD",
+    "type": ""
+  },
+  "1056": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURCZK",
+    "type": ""
+  },
+  "106": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CHFJPY",
+    "type": ""
+  },
+  "1062": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDTHB",
+    "type": ""
+  },
+  "107": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CADCHF",
+    "type": ""
+  },
+  "108": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURAUD",
+    "type": ""
+  },
+  "1116": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IOTUSD-L",
+    "type": ""
+  },
+  "1117": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XLMUSD-L",
+    "type": ""
+  },
+  "1119": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ADAUSD-L",
+    "type": ""
+  },
+  "1122": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XRPUSD-L",
+    "type": ""
+  },
+  "1203": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EEM",
+    "type": ""
+  },
+  "1204": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FXI",
+    "type": ""
+  },
+  "1205": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IWM",
+    "type": ""
+  },
+  "1206": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GDX",
+    "type": ""
+  },
+  "1209": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XOP",
+    "type": ""
+  },
+  "1210": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XLK",
+    "type": ""
+  },
+  "1211": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XLE",
+    "type": ""
+  },
+  "1212": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XLU",
+    "type": ""
+  },
+  "1213": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IEMG",
+    "type": ""
+  },
+  "1214": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XLY",
+    "type": ""
+  },
+  "1215": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IYR",
+    "type": ""
+  },
+  "1216": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SQQQ",
+    "type": ""
+  },
+  "1217": {
+    "display_name": "",
+    "is_open": null,
+    "name": "OIH",
+    "type": ""
+  },
+  "1218": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SMH",
+    "type": ""
+  },
+  "1219": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EWJ",
+    "type": ""
+  },
+  "1221": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XLB",
+    "type": ""
+  },
+  "1222": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DIA",
+    "type": ""
+  },
+  "1223": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TLT",
+    "type": ""
+  },
+  "1224": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SDS",
+    "type": ""
+  },
+  "1225": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EWW",
+    "type": ""
+  },
+  "1227": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XME",
+    "type": ""
+  },
+  "1228": {
+    "display_name": "",
+    "is_open": null,
+    "name": "JNUG",
+    "type": ""
+  },
+  "1242": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TRXUSD-L",
+    "type": ""
+  },
+  "1279": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BNBUSD-L",
+    "type": ""
+  },
+  "1288": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ACB",
+    "type": ""
+  },
+  "1289": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CGC",
+    "type": ""
+  },
+  "1290": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CRON",
+    "type": ""
+  },
+  "1292": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MJ",
+    "type": ""
+  },
+  "1293": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TLRY",
+    "type": ""
+  },
+  "1294": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BUD",
+    "type": ""
+  },
+  "1313": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LYFT",
+    "type": ""
+  },
+  "1315": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PINS",
+    "type": ""
+  },
+  "1316": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ZM",
+    "type": ""
+  },
+  "133": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FERRARI",
+    "type": ""
+  },
+  "1334": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UBER",
+    "type": ""
+  },
+  "1335": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MELI",
+    "type": ""
+  },
+  "1336": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BYND",
+    "type": ""
+  },
+  "1340": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ATOMUSD-L",
+    "type": ""
+  },
+  "1353": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TFC",
+    "type": ""
+  },
+  "1354": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SEDG",
+    "type": ""
+  },
+  "1355": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SQ",
+    "type": ""
+  },
+  "1357": {
+    "display_name": "",
+    "is_open": null,
+    "name": "W",
+    "type": ""
+  },
+  "1380": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDZAR-OTC",
+    "type": ""
+  },
+  "1381": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDSGD-OTC",
+    "type": ""
+  },
+  "1382": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDHKD-OTC",
+    "type": ""
+  },
+  "1383": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDINR-OTC",
+    "type": ""
+  },
+  "1386": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AZN",
+    "type": ""
+  },
+  "1387": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BNTX",
+    "type": ""
+  },
+  "1388": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DOCU",
+    "type": ""
+  },
+  "1389": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SHOP",
+    "type": ""
+  },
+  "1390": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TTWO",
+    "type": ""
+  },
+  "1391": {
+    "display_name": "",
+    "is_open": null,
+    "name": "JKS",
+    "type": ""
+  },
+  "1392": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ETSY",
+    "type": ""
+  },
+  "1393": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DPZ",
+    "type": ""
+  },
+  "1394": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GOLD",
+    "type": ""
+  },
+  "1395": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MGM",
+    "type": ""
+  },
+  "1396": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SPCE",
+    "type": ""
+  },
+  "1397": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PENN",
+    "type": ""
+  },
+  "1400": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMC",
+    "type": ""
+  },
+  "1401": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GME",
+    "type": ""
+  },
+  "1402": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BB:US",
+    "type": ""
+  },
+  "1403": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NOK:US",
+    "type": ""
+  },
+  "1404": {
+    "display_name": "",
+    "is_open": null,
+    "name": "COIN",
+    "type": ""
+  },
+  "1405": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DOTUSD-L",
+    "type": ""
+  },
+  "1406": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DOGEUSD-L",
+    "type": ""
+  },
+  "1407": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UNIUSD-L",
+    "type": ""
+  },
+  "1408": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LINKUSD-L",
+    "type": ""
+  },
+  "1410": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FILUSD-L",
+    "type": ""
+  },
+  "1416": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HOOD",
+    "type": ""
+  },
+  "1435": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BVN",
+    "type": ""
+  },
+  "1437": {
+    "display_name": "",
+    "is_open": null,
+    "name": "KOF",
+    "type": ""
+  },
+  "1439": {
+    "display_name": "",
+    "is_open": null,
+    "name": "YPF",
+    "type": ""
+  },
+  "1440": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TV",
+    "type": ""
+  },
+  "1442": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CIB",
+    "type": ""
+  },
+  "1443": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CX",
+    "type": ""
+  },
+  "1444": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BCH",
+    "type": ""
+  },
+  "1445": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FMX",
+    "type": ""
+  },
+  "1446": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EC",
+    "type": ""
+  },
+  "1447": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMX",
+    "type": ""
+  },
+  "1448": {
+    "display_name": "",
+    "is_open": null,
+    "name": "KDP",
+    "type": ""
+  },
+  "1449": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FTNT",
+    "type": ""
+  },
+  "1451": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CRWD",
+    "type": ""
+  },
+  "1452": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BKR",
+    "type": ""
+  },
+  "1453": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FANG",
+    "type": ""
+  },
+  "1455": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GDDY",
+    "type": ""
+  },
+  "1456": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ACM",
+    "type": ""
+  },
+  "1457": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DECK",
+    "type": ""
+  },
+  "1458": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CACI",
+    "type": ""
+  },
+  "1466": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DUOL",
+    "type": ""
+  },
+  "1470": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USSPX500:N",
+    "type": ""
+  },
+  "1471": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USNDAQ100:N",
+    "type": ""
+  },
+  "1472": {
+    "display_name": "",
+    "is_open": null,
+    "name": "US30:N",
+    "type": ""
+  },
+  "1473": {
+    "display_name": "",
+    "is_open": null,
+    "name": "US2000:N",
+    "type": ""
+  },
+  "1474": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SPAIN35:N",
+    "type": ""
+  },
+  "1475": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UK100:N",
+    "type": ""
+  },
+  "1476": {
+    "display_name": "",
+    "is_open": null,
+    "name": "JAPAN225:N",
+    "type": ""
+  },
+  "1477": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HONGKONG33:N",
+    "type": ""
+  },
+  "1478": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GERMANY30:N",
+    "type": ""
+  },
+  "1479": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FRANCE40:N",
+    "type": ""
+  },
+  "1480": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURO50:N",
+    "type": ""
+  },
+  "1481": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUS200:N",
+    "type": ""
+  },
+  "1482": {
+    "display_name": "",
+    "is_open": null,
+    "name": "S1:N",
+    "type": ""
+  },
+  "1483": {
+    "display_name": "",
+    "is_open": null,
+    "name": "W1:N",
+    "type": ""
+  },
+  "1484": {
+    "display_name": "",
+    "is_open": null,
+    "name": "C1:N",
+    "type": ""
+  },
+  "1485": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XNGUSD:N",
+    "type": ""
+  },
+  "1486": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HG1:N",
+    "type": ""
+  },
+  "1487": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XAGUSD:N",
+    "type": ""
+  },
+  "1533": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AVAXUSD",
+    "type": ""
+  },
+  "1539": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MANAUSD",
+    "type": ""
+  },
+  "1540": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MATICUSD",
+    "type": ""
+  },
+  "1541": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NEARUSD",
+    "type": ""
+  },
+  "1542": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SANDUSD",
+    "type": ""
+  },
+  "1543": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SOLUSD",
+    "type": ""
+  },
+  "1555": {
+    "display_name": "",
+    "is_open": null,
+    "name": "APTUSD-L",
+    "type": ""
+  },
+  "1556": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AVAXUSD-L",
+    "type": ""
+  },
+  "1557": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AXSUSD-L",
+    "type": ""
+  },
+  "1584": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PEPEUSD-L",
+    "type": ""
+  },
+  "1585": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PAH3d",
+    "type": ""
+  },
+  "1586": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PUMd",
+    "type": ""
+  },
+  "1587": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RNOp",
+    "type": ""
+  },
+  "1589": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMGa",
+    "type": ""
+  },
+  "1590": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BOSSd",
+    "type": ""
+  },
+  "1591": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SRT3d",
+    "type": ""
+  },
+  "1592": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HEN3d",
+    "type": ""
+  },
+  "1594": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BASd",
+    "type": ""
+  },
+  "1595": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RWEd",
+    "type": ""
+  },
+  "1596": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BEId",
+    "type": ""
+  },
+  "1597": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HNR1d",
+    "type": ""
+  },
+  "1598": {
+    "display_name": "",
+    "is_open": null,
+    "name": "VNAd",
+    "type": ""
+  },
+  "1599": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FMEd",
+    "type": ""
+  },
+  "1600": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SY1d",
+    "type": ""
+  },
+  "1601": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TLXd",
+    "type": ""
+  },
+  "1602": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MTXd",
+    "type": ""
+  },
+  "1603": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RHMd",
+    "type": ""
+  },
+  "1604": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BNRd",
+    "type": ""
+  },
+  "1605": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DHERd",
+    "type": ""
+  },
+  "1607": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AFXd",
+    "type": ""
+  },
+  "1608": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EVKd",
+    "type": ""
+  },
+  "1609": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NEMd",
+    "type": ""
+  },
+  "1610": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ZALd",
+    "type": ""
+  },
+  "1611": {
+    "display_name": "",
+    "is_open": null,
+    "name": "G1Ad",
+    "type": ""
+  },
+  "1612": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FRAd",
+    "type": ""
+  },
+  "1613": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SDFd",
+    "type": ""
+  },
+  "1614": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MCp",
+    "type": ""
+  },
+  "1615": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ASMLa",
+    "type": ""
+  },
+  "1616": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RMSp",
+    "type": ""
+  },
+  "1617": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PRXa",
+    "type": ""
+  },
+  "1618": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TTEp",
+    "type": ""
+  },
+  "1619": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SAPd",
+    "type": ""
+  },
+  "1620": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SANp",
+    "type": ""
+  },
+  "1623": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ITXe",
+    "type": ""
+  },
+  "1625": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SUp",
+    "type": ""
+  },
+  "1626": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AIp",
+    "type": ""
+  },
+  "1628": {
+    "display_name": "",
+    "is_open": null,
+    "name": "KERp",
+    "type": ""
+  },
+  "1629": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ELp",
+    "type": ""
+  },
+  "1630": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IBEe",
+    "type": ""
+  },
+  "1632": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BNPp",
+    "type": ""
+  },
+  "1635": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DGp",
+    "type": ""
+  },
+  "1636": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SHLd",
+    "type": ""
+  },
+  "1637": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SAFp",
+    "type": ""
+  },
+  "1638": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RENa",
+    "type": ""
+  },
+  "1641": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ISPm",
+    "type": ""
+  },
+  "1643": {
+    "display_name": "",
+    "is_open": null,
+    "name": "STMPAp",
+    "type": ""
+  },
+  "1644": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ADYENa",
+    "type": ""
+  },
+  "1645": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UMGa",
+    "type": ""
+  },
+  "1646": {
+    "display_name": "",
+    "is_open": null,
+    "name": "INGAa",
+    "type": ""
+  },
+  "1647": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BNp",
+    "type": ""
+  },
+  "1648": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ENGIp",
+    "type": ""
+  },
+  "1649": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DB1d",
+    "type": ""
+  },
+  "1650": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ACAp",
+    "type": ""
+  },
+  "1651": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ADa",
+    "type": ""
+  },
+  "1653": {
+    "display_name": "",
+    "is_open": null,
+    "name": "WKLa",
+    "type": ""
+  },
+  "1654": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CAPp",
+    "type": ""
+  },
+  "1655": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ORAp",
+    "type": ""
+  },
+  "1657": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HOp",
+    "type": ""
+  },
+  "1658": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HALd",
+    "type": ""
+  },
+  "1660": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CABKe",
+    "type": ""
+  },
+  "1661": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DTGd",
+    "type": ""
+  },
+  "1662": {
+    "display_name": "",
+    "is_open": null,
+    "name": "VIEp",
+    "type": ""
+  },
+  "1664": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LRp",
+    "type": ""
+  },
+  "1665": {
+    "display_name": "",
+    "is_open": null,
+    "name": "REPe",
+    "type": ""
+  },
+  "1666": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MONCm",
+    "type": ""
+  },
+  "1668": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GLEp",
+    "type": ""
+  },
+  "1669": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SGOp",
+    "type": ""
+  },
+  "167": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TESLA",
+    "type": ""
+  },
+  "1670": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NTGYe",
+    "type": ""
+  },
+  "1671": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CLNXe",
+    "type": ""
+  },
+  "1672": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AENAe",
+    "type": ""
+  },
+  "1673": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ELEe",
+    "type": ""
+  },
+  "1674": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MLp",
+    "type": ""
+  },
+  "1675": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FERe",
+    "type": ""
+  },
+  "1677": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PUBp",
+    "type": ""
+  },
+  "1678": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ASMa",
+    "type": ""
+  },
+  "1679": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EXOa",
+    "type": ""
+  },
+  "168": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDNOK",
+    "type": ""
+  },
+  "1680": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ENRd",
+    "type": ""
+  },
+  "1681": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BOLp",
+    "type": ""
+  },
+  "1682": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SRGm",
+    "type": ""
+  },
+  "1683": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TENm",
+    "type": ""
+  },
+  "1685": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TRNm",
+    "type": ""
+  },
+  "1686": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMp",
+    "type": ""
+  },
+  "1687": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PHIAa",
+    "type": ""
+  },
+  "1688": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FREd",
+    "type": ""
+  },
+  "1689": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EDENp",
+    "type": ""
+  },
+  "1691": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SWp",
+    "type": ""
+  },
+  "1692": {
+    "display_name": "",
+    "is_open": null,
+    "name": "KPNa",
+    "type": ""
+  },
+  "1693": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ABNa",
+    "type": ""
+  },
+  "1694": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CPRm",
+    "type": ""
+  },
+  "1695": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TEPp",
+    "type": ""
+  },
+  "1696": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ADPp",
+    "type": ""
+  },
+  "1697": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AKZAa",
+    "type": ""
+  },
+  "1698": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BVIp",
+    "type": ""
+  },
+  "1699": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ERFp",
+    "type": ""
+  },
+  "1700": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ENp",
+    "type": ""
+  },
+  "1701": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ANEe",
+    "type": ""
+  },
+  "1753": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BIMp",
+    "type": ""
+  },
+  "1755": {
+    "display_name": "",
+    "is_open": null,
+    "name": "WLNp",
+    "type": ""
+  },
+  "1756": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PRYm",
+    "type": ""
+  },
+  "1757": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ANAe",
+    "type": ""
+  },
+  "1758": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NNa",
+    "type": ""
+  },
+  "1759": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RANDa",
+    "type": ""
+  },
+  "1760": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FGRp",
+    "type": ""
+  },
+  "1761": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NEXIm",
+    "type": ""
+  },
+  "1762": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ALOp",
+    "type": ""
+  },
+  "1763": {
+    "display_name": "",
+    "is_open": null,
+    "name": "REDe",
+    "type": ""
+  },
+  "1764": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FBKm",
+    "type": ""
+  },
+  "1766": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RCOp",
+    "type": ""
+  },
+  "1767": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IMCDa",
+    "type": ""
+  },
+  "1768": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GETp",
+    "type": ""
+  },
+  "1769": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IAGe",
+    "type": ""
+  },
+  "1770": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ACSe",
+    "type": ""
+  },
+  "1771": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RECm",
+    "type": ""
+  },
+  "1772": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MBm",
+    "type": ""
+  },
+  "1773": {
+    "display_name": "",
+    "is_open": null,
+    "name": "WCHd",
+    "type": ""
+  },
+  "1776": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMPm",
+    "type": ""
+  },
+  "1777": {
+    "display_name": "",
+    "is_open": null,
+    "name": "URWp",
+    "type": ""
+  },
+  "1778": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AKEp",
+    "type": ""
+  },
+  "1780": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RXLp",
+    "type": ""
+  },
+  "1782": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RRTLd",
+    "type": ""
+  },
+  "1783": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BESIa",
+    "type": ""
+  },
+  "1784": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LDOm",
+    "type": ""
+  },
+  "1785": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BMEDm",
+    "type": ""
+  },
+  "1786": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BCm",
+    "type": ""
+  },
+  "1790": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MAPe",
+    "type": ""
+  },
+  "1791": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SABe",
+    "type": ""
+  },
+  "1792": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ASRNLa",
+    "type": ""
+  },
+  "1793": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IPm",
+    "type": ""
+  },
+  "1794": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BAMIm",
+    "type": ""
+  },
+  "1795": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EVDd",
+    "type": ""
+  },
+  "1796": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BC8d",
+    "type": ""
+  },
+  "1797": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RFp",
+    "type": ""
+  },
+  "1798": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CTPNVa",
+    "type": ""
+  },
+  "1799": {
+    "display_name": "",
+    "is_open": null,
+    "name": "COVp",
+    "type": ""
+  },
+  "1800": {
+    "display_name": "",
+    "is_open": null,
+    "name": "INWm",
+    "type": ""
+  },
+  "1801": {
+    "display_name": "",
+    "is_open": null,
+    "name": "3988.xhkg",
+    "type": ""
+  },
+  "1802": {
+    "display_name": "",
+    "is_open": null,
+    "name": "857.xhkg",
+    "type": ""
+  },
+  "1803": {
+    "display_name": "",
+    "is_open": null,
+    "name": "2318.xhkg",
+    "type": ""
+  },
+  "1804": {
+    "display_name": "",
+    "is_open": null,
+    "name": "700.xhkg",
+    "type": ""
+  },
+  "1805": {
+    "display_name": "",
+    "is_open": null,
+    "name": "1299.xhkg",
+    "type": ""
+  },
+  "1806": {
+    "display_name": "",
+    "is_open": null,
+    "name": "1211.xhkg",
+    "type": ""
+  },
+  "1807": {
+    "display_name": "",
+    "is_open": null,
+    "name": "939.xhkg",
+    "type": ""
+  },
+  "1808": {
+    "display_name": "",
+    "is_open": null,
+    "name": "2628.xhkg",
+    "type": ""
+  },
+  "1810": {
+    "display_name": "",
+    "is_open": null,
+    "name": "386.xhkg",
+    "type": ""
+  },
+  "1811": {
+    "display_name": "",
+    "is_open": null,
+    "name": "1088.xhkg",
+    "type": ""
+  },
+  "1813": {
+    "display_name": "",
+    "is_open": null,
+    "name": "175.xhkg",
+    "type": ""
+  },
+  "1814": {
+    "display_name": "",
+    "is_open": null,
+    "name": "5.xhkg",
+    "type": ""
+  },
+  "1815": {
+    "display_name": "",
+    "is_open": null,
+    "name": "1398.xhkg",
+    "type": ""
+  },
+  "1816": {
+    "display_name": "",
+    "is_open": null,
+    "name": "3690.xhkg",
+    "type": ""
+  },
+  "1817": {
+    "display_name": "",
+    "is_open": null,
+    "name": "1810.xhkg",
+    "type": ""
+  },
+  "1818": {
+    "display_name": "",
+    "is_open": null,
+    "name": "9988.xhkg",
+    "type": ""
+  },
+  "1819": {
+    "display_name": "",
+    "is_open": null,
+    "name": "23.xhkg",
+    "type": ""
+  },
+  "1820": {
+    "display_name": "",
+    "is_open": null,
+    "name": "2388.xhkg",
+    "type": ""
+  },
+  "1821": {
+    "display_name": "",
+    "is_open": null,
+    "name": "688.xhkg",
+    "type": ""
+  },
+  "1822": {
+    "display_name": "",
+    "is_open": null,
+    "name": "390.xhkg",
+    "type": ""
+  },
+  "1823": {
+    "display_name": "",
+    "is_open": null,
+    "name": "1109.xhkg",
+    "type": ""
+  },
+  "1826": {
+    "display_name": "",
+    "is_open": null,
+    "name": "267.xhkg",
+    "type": ""
+  },
+  "1828": {
+    "display_name": "",
+    "is_open": null,
+    "name": "2.xhkg",
+    "type": ""
+  },
+  "1830": {
+    "display_name": "",
+    "is_open": null,
+    "name": "27.xhkg",
+    "type": ""
+  },
+  "1831": {
+    "display_name": "",
+    "is_open": null,
+    "name": "11.xhkg",
+    "type": ""
+  },
+  "1832": {
+    "display_name": "",
+    "is_open": null,
+    "name": "1044.xhkg",
+    "type": ""
+  },
+  "1833": {
+    "display_name": "",
+    "is_open": null,
+    "name": "9618.xhkg",
+    "type": ""
+  },
+  "1834": {
+    "display_name": "",
+    "is_open": null,
+    "name": "1024.xhkg",
+    "type": ""
+  },
+  "1835": {
+    "display_name": "",
+    "is_open": null,
+    "name": "66.xhkg",
+    "type": ""
+  },
+  "1836": {
+    "display_name": "",
+    "is_open": null,
+    "name": "1928.xhkg",
+    "type": ""
+  },
+  "1837": {
+    "display_name": "",
+    "is_open": null,
+    "name": "992.xhkg",
+    "type": ""
+  },
+  "1838": {
+    "display_name": "",
+    "is_open": null,
+    "name": "1288.xhkg",
+    "type": ""
+  },
+  "1839": {
+    "display_name": "",
+    "is_open": null,
+    "name": "241.xhkg",
+    "type": ""
+  },
+  "1840": {
+    "display_name": "",
+    "is_open": null,
+    "name": "9888.xhkg",
+    "type": ""
+  },
+  "1841": {
+    "display_name": "",
+    "is_open": null,
+    "name": "3328.xhkg",
+    "type": ""
+  },
+  "1842": {
+    "display_name": "",
+    "is_open": null,
+    "name": "293.xhkg",
+    "type": ""
+  },
+  "1843": {
+    "display_name": "",
+    "is_open": null,
+    "name": "1816.xhkg",
+    "type": ""
+  },
+  "1845": {
+    "display_name": "",
+    "is_open": null,
+    "name": "1113.xhkg",
+    "type": ""
+  },
+  "1846": {
+    "display_name": "",
+    "is_open": null,
+    "name": "1093.xhkg",
+    "type": ""
+  },
+  "1847": {
+    "display_name": "",
+    "is_open": null,
+    "name": "388.xhkg",
+    "type": ""
+  },
+  "1848": {
+    "display_name": "",
+    "is_open": null,
+    "name": "2328.xhkg",
+    "type": ""
+  },
+  "1849": {
+    "display_name": "",
+    "is_open": null,
+    "name": "2338.xhkg",
+    "type": ""
+  },
+  "1850": {
+    "display_name": "",
+    "is_open": null,
+    "name": "288.xhkg",
+    "type": ""
+  },
+  "1851": {
+    "display_name": "",
+    "is_open": null,
+    "name": "2015.xhkg",
+    "type": ""
+  },
+  "1852": {
+    "display_name": "",
+    "is_open": null,
+    "name": "9866.xhkg",
+    "type": ""
+  },
+  "1853": {
+    "display_name": "",
+    "is_open": null,
+    "name": "9868.xhkg",
+    "type": ""
+  },
+  "1854": {
+    "display_name": "",
+    "is_open": null,
+    "name": "763.xhkg",
+    "type": ""
+  },
+  "1855": {
+    "display_name": "",
+    "is_open": null,
+    "name": "2018.xhkg",
+    "type": ""
+  },
+  "1857": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XAUUSD-OTC",
+    "type": ""
+  },
+  "1858": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XAGUSD-OTC",
+    "type": ""
+  },
+  "1859": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USOUSD-OTC",
+    "type": ""
+  },
+  "1861": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURUSD-op",
+    "type": ""
+  },
+  "1862": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURGBP-op",
+    "type": ""
+  },
+  "1863": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XNGUSD-OTC",
+    "type": ""
+  },
+  "1864": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURJPY-op",
+    "type": ""
+  },
+  "1865": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDJPY-op",
+    "type": ""
+  },
+  "1866": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPJPY-op",
+    "type": ""
+  },
+  "1867": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPUSD-op",
+    "type": ""
+  },
+  "1868": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDCAD-op",
+    "type": ""
+  },
+  "1869": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDJPY-op",
+    "type": ""
+  },
+  "1870": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDUSD-op",
+    "type": ""
+  },
+  "1871": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CADCHF-op",
+    "type": ""
+  },
+  "1872": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CADJPY-op",
+    "type": ""
+  },
+  "1874": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURAUD-op",
+    "type": ""
+  },
+  "1875": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURCAD-op",
+    "type": ""
+  },
+  "1876": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURCHF-op",
+    "type": ""
+  },
+  "1877": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPAUD-op",
+    "type": ""
+  },
+  "1878": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDCAD-op",
+    "type": ""
+  },
+  "1879": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDCHF-op",
+    "type": ""
+  },
+  "1880": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPNZD-op",
+    "type": ""
+  },
+  "1881": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NZDCAD-op",
+    "type": ""
+  },
+  "1882": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NZDJPY-op",
+    "type": ""
+  },
+  "1883": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDBRL-op",
+    "type": ""
+  },
+  "1884": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDCHF-op",
+    "type": ""
+  },
+  "1891": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDTHB-op",
+    "type": ""
+  },
+  "1896": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NZDUSD-op",
+    "type": ""
+  },
+  "1897": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPCAD-op",
+    "type": ""
+  },
+  "1898": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPCHF-op",
+    "type": ""
+  },
+  "1900": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDNZD-op",
+    "type": ""
+  },
+  "1901": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURNZD-op",
+    "type": ""
+  },
+  "1905": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TESLA-op",
+    "type": ""
+  },
+  "1906": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MCDON-op",
+    "type": ""
+  },
+  "1909": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMAZON-op",
+    "type": ""
+  },
+  "1910": {
+    "display_name": "",
+    "is_open": null,
+    "name": "APPLE-op",
+    "type": ""
+  },
+  "1912": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XAUUSD-op",
+    "type": ""
+  },
+  "1913": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XAGUSD-op",
+    "type": ""
+  },
+  "1914": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USOUSD-op",
+    "type": ""
+  },
+  "1915": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UKOUSD-op",
+    "type": ""
+  },
+  "1916": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BTCUSD-op",
+    "type": ""
+  },
+  "1918": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ETHUSD-op",
+    "type": ""
+  },
+  "1921": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XRPUSD-op",
+    "type": ""
+  },
+  "1923": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MSFT-op",
+    "type": ""
+  },
+  "1925": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FACEBOOK-op",
+    "type": ""
+  },
+  "1926": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GOOGLE-op",
+    "type": ""
+  },
+  "1928": {
+    "display_name": "",
+    "is_open": null,
+    "name": "INTEL-op",
+    "type": ""
+  },
+  "1931": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UKOUSD-OTC",
+    "type": ""
+  },
+  "1933": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GOOGLE-OTC",
+    "type": ""
+  },
+  "1935": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMAZON-OTC",
+    "type": ""
+  },
+  "1936": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TESLA-OTC",
+    "type": ""
+  },
+  "1937": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FB-OTC",
+    "type": ""
+  },
+  "1938": {
+    "display_name": "",
+    "is_open": null,
+    "name": "APPLE-OTC",
+    "type": ""
+  },
+  "1939": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SHIB/USD-L",
+    "type": ""
+  },
+  "1941": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ETHUSD-OTC",
+    "type": ""
+  },
+  "1942": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBTC",
+    "type": ""
+  },
+  "1946": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IBIT",
+    "type": ""
+  },
+  "1971": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SP500-OTC",
+    "type": ""
+  },
+  "1972": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USNDAQ100-OTC",
+    "type": ""
+  },
+  "1973": {
+    "display_name": "",
+    "is_open": null,
+    "name": "US30-OTC",
+    "type": ""
+  },
+  "1974": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CARDANO-OTC",
+    "type": ""
+  },
+  "1975": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SHIBUSD-OTC",
+    "type": ""
+  },
+  "1976": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TRON-OTC",
+    "type": ""
+  },
+  "1977": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DOGECOIN-OTC",
+    "type": ""
+  },
+  "1978": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SOLUSD-OTC",
+    "type": ""
+  },
+  "1979": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BTCUSD-XL",
+    "type": ""
+  },
+  "2": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURGBP",
+    "type": ""
+  },
+  "2017": {
+    "display_name": "",
+    "is_open": null,
+    "name": "WIFUSD-L",
+    "type": ""
+  },
+  "2019": {
+    "display_name": "",
+    "is_open": null,
+    "name": "JUPUSD-L",
+    "type": ""
+  },
+  "2020": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ICPUSD-L",
+    "type": ""
+  },
+  "2021": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IMXUSD-L",
+    "type": ""
+  },
+  "2022": {
+    "display_name": "",
+    "is_open": null,
+    "name": "INJUSD-L",
+    "type": ""
+  },
+  "2023": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ARBUSD-L",
+    "type": ""
+  },
+  "2024": {
+    "display_name": "",
+    "is_open": null,
+    "name": "OPUSD-L",
+    "type": ""
+  },
+  "2025": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SEIUSD-L",
+    "type": ""
+  },
+  "2026": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BEAMUSD-L",
+    "type": ""
+  },
+  "2027": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GALAUSD-L",
+    "type": ""
+  },
+  "2028": {
+    "display_name": "",
+    "is_open": null,
+    "name": "WLDUSD-L",
+    "type": ""
+  },
+  "2029": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ORDIUSD-L",
+    "type": ""
+  },
+  "2031": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PYTHUSD-L",
+    "type": ""
+  },
+  "2032": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RONINUSD-L",
+    "type": ""
+  },
+  "2033": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TIAUSD-L",
+    "type": ""
+  },
+  "2034": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GRTUSD-L",
+    "type": ""
+  },
+  "2035": {
+    "display_name": "",
+    "is_open": null,
+    "name": "STXUSD-L",
+    "type": ""
+  },
+  "2036": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MANAUSD-L",
+    "type": ""
+  },
+  "2037": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MATICUSD-L",
+    "type": ""
+  },
+  "2038": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NEARUSD-L",
+    "type": ""
+  },
+  "2039": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SANDUSD-L",
+    "type": ""
+  },
+  "2040": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SOLUSD-L",
+    "type": ""
+  },
+  "2041": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Reddit",
+    "type": ""
+  },
+  "2045": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FR40-OTC",
+    "type": ""
+  },
+  "2046": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GER30-OTC",
+    "type": ""
+  },
+  "2047": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UK100-OTC",
+    "type": ""
+  },
+  "2048": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUS200-OTC",
+    "type": ""
+  },
+  "2049": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HK33-OTC",
+    "type": ""
+  },
+  "2050": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EU50-OTC",
+    "type": ""
+  },
+  "2051": {
+    "display_name": "",
+    "is_open": null,
+    "name": "JP225-OTC",
+    "type": ""
+  },
+  "2052": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AXBl",
+    "type": ""
+  },
+  "2054": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LTODl",
+    "type": ""
+  },
+  "2058": {
+    "display_name": "",
+    "is_open": null,
+    "name": "WIT",
+    "type": ""
+  },
+  "2059": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HDB",
+    "type": ""
+  },
+  "2060": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IBN",
+    "type": ""
+  },
+  "2061": {
+    "display_name": "",
+    "is_open": null,
+    "name": "INFY",
+    "type": ""
+  },
+  "2064": {
+    "display_name": "",
+    "is_open": null,
+    "name": "US30/JP225",
+    "type": ""
+  },
+  "2065": {
+    "display_name": "",
+    "is_open": null,
+    "name": "US100/JP225",
+    "type": ""
+  },
+  "2066": {
+    "display_name": "",
+    "is_open": null,
+    "name": "US500/JP225",
+    "type": ""
+  },
+  "2067": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMZN/ALIBABA",
+    "type": ""
+  },
+  "2068": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMZN/EBAY",
+    "type": ""
+  },
+  "2069": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NVDA/AMD",
+    "type": ""
+  },
+  "2070": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GOOGLE/MSFT",
+    "type": ""
+  },
+  "2071": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XAU/XAG",
+    "type": ""
+  },
+  "2072": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TESLA/FORD",
+    "type": ""
+  },
+  "2073": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MSFT/AAPL",
+    "type": ""
+  },
+  "2074": {
+    "display_name": "",
+    "is_open": null,
+    "name": "INTEL/IBM",
+    "type": ""
+  },
+  "2075": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NFLX/AMZN",
+    "type": ""
+  },
+  "2076": {
+    "display_name": "",
+    "is_open": null,
+    "name": "META/GOOGLE",
+    "type": ""
+  },
+  "2078": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GER30/UK100",
+    "type": ""
+  },
+  "2079": {
+    "display_name": "",
+    "is_open": null,
+    "name": "US30/JP225-OTC",
+    "type": ""
+  },
+  "2080": {
+    "display_name": "",
+    "is_open": null,
+    "name": "US100/JP225-OTC",
+    "type": ""
+  },
+  "2081": {
+    "display_name": "",
+    "is_open": null,
+    "name": "US500/JP225-OTC",
+    "type": ""
+  },
+  "2082": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMZN/ALIBABA-OTC",
+    "type": ""
+  },
+  "2083": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMZN/EBAY-OTC",
+    "type": ""
+  },
+  "2084": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NVDA/AMD-OTC",
+    "type": ""
+  },
+  "2085": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GOOGLE/MSFT-OTC",
+    "type": ""
+  },
+  "2086": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XAU/XAG-OTC",
+    "type": ""
+  },
+  "2087": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TESLA/FORD-OTC",
+    "type": ""
+  },
+  "2088": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MSFT/AAPL-OTC",
+    "type": ""
+  },
+  "2089": {
+    "display_name": "",
+    "is_open": null,
+    "name": "INTEL/IBM-OTC",
+    "type": ""
+  },
+  "2090": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NFLX/AMZN-OTC",
+    "type": ""
+  },
+  "2093": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GER30/UK100-OTC",
+    "type": ""
+  },
+  "2094": {
+    "display_name": "",
+    "is_open": null,
+    "name": "META/GOOGLE-OTC",
+    "type": ""
+  },
+  "2095": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NOTCOIN",
+    "type": ""
+  },
+  "2097": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BIDU-OTC",
+    "type": ""
+  },
+  "2098": {
+    "display_name": "",
+    "is_open": null,
+    "name": "INTEL-OTC",
+    "type": ""
+  },
+  "2099": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MSFT-OTC",
+    "type": ""
+  },
+  "2100": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CITI-OTC",
+    "type": ""
+  },
+  "2101": {
+    "display_name": "",
+    "is_open": null,
+    "name": "COKE-OTC",
+    "type": ""
+  },
+  "2102": {
+    "display_name": "",
+    "is_open": null,
+    "name": "JPM-OTC",
+    "type": ""
+  },
+  "2103": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MCDON-OTC",
+    "type": ""
+  },
+  "2104": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MORSTAN-OTC",
+    "type": ""
+  },
+  "2105": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NIKE-OTC",
+    "type": ""
+  },
+  "2106": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ALIBABA-OTC",
+    "type": ""
+  },
+  "2107": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XRPUSD-OTC",
+    "type": ""
+  },
+  "2108": {
+    "display_name": "",
+    "is_open": null,
+    "name": "US2000-OTC",
+    "type": ""
+  },
+  "2109": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AIG-OTC",
+    "type": ""
+  },
+  "2110": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GS-OTC",
+    "type": ""
+  },
+  "2111": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDUSD-OTC",
+    "type": ""
+  },
+  "2112": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDCAD-OTC",
+    "type": ""
+  },
+  "2113": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDJPY-OTC",
+    "type": ""
+  },
+  "2114": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPCAD-OTC",
+    "type": ""
+  },
+  "2115": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPCHF-OTC",
+    "type": ""
+  },
+  "2116": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPAUD-OTC",
+    "type": ""
+  },
+  "2117": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURCAD-OTC",
+    "type": ""
+  },
+  "2118": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CHFJPY-OTC",
+    "type": ""
+  },
+  "2119": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CADCHF-OTC",
+    "type": ""
+  },
+  "212": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURNZD",
+    "type": ""
+  },
+  "2120": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURAUD-OTC",
+    "type": ""
+  },
+  "2121": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDNOK-OTC",
+    "type": ""
+  },
+  "2122": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURNZD-OTC",
+    "type": ""
+  },
+  "2123": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDSEK-OTC",
+    "type": ""
+  },
+  "2124": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDTRY-OTC",
+    "type": ""
+  },
+  "2125": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SNAP-OTC",
+    "type": ""
+  },
+  "2126": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LTCUSD-OTC",
+    "type": ""
+  },
+  "2127": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EOSUSD-OTC",
+    "type": ""
+  },
+  "2128": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDPLN-OTC",
+    "type": ""
+  },
+  "2129": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDCHF-OTC",
+    "type": ""
+  },
+  "2130": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDNZD-OTC",
+    "type": ""
+  },
+  "2131": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURCHF-OTC",
+    "type": ""
+  },
+  "2132": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPNZD-OTC",
+    "type": ""
+  },
+  "2136": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CADJPY-OTC",
+    "type": ""
+  },
+  "2137": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NZDCAD-OTC",
+    "type": ""
+  },
+  "2138": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NZDJPY-OTC",
+    "type": ""
+  },
+  "2139": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ICPUSD-OTC",
+    "type": ""
+  },
+  "2140": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IMXUSD-OTC",
+    "type": ""
+  },
+  "2141": {
+    "display_name": "",
+    "is_open": null,
+    "name": "JUPUSD-OTC",
+    "type": ""
+  },
+  "2142": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BONKUSD-OTC",
+    "type": ""
+  },
+  "2143": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LINKUSD-OTC",
+    "type": ""
+  },
+  "2144": {
+    "display_name": "",
+    "is_open": null,
+    "name": "WIFUSD-OTC",
+    "type": ""
+  },
+  "2145": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PEPEUSD-OTC",
+    "type": ""
+  },
+  "2146": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FLOKIUSD-OTC",
+    "type": ""
+  },
+  "2148": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BCHUSD-OTC",
+    "type": ""
+  },
+  "2149": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DOTUSD-OTC",
+    "type": ""
+  },
+  "2150": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ATOMUSD-OTC",
+    "type": ""
+  },
+  "2151": {
+    "display_name": "",
+    "is_open": null,
+    "name": "INJUSD-OTC",
+    "type": ""
+  },
+  "2152": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SEIUSD-OTC",
+    "type": ""
+  },
+  "2153": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IOTAUSD-OTC",
+    "type": ""
+  },
+  "2155": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DASHUSD-OTC",
+    "type": ""
+  },
+  "2156": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ARBUSD-OTC",
+    "type": ""
+  },
+  "2157": {
+    "display_name": "",
+    "is_open": null,
+    "name": "WLDUSD-OTC",
+    "type": ""
+  },
+  "2158": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ORDIUSD-OTC",
+    "type": ""
+  },
+  "2159": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SATSUSD-OTC",
+    "type": ""
+  },
+  "2160": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PYTHUSD-OTC",
+    "type": ""
+  },
+  "2161": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RONINUSD-OTC",
+    "type": ""
+  },
+  "2162": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TIAUSD-OTC",
+    "type": ""
+  },
+  "2163": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MANAUSD-OTC",
+    "type": ""
+  },
+  "2164": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SANDUSD-OTC",
+    "type": ""
+  },
+  "2165": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GRTUSD-OTC",
+    "type": ""
+  },
+  "2166": {
+    "display_name": "",
+    "is_open": null,
+    "name": "STXUSD-OTC",
+    "type": ""
+  },
+  "2167": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MATICUSD-OTC",
+    "type": ""
+  },
+  "2168": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NEARUSD-OTC",
+    "type": ""
+  },
+  "2169": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GGAL",
+    "type": ""
+  },
+  "2170": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BMA",
+    "type": ""
+  },
+  "2171": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PAM",
+    "type": ""
+  },
+  "2172": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TEO",
+    "type": ""
+  },
+  "2173": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TGS",
+    "type": ""
+  },
+  "2174": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PBR",
+    "type": ""
+  },
+  "2175": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BBD",
+    "type": ""
+  },
+  "2176": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ABEV",
+    "type": ""
+  },
+  "2177": {
+    "display_name": "",
+    "is_open": null,
+    "name": "VALE",
+    "type": ""
+  },
+  "2178": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NU",
+    "type": ""
+  },
+  "2179": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GPRK",
+    "type": ""
+  },
+  "2180": {
+    "display_name": "",
+    "is_open": null,
+    "name": "VIST",
+    "type": ""
+  },
+  "2181": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURTHB-OTC",
+    "type": ""
+  },
+  "2182": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDTHB-OTC",
+    "type": ""
+  },
+  "2183": {
+    "display_name": "",
+    "is_open": null,
+    "name": "JPYTHB-OTC",
+    "type": ""
+  },
+  "2186": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDARS-OTC",
+    "type": ""
+  },
+  "2188": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDDOP-OTC",
+    "type": ""
+  },
+  "219": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDSEK",
+    "type": ""
+  },
+  "2191": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HMSTR",
+    "type": ""
+  },
+  "2200": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CHFNOK-OTC",
+    "type": ""
+  },
+  "2201": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NOKJPY-OTC",
+    "type": ""
+  },
+  "2202": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NZDCHF-OTC",
+    "type": ""
+  },
+  "2264": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TRUMPUSD-L",
+    "type": ""
+  },
+  "2265": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TRUMPUSD-OTC",
+    "type": ""
+  },
+  "2266": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MELANIAUSD-L",
+    "type": ""
+  },
+  "2267": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MELANIAUSD-OTC",
+    "type": ""
+  },
+  "2268": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RAYDIUMUSD-L",
+    "type": ""
+  },
+  "2269": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ONDOUSD-L",
+    "type": ""
+  },
+  "2270": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BTCUSD-OTC-op",
+    "type": ""
+  },
+  "2271": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DYDXUSD-L",
+    "type": ""
+  },
+  "2272": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ONYXCOINUSD-L",
+    "type": ""
+  },
+  "2273": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FARTCOINUSD-L",
+    "type": ""
+  },
+  "2274": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PENGUUSD-L",
+    "type": ""
+  },
+  "2275": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XMRUSD-L",
+    "type": ""
+  },
+  "2276": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ONDOUSD-OTC",
+    "type": ""
+  },
+  "2277": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DYDXUSD-OTC",
+    "type": ""
+  },
+  "2278": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ONYXCOINUSD-OTC",
+    "type": ""
+  },
+  "2279": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FARTCOINUSD-OTC",
+    "type": ""
+  },
+  "2280": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PENGUUSD-OTC",
+    "type": ""
+  },
+  "2281": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SUIUSD-L",
+    "type": ""
+  },
+  "2282": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HBARUSD-L",
+    "type": ""
+  },
+  "2284": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RENDERUSD-L",
+    "type": ""
+  },
+  "2285": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TAOUSD-L",
+    "type": ""
+  },
+  "2286": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RAYDIUMUSD-OTC",
+    "type": ""
+  },
+  "2287": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SUIUSD-OTC",
+    "type": ""
+  },
+  "2288": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HBARUSD-OTC",
+    "type": ""
+  },
+  "2289": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FETUSD-OTC",
+    "type": ""
+  },
+  "2290": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RENDERUSD-OTC",
+    "type": ""
+  },
+  "2291": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TAOUSD-OTC",
+    "type": ""
+  },
+  "2298": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDBRL-OTC",
+    "type": ""
+  },
+  "2299": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDCOP-OTC",
+    "type": ""
+  },
+  "2300": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDMXN-OTC",
+    "type": ""
+  },
+  "2301": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PENUSD-OTC",
+    "type": ""
+  },
+  "2303": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Labubu-L",
+    "type": ""
+  },
+  "2304": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LABUBUUSD-OTC",
+    "type": ""
+  },
+  "2308": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Klarna",
+    "type": ""
+  },
+  "2309": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Formula One Group",
+    "type": ""
+  },
+  "2310": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Palantir",
+    "type": ""
+  },
+  "2311": {
+    "display_name": "",
+    "is_open": null,
+    "name": "KLARNA-OTC",
+    "type": ""
+  },
+  "2312": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FWONA-OTC",
+    "type": ""
+  },
+  "2313": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PLTR-OTC",
+    "type": ""
+  },
+  "2314": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Magnificent 7",
+    "type": ""
+  },
+  "2315": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Airlines",
+    "type": ""
+  },
+  "2316": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Casinos",
+    "type": ""
+  },
+  "2317": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cannabis",
+    "type": ""
+  },
+  "2318": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Uranium",
+    "type": ""
+  },
+  "2319": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MAGNIFICENT7-OTC",
+    "type": ""
+  },
+  "2320": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AIRLINES-OTC",
+    "type": ""
+  },
+  "2321": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CASINOS-OTC",
+    "type": ""
+  },
+  "2322": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CANNABIS-OTC",
+    "type": ""
+  },
+  "2323": {
+    "display_name": "",
+    "is_open": null,
+    "name": "URANIUM-OTC",
+    "type": ""
+  },
+  "2324": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XXI",
+    "type": ""
+  },
+  "2325": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DXY",
+    "type": ""
+  },
+  "2326": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XPDUSD",
+    "type": ""
+  },
+  "2327": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XPTUSD-OTC",
+    "type": ""
+  },
+  "2328": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XPDUSD-OTC",
+    "type": ""
+  },
+  "2331": {
+    "display_name": "",
+    "is_open": null,
+    "name": "JXY",
+    "type": ""
+  },
+  "2332": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EXY",
+    "type": ""
+  },
+  "2333": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BXY",
+    "type": ""
+  },
+  "2334": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CXY",
+    "type": ""
+  },
+  "2335": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AXY",
+    "type": ""
+  },
+  "2336": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SMCI",
+    "type": ""
+  },
+  "2337": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SOFI",
+    "type": ""
+  },
+  "2338": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DJT",
+    "type": ""
+  },
+  "2339": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SOUN",
+    "type": ""
+  },
+  "2340": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BBAI",
+    "type": ""
+  },
+  "2341": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HIMS",
+    "type": ""
+  },
+  "2342": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IONQ",
+    "type": ""
+  },
+  "2343": {
+    "display_name": "",
+    "is_open": null,
+    "name": "OPEN",
+    "type": ""
+  },
+  "2344": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RGTI",
+    "type": ""
+  },
+  "2345": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RIVN",
+    "type": ""
+  },
+  "2346": {
+    "display_name": "",
+    "is_open": null,
+    "name": "OKLO",
+    "type": ""
+  },
+  "2347": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TSM",
+    "type": ""
+  },
+  "2348": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ASTS",
+    "type": ""
+  },
+  "2349": {
+    "display_name": "",
+    "is_open": null,
+    "name": "QBTS",
+    "type": ""
+  },
+  "2350": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RKLB",
+    "type": ""
+  },
+  "2351": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ACHR",
+    "type": ""
+  },
+  "2352": {
+    "display_name": "",
+    "is_open": null,
+    "name": "APLD",
+    "type": ""
+  },
+  "2353": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CRWV",
+    "type": ""
+  },
+  "2354": {
+    "display_name": "",
+    "is_open": null,
+    "name": "JOBY",
+    "type": ""
+  },
+  "2355": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LCID",
+    "type": ""
+  },
+  "2356": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MSTR",
+    "type": ""
+  },
+  "2357": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NBIS",
+    "type": ""
+  },
+  "2358": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CAVA",
+    "type": ""
+  },
+  "2359": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ET",
+    "type": ""
+  },
+  "2360": {
+    "display_name": "",
+    "is_open": null,
+    "name": "OXY",
+    "type": ""
+  },
+  "2361": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PLUG",
+    "type": ""
+  },
+  "2362": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RIOT",
+    "type": ""
+  },
+  "2363": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CRCL",
+    "type": ""
+  },
+  "2364": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FIG",
+    "type": ""
+  },
+  "2365": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LUNR",
+    "type": ""
+  },
+  "2366": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MRVL",
+    "type": ""
+  },
+  "2367": {
+    "display_name": "",
+    "is_open": null,
+    "name": "QS",
+    "type": ""
+  },
+  "2368": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SNOW",
+    "type": ""
+  },
+  "2369": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TEM",
+    "type": ""
+  },
+  "2370": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TTD",
+    "type": ""
+  },
+  "2371": {
+    "display_name": "",
+    "is_open": null,
+    "name": "VST",
+    "type": ""
+  },
+  "2372": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FUBO",
+    "type": ""
+  },
+  "2373": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GEV",
+    "type": ""
+  },
+  "2374": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ARM",
+    "type": ""
+  },
+  "2375": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LULU",
+    "type": ""
+  },
+  "2376": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CVNA",
+    "type": ""
+  },
+  "2377": {
+    "display_name": "",
+    "is_open": null,
+    "name": "WOLF",
+    "type": ""
+  },
+  "2378": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HOLO",
+    "type": ""
+  },
+  "2386": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Uniswap",
+    "type": ""
+  },
+  "2387": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Stellar",
+    "type": ""
+  },
+  "2392": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AAVE-L",
+    "type": ""
+  },
+  "2395": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Sui",
+    "type": ""
+  },
+  "2397": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PEPE",
+    "type": ""
+  },
+  "2398": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IEF",
+    "type": ""
+  },
+  "2399": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SHY",
+    "type": ""
+  },
+  "2400": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ARKK",
+    "type": ""
+  },
+  "2402": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MU-OTC",
+    "type": ""
+  },
+  "2403": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NVDA-OTC",
+    "type": ""
+  },
+  "2404": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GEV-OTC",
+    "type": ""
+  },
+  "2405": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Western Digital Corporation",
+    "type": ""
+  },
+  "2406": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Sandisk Corporation",
+    "type": ""
+  },
+  "2407": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SNDK-OTC",
+    "type": ""
+  },
+  "2408": {
+    "display_name": "",
+    "is_open": null,
+    "name": "WDC-OTC",
+    "type": ""
+  },
+  "2409": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDIDR-OTC",
+    "type": ""
+  },
+  "2410": {
+    "display_name": "",
+    "is_open": null,
+    "name": "COCOA",
+    "type": ""
+  },
+  "2411": {
+    "display_name": "",
+    "is_open": null,
+    "name": "COFFEE",
+    "type": ""
+  },
+  "2412": {
+    "display_name": "",
+    "is_open": null,
+    "name": "COTTON",
+    "type": ""
+  },
+  "2413": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SUGAR",
+    "type": ""
+  },
+  "2414": {
+    "display_name": "",
+    "is_open": null,
+    "name": "COCOA-OTC",
+    "type": ""
+  },
+  "2415": {
+    "display_name": "",
+    "is_open": null,
+    "name": "COFFEE-OTC",
+    "type": ""
+  },
+  "2416": {
+    "display_name": "",
+    "is_open": null,
+    "name": "COTTON-OTC",
+    "type": ""
+  },
+  "2417": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SUGAR-OTC",
+    "type": ""
+  },
+  "2423": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Kaspa-L",
+    "type": ""
+  },
+  "2424": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MS Bitcoin ETF",
+    "type": ""
+  },
+  "2425": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares Ethereum Trust ETF",
+    "type": ""
+  },
+  "2426": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AAVEUSD",
+    "type": ""
+  },
+  "2427": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HBARUSD",
+    "type": ""
+  },
+  "2428": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ETHBTC-OTC",
+    "type": ""
+  },
+  "2429": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Luna-L",
+    "type": ""
+  },
+  "2430": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LUNA-OTC",
+    "type": ""
+  },
+  "2431": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDSAR-OTC",
+    "type": ""
+  },
+  "2432": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDMYR-OTC",
+    "type": ""
+  },
+  "2434": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDVND-OTC",
+    "type": ""
+  },
+  "2435": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDNGN-OTC",
+    "type": ""
+  },
+  "2436": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDPHP-OTC",
+    "type": ""
+  },
+  "2437": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDBOB-OTC",
+    "type": ""
+  },
+  "2438": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDCLP-OTC",
+    "type": ""
+  },
+  "2439": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDBDT-OTC",
+    "type": ""
+  },
+  "2440": {
+    "display_name": "",
+    "is_open": null,
+    "name": "VISA-OTC",
+    "type": ""
+  },
+  "2441": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cerebras Systems Inc.",
+    "type": ""
+  },
+  "2442": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SpaceX",
+    "type": ""
+  },
+  "2443": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SpaceX-OTC",
+    "type": ""
+  },
+  "2444": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SpaceX-op",
+    "type": ""
+  },
+  "2445": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DELL:US",
+    "type": ""
+  },
+  "2446": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HYPE",
+    "type": ""
+  },
+  "2447": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HYPE-L",
+    "type": ""
+  },
+  "2448": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HYPE-OTC",
+    "type": ""
+  },
+  "2449": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Anthropic-L",
+    "type": ""
+  },
+  "2450": {
+    "display_name": "",
+    "is_open": null,
+    "name": "OpenAI-L",
+    "type": ""
+  },
+  "2451": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Anthropic-OTC",
+    "type": ""
+  },
+  "2452": {
+    "display_name": "",
+    "is_open": null,
+    "name": "OpenAI-OTC",
+    "type": ""
+  },
+  "2453": {
+    "display_name": "",
+    "is_open": null,
+    "name": "L3Harris Technologies Inc.",
+    "type": ""
+  },
+  "2454": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SK Hynix Inc.",
+    "type": ""
+  },
+  "2455": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Nvidia-op",
+    "type": ""
+  },
+  "2456": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Magnificent7-op",
+    "type": ""
+  },
+  "2457": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Bitcoin/Gold-op",
+    "type": ""
+  },
+  "2458": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURTHB-op",
+    "type": ""
+  },
+  "2459": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI South Korea ETF",
+    "type": ""
+  },
+  "2461": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SPX/Gold",
+    "type": ""
+  },
+  "2462": {
+    "display_name": "",
+    "is_open": null,
+    "name": "4063.jp",
+    "type": ""
+  },
+  "2463": {
+    "display_name": "",
+    "is_open": null,
+    "name": "8035.jp",
+    "type": ""
+  },
+  "2464": {
+    "display_name": "",
+    "is_open": null,
+    "name": "6857.jp",
+    "type": ""
+  },
+  "2465": {
+    "display_name": "",
+    "is_open": null,
+    "name": "6146.jp",
+    "type": ""
+  },
+  "2466": {
+    "display_name": "",
+    "is_open": null,
+    "name": "9432.jp",
+    "type": ""
+  },
+  "2467": {
+    "display_name": "",
+    "is_open": null,
+    "name": "9984.jp",
+    "type": ""
+  },
+  "2468": {
+    "display_name": "",
+    "is_open": null,
+    "name": "7832.jp",
+    "type": ""
+  },
+  "2469": {
+    "display_name": "",
+    "is_open": null,
+    "name": "9983.jp",
+    "type": ""
+  },
+  "2470": {
+    "display_name": "",
+    "is_open": null,
+    "name": "6758.jp",
+    "type": ""
+  },
+  "2471": {
+    "display_name": "",
+    "is_open": null,
+    "name": "6981.jp",
+    "type": ""
+  },
+  "2472": {
+    "display_name": "",
+    "is_open": null,
+    "name": "7203.jp",
+    "type": ""
+  },
+  "2473": {
+    "display_name": "",
+    "is_open": null,
+    "name": "7267.jp",
+    "type": ""
+  },
+  "2474": {
+    "display_name": "",
+    "is_open": null,
+    "name": "7269.jp",
+    "type": ""
+  },
+  "2475": {
+    "display_name": "",
+    "is_open": null,
+    "name": "6861.jp",
+    "type": ""
+  },
+  "2476": {
+    "display_name": "",
+    "is_open": null,
+    "name": "7011.jp",
+    "type": ""
+  },
+  "2477": {
+    "display_name": "",
+    "is_open": null,
+    "name": "6954.jp",
+    "type": ""
+  },
+  "2478": {
+    "display_name": "",
+    "is_open": null,
+    "name": "6501.jp",
+    "type": ""
+  },
+  "2479": {
+    "display_name": "",
+    "is_open": null,
+    "name": "6367.jp",
+    "type": ""
+  },
+  "2480": {
+    "display_name": "",
+    "is_open": null,
+    "name": "9101.jp",
+    "type": ""
+  },
+  "2481": {
+    "display_name": "",
+    "is_open": null,
+    "name": "9104.jp",
+    "type": ""
+  },
+  "2482": {
+    "display_name": "",
+    "is_open": null,
+    "name": "8306.jp",
+    "type": ""
+  },
+  "2483": {
+    "display_name": "",
+    "is_open": null,
+    "name": "8316.jp",
+    "type": ""
+  },
+  "2484": {
+    "display_name": "",
+    "is_open": null,
+    "name": "7974.jp",
+    "type": ""
+  },
+  "2485": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Moderna Inc",
+    "type": ""
+  },
+  "2486": {
+    "display_name": "",
+    "is_open": null,
+    "name": "0625.xhkg",
+    "type": ""
+  },
+  "2504": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AI Power & Datacenter",
+    "type": ""
+  },
+  "2505": {
+    "display_name": "",
+    "is_open": null,
+    "name": "US AI Semiconductors",
+    "type": ""
+  },
+  "2506": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Japanese AI",
+    "type": ""
+  },
+  "2507": {
+    "display_name": "",
+    "is_open": null,
+    "name": "European AI",
+    "type": ""
+  },
+  "2508": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Luxury",
+    "type": ""
+  },
+  "2509": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Aluminium",
+    "type": ""
+  },
+  "2510": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Zinc",
+    "type": ""
+  },
+  "2511": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Lead",
+    "type": ""
+  },
+  "2512": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Nickel",
+    "type": ""
+  },
+  "2513": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XAUGBP",
+    "type": ""
+  },
+  "2514": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XAUEUR",
+    "type": ""
+  },
+  "2515": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XAUTHB",
+    "type": ""
+  },
+  "2516": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Samsung-L",
+    "type": ""
+  },
+  "2517": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Arista Networks",
+    "type": ""
+  },
+  "2518": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Under Armour",
+    "type": ""
+  },
+  "2519": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Embraer SA",
+    "type": ""
+  },
+  "252": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MMM:US",
+    "type": ""
+  },
+  "2520": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Gerdau SA",
+    "type": ""
+  },
+  "2521": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Suzano SA",
+    "type": ""
+  },
+  "2522": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XP Inc",
+    "type": ""
+  },
+  "2523": {
+    "display_name": "",
+    "is_open": null,
+    "name": "StoneCo Ltd",
+    "type": ""
+  },
+  "2524": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PagSeguro Digital",
+    "type": ""
+  },
+  "2525": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DLocal Ltd",
+    "type": ""
+  },
+  "2526": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Globant SA",
+    "type": ""
+  },
+  "2527": {
+    "display_name": "",
+    "is_open": null,
+    "name": "JBS SA",
+    "type": ""
+  },
+  "2528": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Credicorp Ltd",
+    "type": ""
+  },
+  "2529": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Southern Copper",
+    "type": ""
+  },
+  "253": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ABT:US",
+    "type": ""
+  },
+  "2530": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Tenaris SA",
+    "type": ""
+  },
+  "2531": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Lumen Technologies",
+    "type": ""
+  },
+  "2532": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Lithium Americas",
+    "type": ""
+  },
+  "2534": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Innoviz Technologies",
+    "type": ""
+  },
+  "2535": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Sasol Ltd",
+    "type": ""
+  },
+  "2536": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Gold Fields ADR",
+    "type": ""
+  },
+  "2537": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Harmony Gold ADR",
+    "type": ""
+  },
+  "2538": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Sibanye Stillwater ADR",
+    "type": ""
+  },
+  "2539": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AngloGold Ashanti",
+    "type": ""
+  },
+  "254": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ABBV:US",
+    "type": ""
+  },
+  "2540": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Airtel Africa plc",
+    "type": ""
+  },
+  "2541": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Palo Alto Networks",
+    "type": ""
+  },
+  "2542": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Airbnb",
+    "type": ""
+  },
+  "2543": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Datadog",
+    "type": ""
+  },
+  "2544": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Workday",
+    "type": ""
+  },
+  "2545": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Atlassian",
+    "type": ""
+  },
+  "2546": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cloudflare (NET)",
+    "type": ""
+  },
+  "2547": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MongoDB",
+    "type": ""
+  },
+  "2548": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Synopsis",
+    "type": ""
+  },
+  "2549": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cadence Design Systems",
+    "type": ""
+  },
+  "255": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ACN:US",
+    "type": ""
+  },
+  "2550": {
+    "display_name": "",
+    "is_open": null,
+    "name": "KLA Corporation",
+    "type": ""
+  },
+  "2551": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Analog Devices",
+    "type": ""
+  },
+  "2552": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NXP Semiconductors",
+    "type": ""
+  },
+  "2553": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Microchip Technology",
+    "type": ""
+  },
+  "2554": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Onsemi",
+    "type": ""
+  },
+  "2555": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Monolithic Power Systems",
+    "type": ""
+  },
+  "2556": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Astera Labs",
+    "type": ""
+  },
+  "2557": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Credo Technology",
+    "type": ""
+  },
+  "2558": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Constellation Energy",
+    "type": ""
+  },
+  "2559": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NRG Energy",
+    "type": ""
+  },
+  "2560": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Vertiv Holdings",
+    "type": ""
+  },
+  "2561": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Hewlett Packard Enterprise",
+    "type": ""
+  },
+  "2562": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Seagate Technology",
+    "type": ""
+  },
+  "2563": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Iris Energy (IREN)",
+    "type": ""
+  },
+  "2564": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Bunge Global",
+    "type": ""
+  },
+  "2565": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Sea Limited",
+    "type": ""
+  },
+  "2566": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Grab Holdings",
+    "type": ""
+  },
+  "2567": {
+    "display_name": "",
+    "is_open": null,
+    "name": "VinFast Auto",
+    "type": ""
+  },
+  "2568": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Companhia Siderurgica Nacional",
+    "type": ""
+  },
+  "2569": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Braskem SA ADR",
+    "type": ""
+  },
+  "2570": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cemig ADR",
+    "type": ""
+  },
+  "2571": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Sabesp ADR",
+    "type": ""
+  },
+  "2572": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Arcos Dorados",
+    "type": ""
+  },
+  "2573": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Antofagasta plc",
+    "type": ""
+  },
+  "2574": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LATAM Airlines Group",
+    "type": ""
+  },
+  "2575": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Copa Holdings",
+    "type": ""
+  },
+  "2576": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Grupo Aval ADR",
+    "type": ""
+  },
+  "2577": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Booking Holdings",
+    "type": ""
+  },
+  "2578": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DoorDash",
+    "type": ""
+  },
+  "2579": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ServiceNow",
+    "type": ""
+  },
+  "258": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ADBE:US",
+    "type": ""
+  },
+  "2580": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Sociedad Quimica y Minera",
+    "type": ""
+  },
+  "2582": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Ternium SA",
+    "type": ""
+  },
+  "2583": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Grupo Aeroportuario del Sureste",
+    "type": ""
+  },
+  "2584": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Coupang Inc",
+    "type": ""
+  },
+  "2585": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Honeywell International",
+    "type": ""
+  },
+  "2586": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Linde plc",
+    "type": ""
+  },
+  "2587": {
+    "display_name": "",
+    "is_open": null,
+    "name": "General Dynamics",
+    "type": ""
+  },
+  "2588": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Northrop Grumman",
+    "type": ""
+  },
+  "2589": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Talen Energy",
+    "type": ""
+  },
+  "2590": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NuScale Power",
+    "type": ""
+  },
+  "2591": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cipher Mining",
+    "type": ""
+  },
+  "2592": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MARA Holdings",
+    "type": ""
+  },
+  "2593": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CleanSpark",
+    "type": ""
+  },
+  "2594": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Hut 8 Corp",
+    "type": ""
+  },
+  "2595": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Core Scientific",
+    "type": ""
+  },
+  "2596": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Bitdeer",
+    "type": ""
+  },
+  "2597": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Galaxy Digital",
+    "type": ""
+  },
+  "2598": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BitMine Immersion",
+    "type": ""
+  },
+  "2599": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SharpLink Gaming",
+    "type": ""
+  },
+  "2600": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Bullish",
+    "type": ""
+  },
+  "2601": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Gemini Space Station",
+    "type": ""
+  },
+  "2602": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Reckitt Benckiser",
+    "type": ""
+  },
+  "2603": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Ericsson",
+    "type": ""
+  },
+  "2604": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Volvo AB",
+    "type": ""
+  },
+  "2605": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Nordea Bank",
+    "type": ""
+  },
+  "2607": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CRH plc",
+    "type": ""
+  },
+  "2608": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Wise plc",
+    "type": ""
+  },
+  "2609": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Prudential plc",
+    "type": ""
+  },
+  "2611": {
+    "display_name": "",
+    "is_open": null,
+    "name": "London Stock Exchange Group",
+    "type": ""
+  },
+  "2612": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Philips NV",
+    "type": ""
+  },
+  "2613": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Atlas Copco",
+    "type": ""
+  },
+  "2614": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Evolution AB",
+    "type": ""
+  },
+  "2615": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI UAE",
+    "type": ""
+  },
+  "2616": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SPDR Gold Shares",
+    "type": ""
+  },
+  "2617": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI Taiwan",
+    "type": ""
+  },
+  "2618": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI India",
+    "type": ""
+  },
+  "2619": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Vanguard S&P 500",
+    "type": ""
+  },
+  "262": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMG:US",
+    "type": ""
+  },
+  "2620": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Vanguard Total Stock Market",
+    "type": ""
+  },
+  "2621": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI EAFE",
+    "type": ""
+  },
+  "2622": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares Silver Trust",
+    "type": ""
+  },
+  "2623": {
+    "display_name": "",
+    "is_open": null,
+    "name": "United States Oil Fund",
+    "type": ""
+  },
+  "2624": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Yum! Brands",
+    "type": ""
+  },
+  "2625": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Wendy's",
+    "type": ""
+  },
+  "2626": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Marriott International",
+    "type": ""
+  },
+  "2627": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Hilton Worldwide",
+    "type": ""
+  },
+  "2628": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Norwegian Cruise Line",
+    "type": ""
+  },
+  "2629": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Viking Holdings",
+    "type": ""
+  },
+  "2630": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Alaska Air Group",
+    "type": ""
+  },
+  "2631": {
+    "display_name": "",
+    "is_open": null,
+    "name": "JetBlue Airways",
+    "type": ""
+  },
+  "2632": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Eaton Corporation",
+    "type": ""
+  },
+  "2633": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Rockwell Automation",
+    "type": ""
+  },
+  "2634": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Quanta Services",
+    "type": ""
+  },
+  "2635": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EMCOR Group",
+    "type": ""
+  },
+  "2636": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Carrier Global",
+    "type": ""
+  },
+  "2637": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Trane Technologies",
+    "type": ""
+  },
+  "2638": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Johnson Controls",
+    "type": ""
+  },
+  "2639": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Parker Hannifin",
+    "type": ""
+  },
+  "2640": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TransDigm Group",
+    "type": ""
+  },
+  "2641": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HEICO Corporation",
+    "type": ""
+  },
+  "2642": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AeroVironment",
+    "type": ""
+  },
+  "2643": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Polymarket-L",
+    "type": ""
+  },
+  "2644": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Kratos Defense",
+    "type": ""
+  },
+  "2645": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Leidos Holdings",
+    "type": ""
+  },
+  "2646": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Huntington Ingalls",
+    "type": ""
+  },
+  "2647": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Planet Labs",
+    "type": ""
+  },
+  "2648": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Redwire Corporation",
+    "type": ""
+  },
+  "2649": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Firefly Aerospace",
+    "type": ""
+  },
+  "2650": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Newmont Corporation",
+    "type": ""
+  },
+  "2651": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Agnico Eagle Mines",
+    "type": ""
+  },
+  "2652": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Kinross Gold",
+    "type": ""
+  },
+  "2653": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Wheaton Precious Metals",
+    "type": ""
+  },
+  "2654": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Royal Gold",
+    "type": ""
+  },
+  "2655": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Coeur Mining",
+    "type": ""
+  },
+  "2656": {
+    "display_name": "",
+    "is_open": null,
+    "name": "First Majestic Silver",
+    "type": ""
+  },
+  "2657": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Pan American Silver",
+    "type": ""
+  },
+  "2659": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Nucor Corporation",
+    "type": ""
+  },
+  "2660": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cleveland Cliffs",
+    "type": ""
+  },
+  "2661": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Steel Dynamics",
+    "type": ""
+  },
+  "2662": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Dow Inc",
+    "type": ""
+  },
+  "2663": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DuPont de Nemours",
+    "type": ""
+  },
+  "2664": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Sherwin-Williams",
+    "type": ""
+  },
+  "2665": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Vulcan Materials",
+    "type": ""
+  },
+  "2666": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Martin Marietta Materials",
+    "type": ""
+  },
+  "2667": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Marathon Petroleum",
+    "type": ""
+  },
+  "2668": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Phillips 66",
+    "type": ""
+  },
+  "2669": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Valero Energy",
+    "type": ""
+  },
+  "2670": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Kinder Morgan",
+    "type": ""
+  },
+  "2671": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Williams Companies",
+    "type": ""
+  },
+  "2672": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ONEOK",
+    "type": ""
+  },
+  "2673": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cheniere Energy",
+    "type": ""
+  },
+  "2674": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Targa Resources",
+    "type": ""
+  },
+  "2675": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Transocean",
+    "type": ""
+  },
+  "2676": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Enphase Energy",
+    "type": ""
+  },
+  "2677": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Sunrun",
+    "type": ""
+  },
+  "2678": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Nextracker",
+    "type": ""
+  },
+  "2679": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Fluence Energy",
+    "type": ""
+  },
+  "2680": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Bloom Energy",
+    "type": ""
+  },
+  "2681": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Archer-Daniels-Midland",
+    "type": ""
+  },
+  "2682": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Nutrien",
+    "type": ""
+  },
+  "2683": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Mosaic Company",
+    "type": ""
+  },
+  "2684": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CF Industries",
+    "type": ""
+  },
+  "2685": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Tyson Foods",
+    "type": ""
+  },
+  "2686": {
+    "display_name": "",
+    "is_open": null,
+    "name": "General Mills",
+    "type": ""
+  },
+  "2687": {
+    "display_name": "",
+    "is_open": null,
+    "name": "The Hershey Company",
+    "type": ""
+  },
+  "2688": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Clorox",
+    "type": ""
+  },
+  "269": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AA:US",
+    "type": ""
+  },
+  "2691": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Gold / Japanese Yen",
+    "type": ""
+  },
+  "2692": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CO2 Emission Allowances (EUAs)",
+    "type": ""
+  },
+  "2693": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Gold / Australian Dollar",
+    "type": ""
+  },
+  "2695": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EUR/MXN",
+    "type": ""
+  },
+  "2696": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USD/CNH",
+    "type": ""
+  },
+  "2701": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ZAR/JPY",
+    "type": ""
+  },
+  "2705": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EUR/HUF",
+    "type": ""
+  },
+  "2706": {
+    "display_name": "",
+    "is_open": null,
+    "name": "eToro Group",
+    "type": ""
+  },
+  "2707": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Interactive Brokers",
+    "type": ""
+  },
+  "2708": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Bakkt Holdings",
+    "type": ""
+  },
+  "2709": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Affirm Holdings",
+    "type": ""
+  },
+  "2710": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Upstart Holdings",
+    "type": ""
+  },
+  "2711": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Capital One Financial",
+    "type": ""
+  },
+  "2712": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Ally Financial",
+    "type": ""
+  },
+  "2713": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Blackstone",
+    "type": ""
+  },
+  "2714": {
+    "display_name": "",
+    "is_open": null,
+    "name": "KKR & Co",
+    "type": ""
+  },
+  "2715": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Apollo Global Management",
+    "type": ""
+  },
+  "2716": {
+    "display_name": "",
+    "is_open": null,
+    "name": "US Bancorp",
+    "type": ""
+  },
+  "2717": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PNC Financial Services",
+    "type": ""
+  },
+  "2718": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Northern Trust",
+    "type": ""
+  },
+  "2719": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI Brazil",
+    "type": ""
+  },
+  "2720": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI Mexico",
+    "type": ""
+  },
+  "2721": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares Latin America 40",
+    "type": ""
+  },
+  "2722": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI Japan",
+    "type": ""
+  },
+  "2723": {
+    "display_name": "",
+    "is_open": null,
+    "name": "China Large-Cap",
+    "type": ""
+  },
+  "2724": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SPDR S&P 500 ETF Trust",
+    "type": ""
+  },
+  "2725": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI South Africa",
+    "type": ""
+  },
+  "2726": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI Turkey",
+    "type": ""
+  },
+  "2727": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI Saudi Arabia",
+    "type": ""
+  },
+  "2728": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI Israel",
+    "type": ""
+  },
+  "2729": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI South Korea",
+    "type": ""
+  },
+  "2730": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI China",
+    "type": ""
+  },
+  "2731": {
+    "display_name": "",
+    "is_open": null,
+    "name": "KraneShares CSI China Internet",
+    "type": ""
+  },
+  "2732": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Elevance Health",
+    "type": ""
+  },
+  "2733": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cigna Group",
+    "type": ""
+  },
+  "2734": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HCA Healthcare",
+    "type": ""
+  },
+  "2736": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBP/MXN",
+    "type": ""
+  },
+  "2738": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EUR/ILS",
+    "type": ""
+  },
+  "2739": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MXN/JPY",
+    "type": ""
+  },
+  "2740": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USD/ILS",
+    "type": ""
+  },
+  "2743": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USD/CZK",
+    "type": ""
+  },
+  "2744": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USD/HUF",
+    "type": ""
+  },
+  "2746": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBP/HKD",
+    "type": ""
+  },
+  "2747": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBP/NOK",
+    "type": ""
+  },
+  "2748": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBP/SEK",
+    "type": ""
+  },
+  "2749": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBP/PLN",
+    "type": ""
+  },
+  "2750": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBP/DKK",
+    "type": ""
+  },
+  "2751": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NOK/SEK",
+    "type": ""
+  },
+  "2752": {
+    "display_name": "",
+    "is_open": null,
+    "name": "McKesson",
+    "type": ""
+  },
+  "2753": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CHF/PLN",
+    "type": ""
+  },
+  "2754": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CHF/HUF",
+    "type": ""
+  },
+  "2756": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Biogen",
+    "type": ""
+  },
+  "2757": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUD/PLN",
+    "type": ""
+  },
+  "2758": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Dexcom",
+    "type": ""
+  },
+  "2759": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Boston Scientific",
+    "type": ""
+  },
+  "2760": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Becton Dickinson",
+    "type": ""
+  },
+  "2761": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Edwards Lifesciences",
+    "type": ""
+  },
+  "2762": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Illumina",
+    "type": ""
+  },
+  "2764": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Oscar Health",
+    "type": ""
+  },
+  "2765": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Teladoc Health",
+    "type": ""
+  },
+  "2769": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DraftKings",
+    "type": ""
+  },
+  "2770": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Flutter Entertainment",
+    "type": ""
+  },
+  "2771": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Caesars Entertainment",
+    "type": ""
+  },
+  "2772": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Wynn Resorts",
+    "type": ""
+  },
+  "2773": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Las Vegas Sands",
+    "type": ""
+  },
+  "2774": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Live Nation Entertainment",
+    "type": ""
+  },
+  "2775": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TKO Group",
+    "type": ""
+  },
+  "2776": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Roblox",
+    "type": ""
+  },
+  "2777": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Unity Software",
+    "type": ""
+  },
+  "2778": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Playtika",
+    "type": ""
+  },
+  "2779": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Chewy",
+    "type": ""
+  },
+  "278": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MO:US",
+    "type": ""
+  },
+  "2780": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Peloton Interactive",
+    "type": ""
+  },
+  "2781": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Target Corporation",
+    "type": ""
+  },
+  "2782": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Kroger",
+    "type": ""
+  },
+  "2783": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Dollar General",
+    "type": ""
+  },
+  "2784": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Dollar Tree",
+    "type": ""
+  },
+  "2785": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Ross Stores",
+    "type": ""
+  },
+  "2786": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Ulta Beauty",
+    "type": ""
+  },
+  "2787": {
+    "display_name": "",
+    "is_open": null,
+    "name": "elf Beauty Inc",
+    "type": ""
+  },
+  "2788": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Estee Lauder",
+    "type": ""
+  },
+  "2789": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Crocs",
+    "type": ""
+  },
+  "2790": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Ralph Lauren",
+    "type": ""
+  },
+  "2791": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Chipotle Mexican Grill",
+    "type": ""
+  },
+  "2792": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Financial Select SPDR",
+    "type": ""
+  },
+  "2793": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Health Care SPDR",
+    "type": ""
+  },
+  "2794": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Vanguard Developed Markets",
+    "type": ""
+  },
+  "2795": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Vanguard Emerging Markets",
+    "type": ""
+  },
+  "2796": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI Philippines",
+    "type": ""
+  },
+  "2797": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI Thailand",
+    "type": ""
+  },
+  "2798": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares MSCI Indonesia",
+    "type": ""
+  },
+  "2799": {
+    "display_name": "",
+    "is_open": null,
+    "name": "VanEck Vietnam",
+    "type": ""
+  },
+  "2800": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares Gold Trust",
+    "type": ""
+  },
+  "2801": {
+    "display_name": "",
+    "is_open": null,
+    "name": "United States Natural Gas",
+    "type": ""
+  },
+  "2802": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Industrial SPDR",
+    "type": ""
+  },
+  "2803": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Consumer Staples SPDR",
+    "type": ""
+  },
+  "2804": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Communication Services SPDR",
+    "type": ""
+  },
+  "2805": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SPDR Biotech",
+    "type": ""
+  },
+  "2806": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares Semiconductor",
+    "type": ""
+  },
+  "2807": {
+    "display_name": "",
+    "is_open": null,
+    "name": "VanEck Semiconductor",
+    "type": ""
+  },
+  "2808": {
+    "display_name": "",
+    "is_open": null,
+    "name": "iShares Core MSCI EM",
+    "type": ""
+  },
+  "2809": {
+    "display_name": "",
+    "is_open": null,
+    "name": "WisdomTree India Earnings",
+    "type": ""
+  },
+  "281": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AAL:US",
+    "type": ""
+  },
+  "2810": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PKO Bank Polski",
+    "type": ""
+  },
+  "2811": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CD Projekt",
+    "type": ""
+  },
+  "2812": {
+    "display_name": "",
+    "is_open": null,
+    "name": "United Microelectronics ADR",
+    "type": ""
+  },
+  "2813": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ASE Technology ADR",
+    "type": ""
+  },
+  "2814": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ZTO Express",
+    "type": ""
+  },
+  "2815": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Yum China Holdings",
+    "type": ""
+  },
+  "2816": {
+    "display_name": "",
+    "is_open": null,
+    "name": "KE Holdings",
+    "type": ""
+  },
+  "2817": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UP Fintech (Tiger)",
+    "type": ""
+  },
+  "2818": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Conagra Brands",
+    "type": ""
+  },
+  "2819": {
+    "display_name": "",
+    "is_open": null,
+    "name": "New Oriental Education",
+    "type": ""
+  },
+  "2820": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Novo Nordisk",
+    "type": ""
+  },
+  "2821": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TAL Education Group",
+    "type": ""
+  },
+  "2822": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Shell plc",
+    "type": ""
+  },
+  "2823": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Sunny Optical Technology",
+    "type": ""
+  },
+  "2824": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Amphenol",
+    "type": ""
+  },
+  "2825": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Roche Holding",
+    "type": ""
+  },
+  "2826": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TE Connectivity",
+    "type": ""
+  },
+  "2827": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Corning Inc",
+    "type": ""
+  },
+  "2828": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GSK plc",
+    "type": ""
+  },
+  "2829": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Rio Tinto",
+    "type": ""
+  },
+  "283": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AXP:US",
+    "type": ""
+  },
+  "2830": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Jabil Inc",
+    "type": ""
+  },
+  "2831": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BHP Group",
+    "type": ""
+  },
+  "2832": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Flex Ltd",
+    "type": ""
+  },
+  "2833": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Ciena Corp",
+    "type": ""
+  },
+  "2834": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Glencore plc",
+    "type": ""
+  },
+  "2835": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Lumentum Holdings",
+    "type": ""
+  },
+  "2836": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Stellantis NV",
+    "type": ""
+  },
+  "2837": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Coherent Corp",
+    "type": ""
+  },
+  "2838": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Mercedes-Benz Group",
+    "type": ""
+  },
+  "2839": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Fabrinet",
+    "type": ""
+  },
+  "2841": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NetApp",
+    "type": ""
+  },
+  "2842": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Motorola Solutions",
+    "type": ""
+  },
+  "2843": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Richemont",
+    "type": ""
+  },
+  "2844": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Keysight Technologies",
+    "type": ""
+  },
+  "2845": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Teradyne",
+    "type": ""
+  },
+  "2846": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Skyworks Solutions",
+    "type": ""
+  },
+  "2847": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UBS Group",
+    "type": ""
+  },
+  "2848": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GlobalFoundries",
+    "type": ""
+  },
+  "2849": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Veeva Systems",
+    "type": ""
+  },
+  "2850": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Diageo plc",
+    "type": ""
+  },
+  "2851": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Ryanair Holdings",
+    "type": ""
+  },
+  "2852": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Zscaler",
+    "type": ""
+  },
+  "2853": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Equinor ASA",
+    "type": ""
+  },
+  "2854": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Okta Inc",
+    "type": ""
+  },
+  "2855": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Infineon Technologies",
+    "type": ""
+  },
+  "2856": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PDD Holdings",
+    "type": ""
+  },
+  "2857": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NetEase Inc",
+    "type": ""
+  },
+  "2858": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Trip.com Group",
+    "type": ""
+  },
+  "2859": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Bilibili Inc",
+    "type": ""
+  },
+  "2860": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Futu Holdings",
+    "type": ""
+  },
+  "2861": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DRDGOLD",
+    "type": ""
+  },
+  "2862": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AppLovin Corp",
+    "type": ""
+  },
+  "2863": {
+    "display_name": "",
+    "is_open": null,
+    "name": "S&P Global Inc",
+    "type": ""
+  },
+  "2864": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Intercontinental Exchange",
+    "type": ""
+  },
+  "2865": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CME Group",
+    "type": ""
+  },
+  "2866": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Progressive Corp",
+    "type": ""
+  },
+  "2867": {
+    "display_name": "",
+    "is_open": null,
+    "name": "American Tower Corp",
+    "type": ""
+  },
+  "2868": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Equinix Inc",
+    "type": ""
+  },
+  "2869": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SentinelOne",
+    "type": ""
+  },
+  "2870": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Twilio Inc",
+    "type": ""
+  },
+  "2871": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HubSpot Inc",
+    "type": ""
+  },
+  "2872": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Monday.com",
+    "type": ""
+  },
+  "2873": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GitLab Inc",
+    "type": ""
+  },
+  "2874": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cameco Corp",
+    "type": ""
+  },
+  "2875": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Elastic NV",
+    "type": ""
+  },
+  "2876": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Dr Reddys Laboratories ADR",
+    "type": ""
+  },
+  "2878": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MakeMyTrip",
+    "type": ""
+  },
+  "2879": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Klaviyo Inc",
+    "type": ""
+  },
+  "2880": {
+    "display_name": "",
+    "is_open": null,
+    "name": "VTEX",
+    "type": ""
+  },
+  "2881": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UiPath Inc",
+    "type": ""
+  },
+  "2882": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Corporacion America Airports",
+    "type": ""
+  },
+  "2883": {
+    "display_name": "",
+    "is_open": null,
+    "name": "C3.ai Inc",
+    "type": ""
+  },
+  "2884": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Akamai Technologies",
+    "type": ""
+  },
+  "2885": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Grupo Aeroportuario Centro Norte",
+    "type": ""
+  },
+  "2886": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Fox Corp Class A",
+    "type": ""
+  },
+  "2887": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Grupo Aeroportuario del Pacifico",
+    "type": ""
+  },
+  "2888": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Match Group",
+    "type": ""
+  },
+  "2889": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Expedia Group",
+    "type": ""
+  },
+  "2890": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Grupo Supervielle",
+    "type": ""
+  },
+  "2891": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Hertz Global Holdings",
+    "type": ""
+  },
+  "2892": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Corporacion Inmobiliaria Vesta",
+    "type": ""
+  },
+  "2894": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BBVA Argentina",
+    "type": ""
+  },
+  "2895": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AutoZone Inc",
+    "type": ""
+  },
+  "2896": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cresud SACIF",
+    "type": ""
+  },
+  "2897": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Aptiv PLC",
+    "type": ""
+  },
+  "2898": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IRSA Inversiones",
+    "type": ""
+  },
+  "2899": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Alnylam Pharmaceuticals",
+    "type": ""
+  },
+  "290": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMGN:US",
+    "type": ""
+  },
+  "2900": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Edenor",
+    "type": ""
+  },
+  "2901": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CRISPR Therapeutics",
+    "type": ""
+  },
+  "2902": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Loma Negra",
+    "type": ""
+  },
+  "2903": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Recursion Pharmaceuticals",
+    "type": ""
+  },
+  "2904": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Natera Inc",
+    "type": ""
+  },
+  "2905": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Mizuho Financial",
+    "type": ""
+  },
+  "2906": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IQVIA Holdings",
+    "type": ""
+  },
+  "2907": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Daiichi Sankyo",
+    "type": ""
+  },
+  "2908": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Agilent Technologies",
+    "type": ""
+  },
+  "2909": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Insulet Corp",
+    "type": ""
+  },
+  "2910": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Takeda Pharmaceutical",
+    "type": ""
+  },
+  "2911": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Centene Corp",
+    "type": ""
+  },
+  "2912": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Nidec Corp",
+    "type": ""
+  },
+  "2913": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Humana Inc",
+    "type": ""
+  },
+  "2914": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Mitsubishi Corp",
+    "type": ""
+  },
+  "2915": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cencora Inc",
+    "type": ""
+  },
+  "2916": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Mitsui & Co",
+    "type": ""
+  },
+  "2917": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cardinal Health",
+    "type": ""
+  },
+  "2918": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Nomura Holdings",
+    "type": ""
+  },
+  "2919": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GE HealthCare Technologies",
+    "type": ""
+  },
+  "2920": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MSCI Inc",
+    "type": ""
+  },
+  "2921": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Recruit Holdings",
+    "type": ""
+  },
+  "2922": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Nasdaq Inc",
+    "type": ""
+  },
+  "2924": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Michelin",
+    "type": ""
+  },
+  "2925": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cboe Global Markets",
+    "type": ""
+  },
+  "2926": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Virtu Financial",
+    "type": ""
+  },
+  "2928": {
+    "display_name": "",
+    "is_open": null,
+    "name": "T. Rowe Price Group",
+    "type": ""
+  },
+  "2930": {
+    "display_name": "",
+    "is_open": null,
+    "name": "State Street Corp",
+    "type": ""
+  },
+  "2931": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Big China Tech Basket",
+    "type": ""
+  },
+  "2932": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Bank of New York Mellon",
+    "type": ""
+  },
+  "2933": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Biotechnology Basket",
+    "type": ""
+  },
+  "2934": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Cryptostock Basket",
+    "type": ""
+  },
+  "2935": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FAANG Basket",
+    "type": ""
+  },
+  "2936": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TRAVEL Basket",
+    "type": ""
+  },
+  "2937": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USEquities Basket",
+    "type": ""
+  },
+  "2939": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Global Payments",
+    "type": ""
+  },
+  "2940": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Crypto Basket",
+    "type": ""
+  },
+  "2941": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Toast Inc",
+    "type": ""
+  },
+  "2942": {
+    "display_name": "",
+    "is_open": null,
+    "name": "US.AUTO Basket",
+    "type": ""
+  },
+  "2943": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Chubb Ltd",
+    "type": ""
+  },
+  "2944": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Travelers Companies",
+    "type": ""
+  },
+  "2945": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Allstate Corp",
+    "type": ""
+  },
+  "2946": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MetLife Inc",
+    "type": ""
+  },
+  "2947": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Prudential Financial",
+    "type": ""
+  },
+  "2948": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Realty Income Corp",
+    "type": ""
+  },
+  "2949": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Simon Property Group",
+    "type": ""
+  },
+  "2950": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Public Storage",
+    "type": ""
+  },
+  "2951": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Albemarle Corporation",
+    "type": ""
+  },
+  "2952": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Crown Castle Inc",
+    "type": ""
+  },
+  "2953": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Iron Mountain Inc",
+    "type": ""
+  },
+  "2954": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Welltower Inc",
+    "type": ""
+  },
+  "2955": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Lennar Corp",
+    "type": ""
+  },
+  "2956": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Booz Allen Hamilton",
+    "type": ""
+  },
+  "2957": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Hecla Mining",
+    "type": ""
+  },
+  "2958": {
+    "display_name": "",
+    "is_open": null,
+    "name": "On Holding AG",
+    "type": ""
+  },
+  "2959": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Celsius Holdings",
+    "type": ""
+  },
+  "2960": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Monster Beverage",
+    "type": ""
+  },
+  "2961": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Constellation Brands",
+    "type": ""
+  },
+  "2962": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CSX Corporation",
+    "type": ""
+  },
+  "2963": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Norfolk Southern",
+    "type": ""
+  },
+  "2964": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Canadian Pacific Kansas City",
+    "type": ""
+  },
+  "2965": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Canadian National Railway",
+    "type": ""
+  },
+  "2966": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Old Dominion Freight Line",
+    "type": ""
+  },
+  "2967": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ZIM Integrated Shipping",
+    "type": ""
+  },
+  "2968": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Waste Management",
+    "type": ""
+  },
+  "2969": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Fair Isaac Corp",
+    "type": ""
+  },
+  "2970": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Duke Energy",
+    "type": ""
+  },
+  "2971": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Southern Company",
+    "type": ""
+  },
+  "2972": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Dominion Energy",
+    "type": ""
+  },
+  "2973": {
+    "display_name": "",
+    "is_open": null,
+    "name": "American Electric Power",
+    "type": ""
+  },
+  "2974": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Exelon Corp",
+    "type": ""
+  },
+  "2975": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Centrus Energy",
+    "type": ""
+  },
+  "2976": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Uranium Energy Corp",
+    "type": ""
+  },
+  "2977": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Expand Energy",
+    "type": ""
+  },
+  "2978": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PLDT Inc",
+    "type": ""
+  },
+  "2979": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Woodside Energy",
+    "type": ""
+  },
+  "2980": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Merck & Co. Inc.",
+    "type": ""
+  },
+  "2981": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Gold/BRL",
+    "type": ""
+  },
+  "2982": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Crude Oil Brent/BRL",
+    "type": ""
+  },
+  "2983": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Kospi200-L",
+    "type": ""
+  },
+  "2985": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Anthropic",
+    "type": ""
+  },
+  "2986": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Anthropic-op",
+    "type": ""
+  },
+  "2987": {
+    "display_name": "",
+    "is_open": null,
+    "name": "Skydance",
+    "type": ""
+  },
+  "2988": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SOLUSD-op",
+    "type": ""
+  },
+  "2989": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMD-op",
+    "type": ""
+  },
+  "299": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMAT:US",
+    "type": ""
+  },
+  "2990": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDCLP",
+    "type": ""
+  },
+  "2991": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDCOP",
+    "type": ""
+  },
+  "2992": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDIDR",
+    "type": ""
+  },
+  "2993": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDINR",
+    "type": ""
+  },
+  "2994": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDKRW",
+    "type": ""
+  },
+  "2995": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDPHP",
+    "type": ""
+  },
+  "2996": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDTWD",
+    "type": ""
+  },
+  "3": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPJPY",
+    "type": ""
+  },
+  "303": {
+    "display_name": "",
+    "is_open": null,
+    "name": "T:US",
+    "type": ""
+  },
+  "304": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ADSK:US",
+    "type": ""
+  },
+  "305": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ADP:US",
+    "type": ""
+  },
+  "308": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AVGO:US",
+    "type": ""
+  },
+  "31": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMAZON",
+    "type": ""
+  },
+  "313": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BAC:US",
+    "type": ""
+  },
+  "319": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BRK-B:US",
+    "type": ""
+  },
+  "32": {
+    "display_name": "",
+    "is_open": null,
+    "name": "APPLE",
+    "type": ""
+  },
+  "320": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BBY:US",
+    "type": ""
+  },
+  "322": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BLK:US",
+    "type": ""
+  },
+  "324": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BA:US",
+    "type": ""
+  },
+  "328": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BMY:US",
+    "type": ""
+  },
+  "33": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BAIDU",
+    "type": ""
+  },
+  "337": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CCL:US",
+    "type": ""
+  },
+  "338": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CAT:US",
+    "type": ""
+  },
+  "34": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CISCO",
+    "type": ""
+  },
+  "347": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SCHW:US",
+    "type": ""
+  },
+  "349": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CVX:US",
+    "type": ""
+  },
+  "35": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FACEBOOK",
+    "type": ""
+  },
+  "356": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CTAS:US",
+    "type": ""
+  },
+  "36": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GOOGLE",
+    "type": ""
+  },
+  "365": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CL:US",
+    "type": ""
+  },
+  "366": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CMCSA:US",
+    "type": ""
+  },
+  "37": {
+    "display_name": "",
+    "is_open": null,
+    "name": "INTEL",
+    "type": ""
+  },
+  "370": {
+    "display_name": "",
+    "is_open": null,
+    "name": "COP:US",
+    "type": ""
+  },
+  "371": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ED:US",
+    "type": ""
+  },
+  "374": {
+    "display_name": "",
+    "is_open": null,
+    "name": "COST:US",
+    "type": ""
+  },
+  "379": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CVS:US",
+    "type": ""
+  },
+  "38": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MSFT",
+    "type": ""
+  },
+  "380": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DHI:US",
+    "type": ""
+  },
+  "381": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DHR:US",
+    "type": ""
+  },
+  "382": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DRI:US",
+    "type": ""
+  },
+  "383": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DVA:US",
+    "type": ""
+  },
+  "384": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DE:US",
+    "type": ""
+  },
+  "386": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DAL:US",
+    "type": ""
+  },
+  "388": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DVN:US",
+    "type": ""
+  },
+  "390": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DLR:US",
+    "type": ""
+  },
+  "4": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURJPY",
+    "type": ""
+  },
+  "400": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DTE:US",
+    "type": ""
+  },
+  "405": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EMN:US",
+    "type": ""
+  },
+  "407": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EBAY:US",
+    "type": ""
+  },
+  "408": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ECL:US",
+    "type": ""
+  },
+  "409": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EIX:US",
+    "type": ""
+  },
+  "41": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AIG",
+    "type": ""
+  },
+  "413": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EMR:US",
+    "type": ""
+  },
+  "415": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ETR:US",
+    "type": ""
+  },
+  "417": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EQT:US",
+    "type": ""
+  },
+  "418": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EFX:US",
+    "type": ""
+  },
+  "420": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EQR:US",
+    "type": ""
+  },
+  "421": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ESS:US",
+    "type": ""
+  },
+  "426": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EXPD:US",
+    "type": ""
+  },
+  "428": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EXR:US",
+    "type": ""
+  },
+  "429": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XOM:US",
+    "type": ""
+  },
+  "430": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FFIV:US",
+    "type": ""
+  },
+  "432": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FAST:US",
+    "type": ""
+  },
+  "433": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FRT:US",
+    "type": ""
+  },
+  "434": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FDX:US",
+    "type": ""
+  },
+  "435": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FIS:US",
+    "type": ""
+  },
+  "436": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FITB:US",
+    "type": ""
+  },
+  "437": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FSLR:US",
+    "type": ""
+  },
+  "438": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FE:US",
+    "type": ""
+  },
+  "439": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FISV:US",
+    "type": ""
+  },
+  "441": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FLS:US",
+    "type": ""
+  },
+  "443": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FMC:US",
+    "type": ""
+  },
+  "446": {
+    "display_name": "",
+    "is_open": null,
+    "name": "F:US",
+    "type": ""
+  },
+  "448": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FBHS:US",
+    "type": ""
+  },
+  "45": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CITI",
+    "type": ""
+  },
+  "450": {
+    "display_name": "",
+    "is_open": null,
+    "name": "FCX:US",
+    "type": ""
+  },
+  "452": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GPS:US",
+    "type": ""
+  },
+  "46": {
+    "display_name": "",
+    "is_open": null,
+    "name": "COKE",
+    "type": ""
+  },
+  "460": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GILD:US",
+    "type": ""
+  },
+  "471": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HAS:US",
+    "type": ""
+  },
+  "479": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HD:US",
+    "type": ""
+  },
+  "48": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GE",
+    "type": ""
+  },
+  "49": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GM",
+    "type": ""
+  },
+  "491": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IBM:US",
+    "type": ""
+  },
+  "495": {
+    "display_name": "",
+    "is_open": null,
+    "name": "INTU:US",
+    "type": ""
+  },
+  "496": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ISRG:US",
+    "type": ""
+  },
+  "5": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPUSD",
+    "type": ""
+  },
+  "50": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GS",
+    "type": ""
+  },
+  "501": {
+    "display_name": "",
+    "is_open": null,
+    "name": "JNJ:US",
+    "type": ""
+  },
+  "51": {
+    "display_name": "",
+    "is_open": null,
+    "name": "JPM",
+    "type": ""
+  },
+  "513": {
+    "display_name": "",
+    "is_open": null,
+    "name": "KHC:US",
+    "type": ""
+  },
+  "518": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LRCX:US",
+    "type": ""
+  },
+  "52": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MCDON",
+    "type": ""
+  },
+  "524": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LLY:US",
+    "type": ""
+  },
+  "528": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LMT:US",
+    "type": ""
+  },
+  "53": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MORSTAN",
+    "type": ""
+  },
+  "530": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LOW:US",
+    "type": ""
+  },
+  "54": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NIKE",
+    "type": ""
+  },
+  "542": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MA:US",
+    "type": ""
+  },
+  "548": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MDT:US",
+    "type": ""
+  },
+  "553": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MU:US",
+    "type": ""
+  },
+  "557": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MDLZ:US",
+    "type": ""
+  },
+  "560": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MCO:US",
+    "type": ""
+  },
+  "569": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NFLX:US",
+    "type": ""
+  },
+  "575": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NEE:US",
+    "type": ""
+  },
+  "586": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NVDA:US",
+    "type": ""
+  },
+  "591": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ORCL:US",
+    "type": ""
+  },
+  "597": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PYPL:US",
+    "type": ""
+  },
+  "6": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDJPY",
+    "type": ""
+  },
+  "60": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SONYNK",
+    "type": ""
+  },
+  "600": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PEP:US",
+    "type": ""
+  },
+  "603": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PFE:US",
+    "type": ""
+  },
+  "605": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PM:US",
+    "type": ""
+  },
+  "617": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PG:US",
+    "type": ""
+  },
+  "619": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PLD:US",
+    "type": ""
+  },
+  "626": {
+    "display_name": "",
+    "is_open": null,
+    "name": "QCOM:US",
+    "type": ""
+  },
+  "628": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DGX:US",
+    "type": ""
+  },
+  "630": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RTN:US",
+    "type": ""
+  },
+  "633": {
+    "display_name": "",
+    "is_open": null,
+    "name": "REGN:US",
+    "type": ""
+  },
+  "642": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RCL:US",
+    "type": ""
+  },
+  "645": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CRM:US",
+    "type": ""
+  },
+  "647": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SLB:US",
+    "type": ""
+  },
+  "660": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LUV:US",
+    "type": ""
+  },
+  "666": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SBUX:US",
+    "type": ""
+  },
+  "670": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SYK:US",
+    "type": ""
+  },
+  "681": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TXN:US",
+    "type": ""
+  },
+  "689": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DIS:US",
+    "type": ""
+  },
+  "690": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TMO:US",
+    "type": ""
+  },
+  "693": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TJX:US",
+    "type": ""
+  },
+  "7": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDCAD",
+    "type": ""
+  },
+  "708": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UNP:US",
+    "type": ""
+  },
+  "709": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UAL:US",
+    "type": ""
+  },
+  "710": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UNH:US",
+    "type": ""
+  },
+  "711": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UPS:US",
+    "type": ""
+  },
+  "72": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDCHF",
+    "type": ""
+  },
+  "723": {
+    "display_name": "",
+    "is_open": null,
+    "name": "VZ:US",
+    "type": ""
+  },
+  "726": {
+    "display_name": "",
+    "is_open": null,
+    "name": "V:US",
+    "type": ""
+  },
+  "729": {
+    "display_name": "",
+    "is_open": null,
+    "name": "WMT:US",
+    "type": ""
+  },
+  "733": {
+    "display_name": "",
+    "is_open": null,
+    "name": "WFC:US",
+    "type": ""
+  },
+  "74": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XAUUSD",
+    "type": ""
+  },
+  "756": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SNAP",
+    "type": ""
+  },
+  "76": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURUSD-OTC",
+    "type": ""
+  },
+  "760": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AMD",
+    "type": ""
+  },
+  "761": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ALGN",
+    "type": ""
+  },
+  "77": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURGBP-OTC",
+    "type": ""
+  },
+  "775": {
+    "display_name": "",
+    "is_open": null,
+    "name": "IDXX",
+    "type": ""
+  },
+  "78": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDCHF-OTC",
+    "type": ""
+  },
+  "780": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NVS",
+    "type": ""
+  },
+  "781": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RMD",
+    "type": ""
+  },
+  "783": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SU",
+    "type": ""
+  },
+  "784": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TFX",
+    "type": ""
+  },
+  "785": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TMUS",
+    "type": ""
+  },
+  "786": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TM",
+    "type": ""
+  },
+  "79": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURJPY-OTC",
+    "type": ""
+  },
+  "796": {
+    "display_name": "",
+    "is_open": null,
+    "name": "QQQ",
+    "type": ""
+  },
+  "8": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NZDUSD",
+    "type": ""
+  },
+  "80": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NZDUSD-OTC",
+    "type": ""
+  },
+  "808": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SPY",
+    "type": ""
+  },
+  "809": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TQQQ",
+    "type": ""
+  },
+  "81": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPUSD-OTC",
+    "type": ""
+  },
+  "816": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BTCUSD",
+    "type": ""
+  },
+  "817": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XRPUSD",
+    "type": ""
+  },
+  "818": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ETHUSD",
+    "type": ""
+  },
+  "819": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LTCUSD",
+    "type": ""
+  },
+  "821": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DSHUSD",
+    "type": ""
+  },
+  "824": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BCHUSD",
+    "type": ""
+  },
+  "826": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ZECUSD",
+    "type": ""
+  },
+  "829": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ETCUSD",
+    "type": ""
+  },
+  "831": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ETHUSD-L",
+    "type": ""
+  },
+  "834": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LTCUSD-L",
+    "type": ""
+  },
+  "835": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DSHUSD-L",
+    "type": ""
+  },
+  "836": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BCHUSD-L",
+    "type": ""
+  },
+  "84": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPJPY-OTC",
+    "type": ""
+  },
+  "844": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ADAUSD",
+    "type": ""
+  },
+  "845": {
+    "display_name": "",
+    "is_open": null,
+    "name": "QTMUSD",
+    "type": ""
+  },
+  "85": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDJPY-OTC",
+    "type": ""
+  },
+  "858": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TRXUSD",
+    "type": ""
+  },
+  "86": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDCAD-OTC",
+    "type": ""
+  },
+  "864": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EOSUSD",
+    "type": ""
+  },
+  "866": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDPLN",
+    "type": ""
+  },
+  "867": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDBRL",
+    "type": ""
+  },
+  "868": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDZAR",
+    "type": ""
+  },
+  "87": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ALIBABA",
+    "type": ""
+  },
+  "886": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ETH/BTC",
+    "type": ""
+  },
+  "889": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DBX",
+    "type": ""
+  },
+  "89": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ITAUBANCO",
+    "type": ""
+  },
+  "891": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SPOT",
+    "type": ""
+  },
+  "892": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDSGD",
+    "type": ""
+  },
+  "893": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDHKD",
+    "type": ""
+  },
+  "894": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LLOYL-CHIX",
+    "type": ""
+  },
+  "895": {
+    "display_name": "",
+    "is_open": null,
+    "name": "VODL-CHIX",
+    "type": ""
+  },
+  "896": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BARCL-CHIX",
+    "type": ""
+  },
+  "897": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TSCOL-CHIX",
+    "type": ""
+  },
+  "898": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BPL-CHIX",
+    "type": ""
+  },
+  "899": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HSBAL-CHIX",
+    "type": ""
+  },
+  "900": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RBSL-CHIX",
+    "type": ""
+  },
+  "903": {
+    "display_name": "",
+    "is_open": null,
+    "name": "STANL-CHIX",
+    "type": ""
+  },
+  "904": {
+    "display_name": "",
+    "is_open": null,
+    "name": "RRL-CHIX",
+    "type": ""
+  },
+  "905": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MKSL-CHIX",
+    "type": ""
+  },
+  "906": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BATSL-CHIX",
+    "type": ""
+  },
+  "909": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EZJL-CHIX",
+    "type": ""
+  },
+  "910": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ADSD-CHIX",
+    "type": ""
+  },
+  "911": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ALVD-CHIX",
+    "type": ""
+  },
+  "912": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BAYND-CHIX",
+    "type": ""
+  },
+  "913": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BMWD-CHIX",
+    "type": ""
+  },
+  "914": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CBKD-CHIX",
+    "type": ""
+  },
+  "915": {
+    "display_name": "",
+    "is_open": null,
+    "name": "COND-CHIX",
+    "type": ""
+  },
+  "917": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DBKD-CHIX",
+    "type": ""
+  },
+  "918": {
+    "display_name": "",
+    "is_open": null,
+    "name": "LHAD-CHIX",
+    "type": ""
+  },
+  "919": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DPWD-CHIX",
+    "type": ""
+  },
+  "920": {
+    "display_name": "",
+    "is_open": null,
+    "name": "DTED-CHIX",
+    "type": ""
+  },
+  "921": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EOAND-CHIX",
+    "type": ""
+  },
+  "922": {
+    "display_name": "",
+    "is_open": null,
+    "name": "MRKD-CHIX",
+    "type": ""
+  },
+  "923": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SIED-CHIX",
+    "type": ""
+  },
+  "924": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TKAD-CHIX",
+    "type": ""
+  },
+  "925": {
+    "display_name": "",
+    "is_open": null,
+    "name": "VOW3D-CHIX",
+    "type": ""
+  },
+  "926": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ENELM-CHIX",
+    "type": ""
+  },
+  "927": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ENIM-CHIX",
+    "type": ""
+  },
+  "929": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PIRCM-CHIX",
+    "type": ""
+  },
+  "930": {
+    "display_name": "",
+    "is_open": null,
+    "name": "PSTM-CHIX",
+    "type": ""
+  },
+  "931": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TITM-CHIX",
+    "type": ""
+  },
+  "932": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UCGM-CHIX",
+    "type": ""
+  },
+  "937": {
+    "display_name": "",
+    "is_open": null,
+    "name": "SANE-CHIX",
+    "type": ""
+  },
+  "938": {
+    "display_name": "",
+    "is_open": null,
+    "name": "BBVAE-CHIX",
+    "type": ""
+  },
+  "939": {
+    "display_name": "",
+    "is_open": null,
+    "name": "TEFE-CHIX",
+    "type": ""
+  },
+  "940": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AIRP-CHIX",
+    "type": ""
+  },
+  "941": {
+    "display_name": "",
+    "is_open": null,
+    "name": "HEIOA-CHIX",
+    "type": ""
+  },
+  "942": {
+    "display_name": "",
+    "is_open": null,
+    "name": "ORP-CHIX",
+    "type": ""
+  },
+  "943": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDCHF",
+    "type": ""
+  },
+  "944": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDNZD",
+    "type": ""
+  },
+  "945": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CADJPY",
+    "type": ""
+  },
+  "946": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURCHF",
+    "type": ""
+  },
+  "947": {
+    "display_name": "",
+    "is_open": null,
+    "name": "GBPNZD",
+    "type": ""
+  },
+  "948": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NZDCAD",
+    "type": ""
+  },
+  "949": {
+    "display_name": "",
+    "is_open": null,
+    "name": "NZDJPY",
+    "type": ""
+  },
+  "950": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURSEK",
+    "type": ""
+  },
+  "951": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURNOK",
+    "type": ""
+  },
+  "952": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CHFSGD",
+    "type": ""
+  },
+  "954": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURHKD",
+    "type": ""
+  },
+  "955": {
+    "display_name": "",
+    "is_open": null,
+    "name": "EURSGD",
+    "type": ""
+  },
+  "957": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USDMXN",
+    "type": ""
+  },
+  "969": {
+    "display_name": "",
+    "is_open": null,
+    "name": "UKOUSD",
+    "type": ""
+  },
+  "970": {
+    "display_name": "",
+    "is_open": null,
+    "name": "XPTUSD",
+    "type": ""
+  },
+  "971": {
+    "display_name": "",
+    "is_open": null,
+    "name": "USOUSD",
+    "type": ""
+  },
+  "983": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDDKK",
+    "type": ""
+  },
+  "989": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDSGD",
+    "type": ""
+  },
+  "99": {
+    "display_name": "",
+    "is_open": null,
+    "name": "AUDUSD",
+    "type": ""
+  },
+  "998": {
+    "display_name": "",
+    "is_open": null,
+    "name": "CHFNOK",
+    "type": ""
+  }
 }

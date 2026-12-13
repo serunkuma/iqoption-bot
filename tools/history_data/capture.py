@@ -1,14 +1,12 @@
-"""Frame capture server for reverse engineering.
+"""Receive WebSocket frames from the Chrome extension while you scroll.
 
-The Chrome extension forwards every WebSocket frame — in both directions — to
-this server, which appends them to a JSONL session file. Markers delimit one UI
-action, so the review step can isolate the frames that an action actually caused.
-
-Capture is evidence gathering only. Nothing here sends a frame to the broker.
+The extension forwards every frame in both directions to a local socket. This
+module appends them to a JSONL session file that :mod:`harvest` later parses.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass, field
@@ -23,12 +21,17 @@ LOGGER = logging.getLogger("iqoption_bot.history_data.capture")
 DEFAULT_CAPTURE_HOST = "127.0.0.1"
 DEFAULT_CAPTURE_PORT = 8766
 CAPTURE_SOURCE = "IQ_CAPTURE"
-MARKER_SOURCE = "IQ_MARK"
+
+#: Frame names that carry history bars.
+CANDLE_FRAME = "candles"
 
 
 def new_session_id() -> str:
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    return stamp
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+
+
+def _now_ms() -> int:
+    return int(datetime.now(timezone.utc).timestamp() * 1000)
 
 
 @dataclass
@@ -38,7 +41,7 @@ class CaptureWriter:
     root: Path
     session_id: str
     frames: int = 0
-    markers: int = 0
+    candles: int = 0
     _path: Path = field(init=False, repr=False)
     _handle: Any = field(default=None, init=False, repr=False)
 
@@ -48,13 +51,7 @@ class CaptureWriter:
         directory.mkdir(parents=True, exist_ok=True)
         self._path = directory / "frames.jsonl"
         self._handle = self._path.open("a", encoding="utf-8", newline="\n")
-        self._write(
-            {
-                "kind": "session_start",
-                "t": _now_ms(),
-                "session": self.session_id,
-            }
-        )
+        self._write({"kind": "session_start", "t": _now_ms(), "session": self.session_id})
 
     @property
     def path(self) -> Path:
@@ -68,21 +65,21 @@ class CaptureWriter:
         payload = envelope.get("payload")
         if not isinstance(payload, str):
             return
-        line = {
-            "kind": "frame",
-            "t_recv": _now_ms(),
-            "t_browser": envelope.get("t"),
-            "direction": envelope.get("direction", "?"),
-            "bytes": len(payload),
-            "name": _frame_name(payload),
-            "payload": payload,
-        }
-        self._write(line)
+        name = _frame_name(payload)
+        self._write(
+            {
+                "kind": "frame",
+                "t_recv": _now_ms(),
+                "t_browser": envelope.get("t"),
+                "direction": envelope.get("direction", "?"),
+                "bytes": len(payload),
+                "name": name,
+                "payload": payload,
+            }
+        )
         self.frames += 1
-
-    def write_marker(self, label: str) -> None:
-        self._write({"kind": "marker", "t": _now_ms(), "label": label})
-        self.markers += 1
+        if name == CANDLE_FRAME:
+            self.candles += 1
 
     def close(self) -> None:
         if self._handle is not None:
@@ -98,10 +95,6 @@ class CaptureWriter:
         self._handle.flush()
 
 
-def _now_ms() -> int:
-    return int(datetime.now(timezone.utc).timestamp() * 1000)
-
-
 def _frame_name(payload: str) -> Optional[str]:
     try:
         data = json.loads(payload)
@@ -110,9 +103,7 @@ def _frame_name(payload: str) -> Optional[str]:
     if not isinstance(data, dict):
         return None
     name = data.get("name")
-    if isinstance(name, str):
-        return name
-    return None
+    return name if isinstance(name, str) else None
 
 
 async def serve_capture(
@@ -120,9 +111,9 @@ async def serve_capture(
     port: int,
     writer: CaptureWriter,
     *,
-    stop: Optional[Any] = None,
+    stop: Optional[asyncio.Event] = None,
 ) -> None:
-    """Accept extension frames and the ``mark`` command until stopped."""
+    """Accept extension frames until stopped."""
 
     async def handler(websocket: Any) -> None:
         async for raw in websocket:
@@ -130,14 +121,7 @@ async def serve_capture(
                 envelope = json.loads(raw)
             except (json.JSONDecodeError, TypeError):
                 continue
-            if not isinstance(envelope, dict):
-                continue
-            source = envelope.get("source")
-            if source == MARKER_SOURCE:
-                label = str(envelope.get("label", "")).strip() or "mark"
-                writer.write_marker(label)
-                LOGGER.info("[MARK] %s (frames=%d)", label, writer.frames)
-            elif source == CAPTURE_SOURCE:
+            if isinstance(envelope, dict) and envelope.get("source") == CAPTURE_SOURCE:
                 writer.write_frame(envelope)
 
     async with websockets.serve(
@@ -149,18 +133,9 @@ async def serve_capture(
         max_size=8 * 1024 * 1024,
     ):
         LOGGER.info(
-            "Listening for extension frames on ws://%s:%d (session=%s)",
-            host,
-            port,
-            writer.session_id,
+            "Listening on ws://%s:%d (session=%s)", host, port, writer.session_id
         )
         if stop is None:
-            await _forever()
+            await asyncio.Future()
         else:
             await stop.wait()
-
-
-async def _forever() -> None:
-    import asyncio
-
-    await asyncio.Future()

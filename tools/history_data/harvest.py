@@ -1,0 +1,353 @@
+"""Turn a captured scroll session into candles and derived ticks.
+
+The page requests history itself when you scroll. This module pairs each
+``get-candles`` request with its response by ``request_id`` (the broker echoes
+it), reads the bar size from the request, and stores the result.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable, Mapping, Optional
+
+from .catalogue import find_catalogues, select_catalogue
+from .models import Candle, HarvestReport, derive_ticks
+from .storage import (
+    candles_path,
+    derived_path,
+    write_candles,
+    write_derived,
+)
+
+#: Request frame names that ask the broker for bars.
+HISTORY_REQUESTS = ("get-candles", "get-first-candles")
+
+DEFAULT_SYMBOL = "BCHUSD_otc"
+
+
+@dataclass
+class _Request:
+    active_id: str
+    size: Optional[int]
+
+
+@dataclass
+class _Parsed:
+    frames: int = 0
+    requests: int = 0
+    responses: int = 0
+    candles: dict[tuple[str, int], list[Candle]] = field(default_factory=dict)
+    records: list[Mapping[str, Any]] = field(default_factory=list)
+
+
+def _read_records(path: Path) -> list[Mapping[str, Any]]:
+    records: list[Mapping[str, Any]] = []
+    with Path(path).open("r", encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(record, dict):
+                records.append(record)
+    return records
+
+
+def _parse_frame(record: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    payload = record.get("payload")
+    if not isinstance(payload, str):
+        return None
+    try:
+        data = json.loads(payload)
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _request_meta(data: Mapping[str, Any]) -> Optional[_Request]:
+    message = data.get("msg")
+    if not isinstance(message, Mapping):
+        return None
+    name = str(message.get("name", ""))
+    if name not in HISTORY_REQUESTS:
+        return None
+    body = message.get("body")
+    if not isinstance(body, Mapping):
+        return None
+    active_id = body.get("active_id")
+    if active_id is None:
+        return None
+    raw_size = body.get("size")
+    try:
+        size = int(raw_size) if raw_size is not None else None
+    except (TypeError, ValueError):
+        size = None
+    return _Request(active_id=str(active_id), size=size)
+
+
+def _candle_from(raw: Mapping[str, Any], *, active_id: str, size: int) -> Optional[Candle]:
+    try:
+        start = int(raw["from"])
+        end = int(raw["to"])
+        return Candle(
+            asset=active_id,
+            size=size,
+            start=start,
+            end=end,
+            open=float(raw["open"]),
+            high=float(raw["max"]),
+            low=float(raw["min"]),
+            close=float(raw["close"]),
+            volume=float(raw.get("volume") or 0.0),
+            candle_id=str(raw.get("id")) if raw.get("id") is not None else None,
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def parse_capture(path: Path | str, *, now: Optional[int] = None) -> _Parsed:
+    """Extract every completed candle from a capture session."""
+
+    current = int(now if now is not None else time.time())
+    parsed = _Parsed(records=_read_records(path))
+    pending: dict[str, _Request] = {}
+
+    for record in parsed.records:
+        if record.get("kind") != "frame":
+            continue
+        parsed.frames += 1
+        data = _parse_frame(record)
+        if data is None:
+            continue
+        direction = record.get("direction")
+
+        if direction == "out":
+            meta = _request_meta(data)
+            if meta is not None:
+                request_id = data.get("request_id")
+                if request_id is not None:
+                    pending[str(request_id)] = meta
+                parsed.requests += 1
+            continue
+
+        if direction != "in" or data.get("name") != "candles":
+            continue
+        request_id = data.get("request_id")
+        meta = pending.get(str(request_id)) if request_id is not None else None
+        if meta is None:
+            continue
+        message = data.get("msg")
+        raw_candles = message.get("candles") if isinstance(message, Mapping) else None
+        if not isinstance(raw_candles, list) or not raw_candles:
+            continue
+
+        parsed.responses += 1
+        for raw in raw_candles:
+            if not isinstance(raw, Mapping):
+                continue
+            size = meta.size
+            if size is None:
+                try:
+                    size = int(raw["to"]) - int(raw["from"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+            if size <= 0:
+                continue
+            candle = _candle_from(raw, active_id=meta.active_id, size=size)
+            if candle is None:
+                continue
+            if candle.end > current:
+                # The forming bar is incomplete; never store it.
+                continue
+            parsed.candles.setdefault((meta.active_id, size), []).append(candle)
+
+    return parsed
+
+
+def resolve_names(
+    records: Iterable[Mapping[str, Any]],
+    symbol: str,
+) -> tuple[dict[str, str], int]:
+    """Map ``active_id`` → name from the capture's catalogues.
+
+    Returns ``(name_by_id, registry_entries)``.
+    """
+
+    catalogues = find_catalogues(records)
+    if not catalogues:
+        return {}, 0
+
+    selection = select_catalogue(catalogues, symbol)
+    name_by_id: dict[str, str] = {}
+    families = {selection.chosen.family}
+    for catalogue in catalogues:
+        if catalogue.family in families:
+            for entry in catalogue.entries:
+                name_by_id.setdefault(entry.active_id, entry.name)
+    for catalogue in catalogues:
+        if catalogue.family in families:
+            continue
+        for entry in catalogue.entries:
+            name_by_id.setdefault(entry.active_id, entry.name)
+    return name_by_id, len(selection.registry)
+
+
+def _validate_rollup(candles: dict[tuple[str, int], list[Candle]]) -> Optional[str]:
+    """Compare 12 × 5s aggregated bars against the broker's own 60s bars."""
+
+    assets = {asset for asset, _size in candles}
+    notes: list[str] = []
+    for asset in sorted(assets):
+        fine = candles.get((asset, 5))
+        coarse = candles.get((asset, 60))
+        if not fine or not coarse:
+            continue
+        buckets: dict[int, list[Candle]] = {}
+        for candle in fine:
+            buckets.setdefault(candle.start - candle.start % 60, []).append(candle)
+        reference = {candle.start: candle for candle in coarse}
+        matched = 0
+        compared = 0
+        for bucket, bars in buckets.items():
+            target = reference.get(bucket)
+            if target is None or len(bars) != 12:
+                continue
+            bars.sort(key=lambda candle: candle.start)
+            compared += 1
+            if (
+                abs(bars[0].open - target.open) < 1e-9
+                and abs(max(bar.high for bar in bars) - target.high) < 1e-9
+                and abs(min(bar.low for bar in bars) - target.low) < 1e-9
+                and abs(bars[-1].close - target.close) < 1e-9
+            ):
+                matched += 1
+        if compared:
+            notes.append(f"{asset} 5s->60s {matched}/{compared} exact")
+    return "; ".join(notes) if notes else None
+
+
+def harvest_session(
+    path: Path | str,
+    root: Path | str,
+    *,
+    symbol: str = DEFAULT_SYMBOL,
+    derive: bool = True,
+    validate: bool = True,
+    window: Optional[tuple[int, int]] = None,
+    now: Optional[int] = None,
+) -> HarvestReport:
+    """Parse a capture, write candles, and derive ticks.
+
+    ``window`` filters which bars are stored. It is additive: bars already on
+    disk are never removed.
+    """
+
+    path = Path(path)
+    report = HarvestReport(session=path.parent.name)
+    if window is not None:
+        report.window_start, report.window_end = window
+    parsed = parse_capture(path, now=now)
+    report.frames = parsed.frames
+    report.requests = parsed.requests
+    report.responses = parsed.responses
+
+    if not parsed.candles:
+        if parsed.requests == 0:
+            report.warnings.append(
+                "no history requests were captured. Set the chart timeframe and "
+                "scroll left while harvest is listening, then press Ctrl+C."
+            )
+        else:
+            report.warnings.append(
+                f"{parsed.requests} history requests but no completed candles. "
+                "Wait for the chart to finish loading before pressing Ctrl+C."
+            )
+        return report
+
+    name_by_id, registry_entries = resolve_names(parsed.records, symbol)
+    report.registry_entries = registry_entries
+
+    grouped: dict[tuple[str, int], list[Candle]] = {}
+    for (active_id, size), candles in parsed.candles.items():
+        asset = name_by_id.get(active_id, f"asset_{active_id}")
+        renamed = [
+            Candle(
+                asset=asset,
+                size=candle.size,
+                start=candle.start,
+                end=candle.end,
+                open=candle.open,
+                high=candle.high,
+                low=candle.low,
+                close=candle.close,
+                volume=candle.volume,
+                candle_id=candle.candle_id,
+                provenance=candle.provenance,
+            )
+            for candle in candles
+            if window is None or window[0] <= candle.start < window[1]
+        ]
+        if renamed:
+            grouped.setdefault((asset, size), []).extend(renamed)
+
+    if not grouped:
+        report.warnings.append(
+            "no bars fell inside the requested window; scroll further back or "
+            "widen --from/--to"
+        )
+        return report
+
+    # Overlapping scroll windows repeat the same bars; keep one per (start, size).
+    for key, candles in list(grouped.items()):
+        unique = {(candle.start, candle.size): candle for candle in candles}
+        grouped[key] = list(unique.values())
+
+    for (asset, size), candles in sorted(grouped.items()):
+        target = candles_path(root, asset, size)
+        written, _stored_total = write_candles(target, candles)
+        report.written.append(str(written))
+        first = min(candle.start for candle in candles)
+        last = max(candle.start for candle in candles)
+        # Count is what this run stored; `status` reports the file total.
+        report.assets.setdefault(asset, {})[size] = (len(candles), first, last)
+        report.candles += len(candles)
+
+    if derive:
+        for asset in sorted({asset for asset, _size in grouped}):
+            ticks = [
+                tick
+                for (group_asset, _size), candles in grouped.items()
+                if group_asset == asset
+                for candle in candles
+                for tick in derive_ticks(candle)
+            ]
+            target = derived_path(root, asset)
+            written, total = write_derived(target, ticks)
+            report.derived += len(ticks)
+            report.written.append(f"{written} ({total} rows)")
+
+    if validate:
+        report.validation = _validate_rollup(grouped)
+
+    if grouped:
+        starts = [
+            candle.start for candles in grouped.values() for candle in candles
+        ]
+        report.captured_first = min(starts)
+        report.captured_last = max(starts)
+        if (
+            report.window_start is not None
+            and report.captured_first > report.window_start + 60
+        ):
+            report.warnings.append(
+                "the chart did not scroll back to the requested start; "
+                "the oldest bar is later than --from"
+            )
+
+    return report

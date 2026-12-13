@@ -16,8 +16,8 @@ Status: Current
 | `runner.py check` | Validate settings, calibration, and the event package | nothing |
 | `runner.py asset-discover` | Print observed `active_id` identities | nothing |
 | `runner.py replay` | Feed a JSONL tick fixture through the paper runtime | isolated `--data-root` |
-| `tools history_data record` | Capture live ticks to CSV | `data/history/` |
-| `tools history_data status` | Summarise captured data | nothing |
+| `tools history_data harvest` | Collect broker history by scrolling | `data/history/assets/` |
+| `tools history_data status` | Summarise stored candles and derived ticks | nothing |
 
 Global flags:
 

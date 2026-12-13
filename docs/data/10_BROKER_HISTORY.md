@@ -1,186 +1,133 @@
 # Broker History
 
-Status: Planning
+Status: Current
 
-> How IQ Option broker history is fetched, verified, and stored. **Nothing here is a confirmed protocol fact yet** — the frame shapes are discovered by the probe and pinned as fixtures before any client code depends on them.
-
----
-
-## What History Is For
-
-| Use | Allowed |
-|---|---|
-| Reference candles for charts and verification | yes |
-| Gap filling around receiver downtime | yes |
-| Entry-timing and pacing checks | yes |
-| Backfilling **ticks** for training | **no** — assume unavailable until proven |
-| Warming the live signal lane | **no** — warmup is live only |
-
-History is supplementary context. The training corpus is the live tick stream. See [IQ Model Ownership](../system/20_IQ_MODEL_OWNERSHIP.md).
+> How past candles are collected: scroll the chart, and the page's own history requests become the data.
 
 ---
 
-## Discovery First
+## Why scrolling works
 
-Every plausible protocol detail here is a trap. The probe must answer:
+The chart fetches history itself. Each drag left sends a `get-candles` request and the broker answers with bars. We do not have to invent a request — we record the ones the page already makes.
 
-| Question | Why it matters |
-|---|---|
-| Which frame carries history, and which `version`? | A wrong version is silently ignored |
-| Are timestamps seconds or milliseconds? | A 1000× error corrupts every bar |
-| Does the response echo a request id? | If not, correlation must be FIFO per `(name, active_id)` |
-| What are `count`, `to`, and `size` semantics? | Wrong pagination duplicates or skips bars |
-| Is `to` inclusive of the forming bar? | The forming bar must be dropped |
-| Max `count` per request, and max lookback? | Determines chunk size and coverage |
-| What does the "too old" error look like? | Distinguishes empty history from a refusal |
-| Must the asset be subscribed first? | A very common first-attempt failure |
-| Does tick history return ticks or tick-buckets? | Changes the normalizer entirely |
-| Does a direct socket evict the browser session? | Decides the default transport |
+```text
+you scroll
+  → page sends:  {"name":"sendMessage","request_id":"84",
+                  "msg":{"name":"get-candles","body":{"active_id":2148,"size":5,...}}}
+  → broker replies: {"request_id":"84","name":"candles",
+                     "msg":{"candles":[{"from":...,"open":...,...}]}}
+  → harvest pairs them by request_id and stores the bars
+```
 
-Until these are answered, no client method is written.
+The response echoes `request_id`, so pairing is exact — no guessing, no ordering assumptions.
 
 ---
 
-## How Discovery Runs
-
-Two paths, used together:
-
-| Path | What it gives |
-|---|---|
-| **Extension capture** (`inject.js` → `listen`) | Every frame, both directions, from `document_start` |
-| **Selenium + CDP** (later) | Annotated cross-check tied to network metadata |
-
-Selenium's CDP passthrough can only *call* commands; `Network.webSocketFrameSent` and `FrameReceived` are **events**, so they need a raw CDP socket. The extension gives the same evidence with less machinery, which is why it goes first.
-
-### Operator session
+## The session
 
 ```powershell
-# 1. record every frame the page sends and receives
-.\.venv\Scripts\python.exe -m tools history_data listen
-
-# 2. one action at a time, marked before you act
-.\.venv\Scripts\python.exe -m tools history_data mark page_load
-.\.venv\Scripts\python.exe -m tools history_data mark scroll_1
-.\.venv\Scripts\python.exe -m tools history_data mark scroll_2
-
-# 3. Ctrl+C, then find the history request
-.\.venv\Scripts\python.exe -m tools history_data review --write
+.\.venv\Scripts\python.exe -m tools history_data harvest
 ```
 
-**Scrolling the chart backwards *is* the discovery method.** Each drag makes the page send its own history request; the capture records the request and the bars that come back. Scroll two or three times — enough to see how `to` / `count` change between requests, not the whole history.
-
-| Before a marker | After a marker |
+| Step | What happens |
 |---|---|
-| page loaded | nothing until the next mark |
-| asset switched | |
-| chart dragged left once | |
+| 1 | listener starts on `ws://127.0.0.1:8766` |
+| 2 | you set the timeframe and scroll left |
+| 3 | a counter shows frames and candle responses arriving |
+| 4 | `Ctrl+C` |
+| 5 | bars are paired, named, stored, and derived into ticks |
 
-Markers are what make the diff readable. Without them a capture is unlabelled noise.
+Nothing else to run.
 
 ---
 
-## Probe Outputs
+## What the wire gives
 
-| Output | Content |
+| Field | Note |
 |---|---|
-| `data/capture/{session}/frames.jsonl` | every frame, direction, browser and receive timestamps |
-| `data/capture/{session}/review.md` | window table, scored history candidates, sample bodies |
-| `tests/fixtures/iq_frames/history/*.jsonl` | scrubbed, pinned samples |
-| `tests/fixtures/iq_frames/history/MANIFEST.json` | sha256 per fixture |
+| `from`, `to` | UTC epoch seconds |
+| `open`, `close`, `min`, `max` | `min`/`max` are low/high |
+| `id` | broker bar id |
+| `volume` | **always `0`** — measured across 5 283 history bars and 404 live frames |
+| `size` | from the request body, e.g. `5` or `60` |
 
-Captures stay in gitignored `data/capture/`; only scrubbed frames become fixtures. Credentials are replaced with `<ssid>` before pinning.
-
-`review` scores outgoing frames without assuming the protocol: it unwraps the broker's `sendMessage` envelope, looks for a body containing `active_id` plus any of `to` / `count` / `size` / `from`, and lists the incoming frame names seen in the same window.
-
-### Direct probe
-
-`history_data probe` connects straight to the broker with the local `ssid` and prints the handshake. It exists to answer two questions before client code is written: is the token valid, and what do the initial payloads look like.
-
-It also settles a known unknown: whether a second authenticated socket evicts the browser session. If it does, the extension transport becomes the default and the direct path is limited to offline work.
+The forming bar (`to` in the future) is dropped: it is incomplete.
 
 ---
 
-## Confirmed Facts
+## Timeframe trade-off
 
-_None yet. Populate only from captured fixtures._
+| Timeframe | Span per scroll | Use |
+|---|---|---|
+| 5s | days | detailed structure, derived ticks, path-length features |
+| 1m | weeks | deeper history, and the reference for validating the 5s rollup |
 
-| Fact | Fixture |
-|---|---|
-| — | — |
+Capture both when you want depth and detail: they are stored as `candles-5s.csv` and `candles-60s.csv` for the same asset.
 
 ---
 
-## Client Behaviour
+## Validation
 
-The fetch layer is implemented; only the wire frame is pending.
+When a capture contains both 5s and 60s bars for the same asset, harvest aggregates 12 × 5s and compares against the broker's own 60s bar:
+
+```text
+validate : BCHUSD-OTC 5s->60s 12/12 exact
+```
+
+A mismatch means the bars are misaligned or the expansion is wrong — find out before training on it.
+
+---
+
+## Time windows
+
+`harvest` accepts a window so you can keep only the period you care about.
 
 ```powershell
-history_data fetch --days 30 --weekdays mon-fri --time-window 07:00-18:00
-history_data fetch --start 2026-12-01 --end 2026-12-08 --resume --merge
-history_data fetch --days 7 --dry-run
-history_data probe --days 1,7,30
+history_data harvest --from friday-close          # the weekend gap to now
+history_data harvest --from yesterday
+history_data harvest --last 12h
+history_data harvest --from 2026-12-01 --to 2026-12-08
 ```
 
-| Concern | Behaviour |
+| Name | Resolves to (UTC) |
 |---|---|
-| Range | `--start/--end`, `--hours`, or `--days`; `--end` clamps to now; `--max-days` guards runaway ranges |
-| Session filter | `--weekdays` and `--time-window` (UTC) skip chunks outside the window and drop rows inside it |
-| Paging | walks backward from `end` until the anchor passes `start`; stops on empty, on refusal, or at `--max-pages` |
-| Throttling | `--pace-seconds` between pages, `--timeout` per page |
-| Resume | `checkpoint.json` records `last_successful_anchor`, so a re-run is a no-op for covered time |
-| Dedupe | by `(timestamp, price)` |
-| Failure | a page error is recorded and the range is marked `partial`; nothing is invented |
-| Output | one CSV per range, plus a session manifest and a checkpoint |
+| `now`, `today`, `yesterday` | that instant or day start |
+| `monday` … `sunday` | 00:00 of the most recent such day |
+| `friday-close` | most recent Friday 22:00 |
+| `weekend` | most recent Saturday 00:00 |
+| `asia`, `london`, `newyork` | session start (00:00, 07:00, 13:00) |
+| `12h`, `2d` | duration before now |
 
-### One open dependency
+`--from <window>` takes its start; `--to <window>` takes its end. The end defaults to now, and a future end is clamped.
 
-`fetch` and `probe` require the broker's history request frame, which is not discovered yet. They fail closed with an explanatory message rather than inventing a frame. `--dry-run` works regardless.
+The report always prints the window in UTC **and** local time plus the coverage achieved, so a short scrollback is visible rather than assumed.
 
-The pagination contract is deliberately narrow so the wire adapter is small:
-
-```python
-async def page(asset, *, end_ts, page_index, page_size) -> tuple[list[Tick], bool]
+```text
+window   : 2026-12-12 00:00:00 -> 2026-12-13 09:12:30 UTC
+           2026-12-12 03:00:00 -> 2026-12-13 12:12:30 local
+requested: 33h 12m
+captured : 59% of the requested window
 ```
 
-Everything above it — ranges, filters, pacing, checkpointing, dedupe, merge, split — is implemented and tested against a fake source.
+Filtering is additive: bars already stored are never removed.
 
 ---
 
-## Provenance
+## Limits
 
-Every row carries provenance.
-
-| Value | Meaning |
-|---|---|
-| `live` | Derived from IQ-collected ticks |
-| `broker_seed` | Retrieved from broker history |
-
-Rules:
-
-1. `broker_seed` never counts as `live` for warmup or readiness.
-2. A candle derived from `broker_seed` must not masquerade as a tick profile.
-3. Datasets keep the field; artifacts record the mix they were trained on.
-
----
-
-## Why Ticks Cannot Be Backfilled
-
-Broker history is expected to serve candles, possibly a shallow tick window. The live tick stream exists only while the receiver runs. Therefore:
-
-- Every day without collection is lost training data.
-- The dataset store is a prerequisite for the first IQ-trained artifact.
-- History makes the charts complete; it does not make the dataset complete.
+- **Depth is whatever the platform serves.** The report shows the oldest bar reached; scroll further or switch timeframe for more.
+- **No ticks.** History is bars. Tick density cannot be recovered from it.
+- **No volume.** The field exists and is always zero.
+- **Overlapping windows repeat bars.** Harvest dedupes by `(start, size)`, so re-scrolling is harmless.
 
 ---
 
 ## Related Documentation
 
 - [Dataset Store](11_DATASET_STORE.md)
-- [IQ Option API](../system/19_IQ_OPTION_API.md)
-- [IQ Model Ownership](../system/20_IQ_MODEL_OWNERSHIP.md)
 - [Asset Identities](02_ASSET_IDENTITIES.md)
-- [Active Build Plan](../planning/active-build-plan.md)
+- [Tools](../../tools/README.md)
 
 ---
 
-*Last updated: 2026-12-12*
+*Last updated: 2026-12-13*

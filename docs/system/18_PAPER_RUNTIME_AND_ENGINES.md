@@ -140,7 +140,7 @@ Run-scoped tick journals are **not** a training dataset; see the [Dataset Store]
 Required:
 
 - `asset.active_id` — discover and pin before running.
-- `asset.pocket_asset` — currently `BTCUSD_otc`.
+- `asset.symbol` — currently `BCHUSD_otc` (broker name `BCHUSD-OTC`, active_id `2148`).
 - `signal.calibration_path` — the overlay.
 - `execution.stake`, `execution.payout`, one open trade.
 - receiver host/port and storage roots.

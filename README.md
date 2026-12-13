@@ -13,7 +13,7 @@ Four layers:
 | **Tick ingress** | Chrome extension → `components/receiver.py` → `runner.py` | unique to this repository |
 | **Data Engine** | Ticks → candles, tick profiles, market snapshot | concept borrowed, code vendored in `pocket_core/` |
 | **Signal Engine** | Snapshot → candidate events | concept borrowed, code vendored in `pocket_core/` |
-| **Execution Engine** | Paper settlement now; Blitz broker orders via `iqoption_api/` next | unique to this repository |
+| **Execution Engine** | Paper settlement today; Blitz broker orders are a later target | unique to this repository |
 
 IQ trains **its own models on its own data**. No Pocket-trained artifact is imported.
 
@@ -22,20 +22,26 @@ IQ trains **its own models on its own data**. No Pocket-trained artifact is impo
 
 ## Data Collection (Active)
 
-Paper trading is on hold until an IQ-trained artifact exists. Tick capture runs through the data-history tool.
+History is collected on demand by scrolling the chart. No background process.
 
 ```powershell
-# Discover the IQ active_id once, then pin it in settings.json
-.\.venv\Scripts\python.exe runner.py asset-discover
+# 1. set the chart timeframe, then run this and scroll left
+.\.venv\Scripts\python.exe -m tools history_data harvest
 
-# Capture live ticks to data/history/{asset}/{date}/part-NNNN.csv
-.\.venv\Scripts\python.exe -m tools history_data record
+# 2. press Ctrl+C when you have gone far enough — it parses and stores everything
 
-# Rows, span, parts, asset totals
+# 3. check what you have
 .\.venv\Scripts\python.exe -m tools history_data status
 ```
 
-Only one process may own receiver port `8765` at a time. See [Dataset Store](docs/data/11_DATASET_STORE.md) and [Tools](tools/README.md).
+Output lands in `data/history/assets/{asset}/`:
+
+```text
+candles-5s.csv          broker_seed      OHLC as the broker reported it
+derived-ticks.csv       candle_derived   4 points per bar (ohlc4-v1)
+```
+
+See [Dataset Store](docs/data/11_DATASET_STORE.md) and [Tools](tools/README.md).
 
 ## Paper Lane (On Hold)
 
@@ -91,8 +97,8 @@ IQ Option Traderoom
 Planned:
 
 ```text
-broker history  -> iqoption_api/ -> dataset store -> IQ-owned models
-signal          -> iqoption_api/ -> Blitz order (demo first)
+chart history  -> history_data harvest -> candles + derived ticks -> IQ-owned models
+signal         -> (future) broker order  -> Blitz (demo first)
 ```
 
 ## Repository Layout
@@ -103,11 +109,11 @@ iqoption-bot/
 ├── settings.json           # Asset, signal, receiver, execution, storage
 ├── config/                 # Event calibration overlay
 ├── pocket_core/            # Vendored Data + Signal engine (generated; do not edit)
-├── iqoption_api/           # Planned: broker history + trade execution
-├── engines/   # Market, signal, execution, risk, storage, telemetry
+├── engines/                # Market, signal, execution, risk, storage, telemetry
 ├── components/receiver.py  # Tick-feed boundary
 ├── chrome-extension/       # MV3 capture extension
-├── tools/                  # Docs checker, hook installer, vendored-engine sync
+├── tools/                  # history_data (harvest, status) + repo maintenance
+├── data/                   # Local artifacts (gitignored)
 ├── tests/                  # Focused unittest coverage
 └── docs/                   # Start at docs/00_ORIENTATION.md
 ```
@@ -116,7 +122,8 @@ iqoption-bot/
 
 - No broker order execution; no demo or live order path.
 - No kill switch, and no complete risk manager.
-- No IQ-trained model artifact; no dataset store yet.
+- No IQ-trained model artifact yet.
+- No dataset export or training pipeline yet.
 - No broker history client yet.
 - Single instrument only.
 - No evidence of positive expected value after payout.

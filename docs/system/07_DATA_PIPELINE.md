@@ -2,7 +2,7 @@
 
 Status: Current
 
-> Two pipelines share one tick contract: the live lane that settles paper trades now, and the dataset lane that will feed IQ-owned models. They start at the same place and diverge after normalization.
+> The history pipeline is the active path: scroll the chart, harvest bars, derive ticks. The live paper lane still exists and is on hold.
 
 ---
 
@@ -24,14 +24,19 @@ Rejection reasons are counted, not raised: `active_id_not_configured`, `other_ac
 
 ---
 
-## Capture Pipeline (runnable)
+## History Pipeline (runnable)
 
 ```text
-extension -> receiver -> TickRecorder -> DatasetWriter
-                                      -> data/history/{asset}/{date}/part-NNNN.csv
+IQ Option chart (you scroll)
+  -> extension forwards every frame to ws://127.0.0.1:8766
+  -> data/capture/{session}/frames.jsonl
+  -> history_data harvest: pair request_id -> active_id + size
+  -> data/history/assets/{asset}/candles-{size}s.csv      (broker_seed)
+  -> derive ticks (ohlc4-v1)
+  -> data/history/assets/{asset}/derived-ticks.csv        (candle_derived)
 ```
 
-Run it with `python -m tools history_data record`. The recorder is a receiver sink: it normalizes with the same `normalize_tick` the live lane uses, so capture and trading cannot disagree about what a tick is. It evaluates no signals and opens no trades.
+Run it with `python -m tools history_data harvest`. Nothing is sent to the broker: the page's own `get-candles` requests are recorded and parsed.
 
 See [Dataset Store](../data/11_DATASET_STORE.md).
 
@@ -45,25 +50,25 @@ data/history + candidate ledger
 
 ---
 
-## Broker History (planned)
+## Broker History (runnable)
 
 ```text
-iqoption_api/history -> dedupe -> data/broker_history/{asset}/{size}.parquet
-                            provenance = broker_seed
+chart scroll -> capture -> harvest -> data/history/assets/{asset}/candles-{size}s.csv
+                                                   derived-ticks.csv
 ```
 
-History never becomes `live` and never warms the signal lane. See [Broker History](../data/10_BROKER_HISTORY.md).
+Every row carries provenance: `broker_seed` for bars, `candle_derived` for reconstructed ticks. See [Broker History](../data/10_BROKER_HISTORY.md).
 
 ---
 
 ## Invariants
 
-1. **One timestamp.** Event time is `received_at`. The broker `at` is retained as a field, never promoted.
-2. **No deduplication.** Repeated accepted events keep distinct sequences; duplicates are reported, not removed.
-3. **Ordering.** Ticks are consumed in arrival order; the sequence is monotonic within a run.
-4. **Attribution.** Every persisted row says `live` or `broker_seed`.
-5. **No lookahead.** Candle and profile construction only uses completed data.
-6. **Single instrument.** The feed filters to one `active_id`.
+1. **One timestamp.** Event time is `received_at` for live ticks; bar times are the broker's own `from`/`to`.
+2. **Candles are canonical.** Derived ticks are reproducible from `candles-{size}s.csv`.
+3. **Ordering.** Bars are sorted by start; derived ticks by timestamp.
+4. **Attribution.** Every persisted row says `broker_seed` or `candle_derived`.
+5. **No lookahead.** The forming bar is dropped; only completed bars are stored.
+6. **Single instrument per capture.** Each asset gets its own directory.
 
 ---
 
@@ -78,9 +83,10 @@ History never becomes `live` and never warms the signal lane. See [Broker Histor
 | `data/runs/{run_id}/ticks.jsonl` | per-tick journal | run |
 | `data/event_ledger/paper/{run_id}/` | vendored candidate ledger | run |
 | `data/event_memory/paper/{asset}/chains.jsonl` | vendored chain memory | asset |
-| `data/history/{asset}/{date}/part-NNNN.csv` | captured ticks (CSV) | asset (runnable) |
+| `data/capture/{session}/frames.jsonl` | raw browser frames | session |
+| `data/history/assets/{asset}/candles-{size}s.csv` | broker bars | asset (runnable) |
+| `data/history/assets/{asset}/derived-ticks.csv` | reconstructed ticks | asset (runnable) |
 | `data/event_datasets/` | exported training frames | asset (planned) |
-| `data/history` broker rows | fetched candles, `broker_seed` | asset (planned) |
 
 ---
 
