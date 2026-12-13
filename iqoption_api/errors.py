@@ -1,0 +1,43 @@
+"""Typed errors for the IQ Option API."""
+
+from __future__ import annotations
+
+
+class IQOptionError(Exception):
+    """Base class for every API error."""
+
+
+class NotConnected(IQOptionError):
+    """The Chrome extension bridge is not connected."""
+
+
+class NoPrice(IQOptionError):
+    """No recent tick price is available for the asset."""
+
+
+class NoPayout(IQOptionError):
+    """The broker did not quote a payout for the asset."""
+
+
+class NoBalance(IQOptionError):
+    """No usable account balance was found."""
+
+
+class NotDemo(IQOptionError):
+    """The requested balance is not a demo balance."""
+
+
+class Rejected(IQOptionError):
+    """The broker declined the order."""
+
+
+class Timeout(IQOptionError):
+    """No matching frame arrived before the deadline."""
+
+
+class CapExceeded(IQOptionError):
+    """A safety limit blocked the order."""
+
+
+class KillSwitch(IQOptionError):
+    """The kill-switch file exists; no order may be sent."""

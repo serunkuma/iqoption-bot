@@ -1,0 +1,561 @@
+"""The client: connect, read balances and prices, place a Blitz order.
+
+Everything is driven by captured protocol shapes. Nothing here invents a frame.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+from . import protocol
+from .errors import IQOptionError, NoPayout, NoPrice, NotConnected, Rejected, Timeout
+from .journal import OrderJournal
+from .models import Balance, Order, Position, Settlement
+from .orders import OrderLimits, check_limits
+from .session import merge_balances, select_balance
+from .transport import POLL_SECONDS, ExtensionBridge
+
+LOGGER = logging.getLogger("iqoption_api.client")
+
+REQUEST_ID_BASE = 900_000
+CONNECT_TIMEOUT = 60.0
+ORDER_TIMEOUT = 10.0
+BALANCE_TIMEOUT = 5.0
+
+#: A price older than this is refused; a closed chart must not supply a
+#: reference price for a live order.
+PRICE_MAX_AGE = 5.0
+
+#: An offset larger than this means the clock sample is not trustworthy.
+MAX_CLOCK_OFFSET_MS = 600_000
+
+
+class IQClient:
+    """Facade over the extension bridge."""
+
+    def __init__(
+        self,
+        *,
+        host: str = "127.0.0.1",
+        port: int = 8766,
+        journal_path: Path | str | None = None,
+        limits: OrderLimits | None = None,
+        frame_log: Path | str | None = None,
+    ) -> None:
+        self._frame_log_path = Path(frame_log) if frame_log else None
+        if self._frame_log_path is not None:
+            self._frame_log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.bridge = ExtensionBridge(
+            host=host,
+            port=port,
+            sink=self._write_frame if frame_log else None,
+        )
+        self.journal = OrderJournal(journal_path) if journal_path else None
+        self.limits = limits or OrderLimits()
+        self._offset_ms = 0
+        self._request_id = REQUEST_ID_BASE
+        self._trades = 0
+        self._server: Optional[asyncio.Task] = None
+
+    def _write_frame(self, envelope: Any) -> None:
+        if self._frame_log_path is None:
+            return
+        record = {
+            "t": time.time(),
+            "direction": envelope.get("direction"),
+            "payload": envelope.get("payload"),
+        }
+        with self._frame_log_path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    # -- lifecycle ---------------------------------------------------------
+
+    async def connect(self, timeout: float = CONNECT_TIMEOUT) -> None:
+        self._server = asyncio.create_task(self.bridge.serve())
+        if not await self.bridge.wait_for_client(timeout):
+            self._server.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._server
+            raise NotConnected(
+                "the Chrome extension did not connect. Is the IQ page open with "
+                "the extension loaded?"
+            )
+        # The extension replays its queue on connect; let it drain, then forget
+        # those frames so the clock and prices come from live traffic only.
+        await asyncio.sleep(1.0)
+        self.bridge.clear()
+
+    async def close(self) -> None:
+        if self._server is not None:
+            self._server.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._server
+            self._server = None
+
+    async def __aenter__(self) -> "IQClient":
+        await self.connect()
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        await self.close()
+
+    # -- clock -------------------------------------------------------------
+
+    async def sync_time(self, samples: int = 2, timeout: float = 5.0) -> int:
+        """Align with the server clock using the newest ``timeSync`` frames.
+
+        The offset is measured against the moment the frame was *received*, not
+        the moment it is read, so a queued backlog cannot skew the clock.
+        """
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while loop.time() < deadline:
+            if len(self.bridge.time_sync_samples()) >= samples:
+                break
+            await asyncio.sleep(POLL_SECONDS)
+
+        found = self.bridge.time_sync_samples()
+        if not found:
+            LOGGER.warning("no timeSync frame seen; using local clock")
+            return self._offset_ms
+
+        server_ms, received_at = found[-1]
+        offset = int(server_ms - received_at * 1000)
+        if abs(offset) > MAX_CLOCK_OFFSET_MS:
+            LOGGER.warning(
+                "ignoring implausible clock offset %d ms (stale timeSync?)", offset
+            )
+            return self._offset_ms
+        self._offset_ms = offset
+        return offset
+
+    def server_now(self) -> int:
+        return int((time.time() * 1000 + self._offset_ms) / 1000)
+
+    # -- account -----------------------------------------------------------
+
+    def _next_request_id(self) -> int:
+        """Allocate a request id that no other call can reuse."""
+
+        self._request_id += 1
+        return self._request_id
+
+    async def balances(self, timeout: float = BALANCE_TIMEOUT) -> list[Balance]:
+        """Ask the broker for balances; fall back to pushed frames."""
+
+        request_id = self._next_request_id()
+        cursor = self.bridge.cursor()
+        sent = await self.bridge.send_frame(
+            protocol.build_get_balances(
+                request_id=request_id,
+                local_time=int(time.time() * 1000) % 1_000_000,
+            )
+        )
+        if sent:
+            data = await self.bridge.wait_for(
+                lambda direction, frame: direction == "in"
+                and frame.get("name") == "balances"
+                and str(frame.get("request_id")) == str(request_id),
+                timeout=timeout,
+                since=cursor,
+            )
+            if data is not None:
+                parsed = protocol.parse_balances_frame(data)
+                if parsed:
+                    return merge_balances(parsed)
+
+        await self.bridge.wait_for(
+            lambda direction, frame: direction == "in"
+            and frame.get("name") == "balance-changed",
+            timeout=1.0,
+        )
+        found: list[Balance] = []
+        for direction, frame in self.bridge.parsed_frames():
+            if direction == "in":
+                found.extend(protocol.parse_balances(frame))
+        return merge_balances(found)
+
+    async def balance(self, *, demo: bool = True) -> Balance:
+        return select_balance(await self.balances(), demo=demo)
+
+    async def payout(
+        self,
+        active_id: int,
+        *,
+        instrument_type: str = "blitz-option",
+        timeout: float = 3.0,
+    ) -> Optional[int]:
+        """Ask the broker for the current payout on ``active_id``.
+
+        The page's own request; the reply is the ``commissions`` table the
+        order frame's ``profit_percent`` comes from.
+        """
+
+        request_id = self._next_request_id()
+        cursor = self.bridge.cursor()
+        sent = await self.bridge.send_frame(
+            protocol.build_get_trading_params(
+                request_id=request_id,
+                instrument_type=instrument_type,
+                local_time=int(time.time() * 1000) % 1_000_000,
+            )
+        )
+        if not sent:
+            return None
+        data = await self.bridge.wait_for(
+            lambda direction, frame: direction == "in"
+            and frame.get("name") == "trading-params"
+            and str(frame.get("request_id")) == str(request_id),
+            timeout=timeout,
+            since=cursor,
+        )
+        if data is None:
+            return None
+        return protocol.parse_trading_params(data, active_id)
+
+    async def positions(
+        self, *, balance_id: Optional[int] = None, timeout: float = 2.0
+    ) -> list[Position]:
+        """Ask the broker for open positions; fall back to pushed state."""
+
+        if balance_id is None:
+            try:
+                balance_id = (await self.balance()).id
+            except IQOptionError:
+                balance_id = None
+
+        if balance_id is not None:
+            request_id = self._next_request_id()
+            cursor = self.bridge.cursor()
+            sent = await self.bridge.send_frame(
+                protocol.build_get_positions(
+                    request_id=request_id,
+                    balance_id=balance_id,
+                    local_time=int(time.time() * 1000) % 1_000_000,
+                )
+            )
+            if sent:
+                data = await self.bridge.wait_for(
+                    lambda direction, frame: direction == "in"
+                    and frame.get("name") == "positions"
+                    and str(frame.get("request_id")) == str(request_id),
+                    timeout=timeout,
+                    since=cursor,
+                )
+                if data is not None:
+                    return protocol.parse_positions_frame(data)
+
+        data = await self.bridge.wait_for(
+            lambda direction, frame: direction == "in"
+            and frame.get("name") == "positions-state",
+            timeout=timeout,
+        )
+        if data is None:
+            return []
+        return protocol.parse_positions_state(data)
+
+    # -- market ------------------------------------------------------------
+
+    def last_price(self, active_id: int, *, max_age: Optional[float] = None) -> Optional[float]:
+        return self.bridge.last_price(active_id, max_age=max_age)
+
+    # -- trading -----------------------------------------------------------
+
+    async def buy(
+        self,
+        *,
+        active_id: int,
+        direction: str,
+        stake: float = 1.0,
+        expiration_size: int = 30,
+        payout: Optional[int] = 85,
+        demo: bool = True,
+        dry_run: bool = False,
+        expired_in: Optional[int] = None,
+    ) -> Any:
+        """Place one Blitz order, or return the frame a dry run would send."""
+
+        balance = await self.balance(demo=demo)
+        price = self.last_price(active_id, max_age=PRICE_MAX_AGE)
+        if price is None:
+            raise NoPrice(
+                f"no tick for active_id {active_id} in the last "
+                f"{PRICE_MAX_AGE:g}s; open that asset's chart and retry"
+            )
+
+        if payout is None:
+            # Ask the broker, exactly as the page does, instead of guessing.
+            payout = await self.payout(active_id)
+            if payout is None:
+                raise NoPayout(
+                    f"the broker quoted no payout for active_id {active_id}; "
+                    "pass --payout explicitly if you know it"
+                )
+
+        # One id per attempt, used for the frame, the journal, and the reply
+        # matcher. Any later call allocates its own, so it can never shift it.
+        if dry_run:
+            return self._order_frame(
+                balance.id,
+                active_id,
+                direction,
+                stake,
+                price,
+                payout,
+                expiration_size,
+                expired_in=expired_in,
+            )
+
+        open_positions = len(await self.positions(balance_id=balance.id, timeout=2.0))
+        check_limits(
+            self.limits,
+            stake=stake,
+            open_positions=open_positions,
+            trades_this_session=self._trades,
+            balance=balance,
+        )
+
+        # A refused order never opened, so correcting the rate and sending once
+        # more is safe. A timeout is not: that path halts and never resends.
+        attempt_payout = payout
+        for attempt in (1, 2):
+            request_id = self._next_request_id()
+            expired = self.server_now() + (
+                int(expired_in) if expired_in is not None else int(expiration_size) - 1
+            )
+            frame = protocol.build_open_option(
+                request_id=request_id,
+                balance_id=balance.id,
+                active_id=active_id,
+                direction=direction,
+                stake=stake,
+                price=price,
+                payout=attempt_payout,
+                expiration_size=expiration_size,
+                expired=expired,
+                local_time=int(time.time() * 1000) % 1_000_000,
+            )
+            intent = {
+                "request_id": request_id,
+                "attempt": attempt,
+                "active_id": active_id,
+                "direction": direction,
+                "stake": stake,
+                "price": price,
+                "payout": attempt_payout,
+                "expiration_size": expiration_size,
+                "expired": expired,
+                "balance_id": balance.id,
+            }
+            if self.journal is not None:
+                self.journal.record("intent", intent)
+
+            cursor = self.bridge.cursor()
+            sent = await self.bridge.send_frame(frame)
+            if sent == 0:
+                raise NotConnected(
+                    "the extension disconnected before the order was sent"
+                )
+
+            data = await self.bridge.wait_for(
+                lambda direction, frame: direction == "in"
+                and frame.get("name") == "option"
+                and str(frame.get("request_id")) == str(request_id),
+                timeout=ORDER_TIMEOUT,
+                since=cursor,
+            )
+            if data is None:
+                rejection = await self.bridge.wait_for(
+                    lambda direction, frame: direction == "in"
+                    and frame.get("name") in ("error", "fail"),
+                    timeout=1.0,
+                    since=cursor,
+                )
+                # The reply was missed, but the order may still be live. Ask the
+                # broker what it thinks before telling the caller anything.
+                live = await self._open_on(active_id, balance.id)
+                if self.journal is not None:
+                    self.journal.record(
+                        "unconfirmed",
+                        {**intent, "rejection": rejection, "open_positions": live},
+                    )
+                if live:
+                    raise Timeout(
+                        "no confirmation frame, but the broker reports "
+                        f"{len(live)} open position(s) on active_id {active_id}: "
+                        f"{'; '.join(live)}. Check with `trade positions` before "
+                        "doing anything else. The order will not be resent."
+                    )
+                raise Timeout(
+                    "the broker did not confirm the order and reports no open "
+                    "position; do not retry blindly"
+                )
+
+            order = protocol.parse_option(data)
+            if order is not None:
+                self._trades += 1
+                if self.journal is not None:
+                    self.journal.record(
+                        "confirmed",
+                        {
+                            "request_id": request_id,
+                            "option_id": order.option_id,
+                            "active_id": order.active_id,
+                            "direction": order.direction,
+                            "stake": order.stake,
+                            "open_price": order.open_price,
+                            "expiry": order.expiry,
+                            "payout": attempt_payout,
+                        },
+                    )
+                return order
+
+            reason = protocol.parse_option_error(data)
+            actual = protocol.parse_actual_commission(data)
+            if self.journal is not None:
+                self.journal.record(
+                    "rejected",
+                    {**intent, "reason": reason, "actual_commission": actual},
+                )
+
+            if attempt == 1 and actual is not None:
+                corrected = 100 - actual[1]
+                if corrected != attempt_payout and corrected > 0:
+                    LOGGER.warning(
+                        "broker quoted %d%% (commission %d%%), not %d%%; "
+                        "sending once more at the quoted rate",
+                        corrected,
+                        actual[1],
+                        attempt_payout,
+                    )
+                    attempt_payout = corrected
+                    continue
+
+            raise Rejected(
+                self._explain_refusal(reason, expiration_size)
+                if reason
+                else "the option frame could not be parsed"
+            )
+
+        raise Rejected("the order was refused twice; stop and inspect the log")
+
+    @staticmethod
+    def _explain_refusal(reason: str, expiration_size: int) -> str:
+        """Turn the broker's terse refusal into something actionable."""
+
+        text = f"broker refused the order: {reason}"
+        if (
+            "suspended" in reason.lower()
+            and int(expiration_size) < protocol.MIN_BLITZ_EXPIRATION
+        ):
+            text += (
+                f" — this broker's smallest Blitz expiry is "
+                f"{protocol.MIN_BLITZ_EXPIRATION}s, so {expiration_size}s was "
+                "never available (1, 5, 15, 20, 25 and 29 were refused the same "
+                "way; 30 and 45 were accepted)"
+            )
+        return text
+
+    def _order_frame(
+        self,
+        balance_id: int,
+        active_id: int,
+        direction: str,
+        stake: float,
+        price: float,
+        payout: Optional[int],
+        expiration_size: int,
+        *,
+        expired_in: Optional[int] = None,
+    ) -> dict[str, Any]:
+        """Build the frame a dry run would send."""
+
+        return protocol.build_open_option(
+            request_id=self._next_request_id(),
+            balance_id=balance_id,
+            active_id=active_id,
+            direction=direction,
+            stake=stake,
+            price=price,
+            payout=payout,
+            expiration_size=expiration_size,
+            expired=self.server_now()
+            + (int(expired_in) if expired_in is not None else int(expiration_size) - 1),
+            local_time=int(time.time() * 1000) % 1_000_000,
+        )
+
+    async def _open_on(self, active_id: int, balance_id: int) -> list[str]:
+        """Describe any open position on ``active_id`` (used for recovery)."""
+
+        try:
+            positions = await self.positions(balance_id=balance_id, timeout=2.0)
+        except IQOptionError:
+            return []
+        return [
+            position.describe()
+            for position in positions
+            if position.active_id == int(active_id)
+        ]
+
+    async def wait_settlement(
+        self, option_id: int, *, timeout: float = 120.0
+    ) -> Optional[Settlement]:
+        """Wait for the broker to close the order."""
+
+        # Scan every frame this session remembers, not just new ones: a short
+        # contract can settle before ``watch`` is even started.
+        data = await self.bridge.wait_for(
+            lambda direction, frame: direction == "in"
+            and _is_settlement(frame, option_id),
+            timeout=timeout,
+            since=0,
+        )
+        if data is None:
+            return None
+        event = protocol.parse_position_changed(data)
+        if event is None:
+            return None
+        try:
+            settlement = Settlement(
+                option_id=int(event.get("option_id", option_id)),
+                result=str(event.get("result", "")),
+                profit=float(event.get("profit_amount") or 0.0),
+                amount=float(event.get("amount") or 0.0),
+                open_price=float(event.get("value") or 0.0),
+                expiration_value=(
+                    float(event["expiration_value"])
+                    if event.get("expiration_value") is not None
+                    else None
+                ),
+                raw=event,
+            )
+        except (TypeError, ValueError):
+            return None
+        if self.journal is not None:
+            self.journal.record(
+                "settlement",
+                {
+                    "option_id": settlement.option_id,
+                    "result": settlement.result,
+                    "profit": settlement.profit,
+                    "net": settlement.net,
+                    "expiration_value": settlement.expiration_value,
+                },
+            )
+        return settlement
+
+
+def _is_settlement(frame: Any, option_id: int) -> bool:
+    event = protocol.parse_position_changed(frame)
+    if event is None:
+        return False
+    if int(event.get("option_id", 0)) != int(option_id):
+        return False
+    return str(event.get("result")) in (protocol.RESULT_WIN, protocol.RESULT_LOSE)

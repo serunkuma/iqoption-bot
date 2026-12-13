@@ -163,6 +163,28 @@ backfill : US2000:N 5s, paging below candle_id 17257263, batch 200
 It pages below the oldest candle id you already have, so re-running resumes
 instead of re-fetching.
 
+### Capturing a trade (execution groundwork)
+
+Trading needs one observed order, so this records a single manual demo trade and
+prints the frames it produced. It sends nothing.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools history_data harvest --capture-trade
+```
+
+1. reload the page when prompted
+2. place **one demo trade** at minimum stake
+3. the tool stops by itself a few seconds later
+
+It prints every outgoing order request, the reply that shares its `request_id`,
+and the position/order events that follow — the evidence needed to build an order
+template.
+
+| Flag | Meaning |
+|---|---|
+| `--capture-trade` | record one manual trade and report its frames |
+| `--trade-wait` | seconds to keep listening after the order is seen |
+
 ### Time windows
 
 `--from` and `--to` accept dates, date-times, epoch values, or names. Everything is UTC; the resolved window is printed in both zones.
@@ -249,6 +271,55 @@ Re-running `harvest` merges into the existing files and cannot duplicate rows.
 | scheduling / unattended runs | on-demand only |
 | volume features | the broker sends `volume: 0` on every frame |
 | POC from ticks | no ticks in history; POC must come from bar geometry |
+
+---
+
+## trade
+
+Places Blitz orders on the demo account through the same extension bridge.
+
+```powershell
+# account state
+.\.venv\Scripts\python.exe -m tools trade balance
+.\.venv\Scripts\python.exe -m tools trade positions
+
+# print the exact frame, send nothing
+.\.venv\Scripts\python.exe -m tools trade buy --asset BCHUSD_otc --direction call --dry-run
+
+# one demo order, $1, 30-second Blitz, wait for the settlement
+.\.venv\Scripts\python.exe -m tools trade buy --asset BCHUSD_otc --direction call --stake 1 --size 30 --watch
+
+# wait for settlement
+.\.venv\Scripts\python.exe -m tools trade watch --option-id <id>
+
+# explain a recorded log: orders, replies, settlements
+.\.venv\Scripts\python.exe -m tools trade inspect
+.\.venv\Scripts\python.exe -m tools trade inspect --names
+.\.venv\Scripts\python.exe -m tools trade inspect --payout
+```
+
+| Flag | Meaning |
+|---|---|
+| `--asset` | symbol resolved through `asset_names.json` |
+| `--direction` | `call` or `put` |
+| `--stake` | default 1.0, capped by `--max-stake` |
+| `--size` | expiry in seconds; **minimum 30** (1–29 refused by the broker) |
+| `--payout` | payout percent; omit it and the broker is asked for the live quote |
+| `--dry-run` | print the frame and send nothing |
+| `--watch` | wait for the settlement in the same run |
+| `--log-frames` | record every received frame to `data/trade/` |
+| `--expired-in` | probe: override the `expired` offset (default `size − 1`) |
+
+`trade inspect` reads both log shapes — `data/capture/*/frames.jsonl` and
+`data/trade/frames-*.jsonl` — and pairs each order with its reply and
+settlement. `--names` lists frame counts, `--grep TEXT` searches any payload,
+`--payout` prints the frames that carry a payout or quote key.
+
+Safety: demo balance only (type 4), one open position, stake cap, intent journaled and fsynced before send, no retry of a buy, stale price refused, kill switch at `data/trade/KILL`.
+
+`history_data` and `trade` both use port `8766` — run one at a time.
+
+See [IQ Option API](../docs/system/19_IQ_OPTION_API.md) and the [package reference](../iqoption_api/README.md).
 
 ---
 

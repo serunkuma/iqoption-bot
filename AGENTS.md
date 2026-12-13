@@ -41,11 +41,11 @@ Use these terms exactly. Do not invent synonyms in individual documents.
 | **Data Engine** | Ticks → candles, tick profiles, market snapshot. Concept borrowed; code vendored in `pocket_core/`. | "Pocket Auto 3" |
 | **Signal Engine** | Context → candidate events and signals. Concept borrowed; vendored in `pocket_core/`. | the whole bot |
 | **Execution Engine** | Blitz order placement, position tracking, settlement. Unique to this repository. | paper bookkeeping only |
-| **IQ Option API** | A future private broker package for order placement. **Removed 2026-12-13**; history is collected by scrolling instead. | the donor project |
+| **IQ Option API** | The private in-repo package `iqoption_api/`: Blitz order placement through the extension bridge. | the donor project |
 | **Vendored engine** | The generated `pocket_core/` snapshot. Provenance record, never hand-edited. | an installed dependency |
 | **Concept donor** | Pocket Auto v3: a design source we borrow from. | an upstream of this repository |
 | **Candidate event** | One evaluated setup the Signal Engine proposed. | a placed trade |
-| **Blitz round** | A fixed one-minute market that expires on the wall-clock minute boundary. | `entry_time + 60` |
+| **Blitz round** | A rolling binary contract that expires `created + expiration_size` seconds after the broker accepts it. | a wall-clock minute boundary |
 | **Paper trade** | A locally recorded trade with local-tick settlement. No broker order. | a demo or live order |
 
 ---
@@ -57,11 +57,11 @@ Four layers, in order:
 1. **Tick ingress** — a Chrome extension forwards IQ Option WebSocket frames to `components/receiver.py`, which validates, stamps `received_at`, and exposes accepted events. Unique to this repository.
 2. **Data Engine** — `pocket_core/` turns ticks into clock-aligned candles, tick profiles, and a market snapshot. Concept borrowed from the donor project.
 3. **Signal Engine** — `pocket_core/` evaluates the snapshot and proposes candidate events. Concept borrowed from the donor project.
-4. **Execution Engine** — `engines/execution/` settles paper trades today. A broker order path is a later target.
+4. **Execution Engine** — `iqoption_api/` places demo Blitz orders through the extension bridge; `engines/execution/` settles paper trades.
 
-**Not implemented:** broker order placement, a complete risk manager or kill switch, multi-instrument rotation, and any demonstrated edge on real data. Never describe this as a working trading bot.
+**Not implemented:** real-money order placement, signal-to-order automation, a complete risk manager, multi-instrument rotation, and any demonstrated edge on real data. Never describe this as a working trading bot.
 
-Trading is **Blitz only**: fixed one-minute expiry on the wall-clock boundary. Start on the demo account.
+Trading is **Blitz only**: a rolling contract that expires `created + expiration_size` seconds after the broker accepts it. Start on the demo account.
 
 ---
 
@@ -76,6 +76,12 @@ iqoption-bot/
 ├── config/
 │   └── event_driven.btcusd.paper.json   # Event calibration overlay
 ├── pocket_core/                    # Vendored Data + Signal engine snapshot (generated; do not edit)
+├── iqoption_api/                   # Blitz orders, protocol shapes, frame inspector, bridge
+│   ├── transport.py                # ws 8766 bridge, shared with the history tool
+│   ├── protocol.py                 # frame builders and parsers
+│   ├── client.py                   # IQClient facade
+│   ├── inspect.py                  # read a frame log: orders, replies, settlements
+│   └── README.md                   # package reference: every verified frame shape
 ├── engines/
 │   ├── market/                     # Asset registry, receiver -> TickData feed
 │   ├── signal/                     # Calibration, package preflight, event runtime
@@ -85,7 +91,8 @@ iqoption-bot/
 │   └── telemetry/                  # Heartbeat and event lines
 ├── tools/                          # CLI hub: python -m tools <command>
 │   ├── __main__.py
-│   ├── history_data/               # Data acquisition: record | status
+│   ├── history_data/               # Data acquisition: harvest | status
+│   ├── trade/                      # Demo Blitz orders: balance | positions | buy | watch | inspect
 │   ├── check_docs.py
 │   ├── install_hooks.py
 │   ├── pocket_sync.json
@@ -135,6 +142,40 @@ History is collected on demand: open the chart, scroll, run one command, press C
 Output lands in `data/history/assets/{asset}/` as `candles-{size}s.csv` (`broker_seed`) and `derived-ticks.csv` (`candle_derived`).
 
 The capture listener uses port `8766`, so it never conflicts with the paper lane on `8765`.
+
+### Trading (demo only)
+
+Orders go through the same extension bridge as the data tool:
+
+```powershell
+# what the account looks like
+.\.venv\Scripts\python.exe -m tools trade balance
+.\.venv\Scripts\python.exe -m tools trade positions
+
+# print the exact frame, send nothing
+.\.venv\Scripts\python.exe -m tools trade buy --asset BCHUSD_otc --direction call --dry-run
+
+# one demo order at $1, 30-second Blitz, wait for the settlement
+.\.venv\Scripts\python.exe -m tools trade buy --asset BCHUSD_otc --direction call --stake 1 --size 30 --watch
+
+# settle an order placed earlier
+.\.venv\Scripts\python.exe -m tools trade watch --option-id <id>
+
+# explain a recorded log: orders, replies, settlements
+.\.venv\Scripts\python.exe -m tools trade inspect
+.\.venv\Scripts\python.exe -m tools trade inspect --names
+.\.venv\Scripts\python.exe -m tools trade inspect --payout
+```
+
+`trade inspect` reads both log shapes (`data/capture/*/frames.jsonl` and `data/trade/frames-*.jsonl`) and pairs each order with the reply that shares its `request_id` and the settlement that names its `option_id`.
+
+Safety: demo balance only (type 4), one open position, stake cap, intent journaled and fsynced before send, no retry of a buy, stale price refused, kill switch at `data/trade/KILL`.
+
+`--dry-run` prints the exact frame and sends nothing. `--log-frames` writes every received frame to `data/trade/frames-<ts>.jsonl` for evidence.
+
+Verified on demo: 60-second call (`14538502354`) and put (`14538504929`), both $1 at payout 85, both confirmed and settled.
+
+The history tool and the trade tool both use port `8766`, so run one at a time.
 
 ### Paper lane (on hold)
 
@@ -231,7 +272,7 @@ The symbol is the identity; `active_id` is a wire detail. The registry at `asset
 | TPO | Time-Price Opportunity: tick count per price bin, a volume proxy |
 | POC / VAH / VAL | Highest-tick price bin / value-area edges containing about 70% of ticks |
 | Candidate event | One setup the Signal Engine evaluated |
-| Blitz round | Fixed one-minute market; expires on the wall-clock minute boundary |
+| Blitz round | Rolling contract; the broker sets `exp = created + expiration_size` (30 s and 60 s verified) |
 | Payout | Broker profit rate on a winning binary option |
 | Breakeven win rate | `1 / (1 + payout)` |
 | Paper trade | Locally settled trade; no broker order |
@@ -263,13 +304,22 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 | 2026-12-13 | Candles are canonical; ticks are derived with `ohlc4-v1` | History has no ticks or volume, so the corpus must be reproducible from bars |
 | 2026-12-12 | Asset name is the identity; `active_id` is resolved from a captured catalogue | Ids are re-listed by the broker and unreadable; every other layer already keys on the name |
 | 2026-12-12 | Configured asset is Bitcoin Cash OTC: symbol `BCHUSD_otc`, broker name `BCHUSD-OTC`, active_id `2148` | The working asset was mislabelled as BTC; the capture confirmed the id from the live tick stream |
+| 2026-12-13 | Blitz expiry is `created + expiration_size`; the `expired` field we send is advisory | Two live orders returned `exp − created = 60` regardless of the `expired` value sent |
+| 2026-12-13 | The reference price may come from `candle-generated.close` or `candles-generated.value`; the broker fills at its own price | The tick-stream frame is the only one present most of the time, and the fill always differed from the reference |
+| 2026-12-13 | Account state is requested (`internal-billing.get-balances`, `portfolio.get-positions`), not awaited | An idle page never pushes `balance-changed`, so waiting timed out |
+| 2026-12-13 | A missed `option` reply triggers a positions query before failing | One live order was reported "unconfirmed" while a position was open; the journal must never hide that |
+| 2026-12-13 | A price older than 5 seconds is refused | A closed chart must not supply a reference price for a live order |
+| 2026-12-13 | Payout is quoted: `trading-settings.get-trading-group-params` returns `commissions`, and `payout = 100 − commission` | `profit_percent` is mandatory (broker names the field), and the page has no other source; commission 15 is accepted as 85 |
+| 2026-12-13 | A rate refusal is retried once at the broker's `actual_commission` | The refusal is explicit and no position opened, so one correction cannot double-open; a timeout still never resends |
+| 2026-12-13 | The Blitz expiry floor is 30 seconds | Sizes 1, 5, 15, 20, 25 and 29 were refused with "active is suspended"; 30, 45 and 60 were accepted. A one-second Blitz does not exist |
 
 ### Known Limitations
 
 - History is **bars, not ticks**: no tick density, no real POC, no volume (`volume` is `0` on every frame).
 - Training features from history are structure-only; derived ticks are a compatibility view, not observations.
 - Scrollback depth is whatever the platform serves; the report shows the oldest bar reached.
-- Paper decisions exist, but no broker execution, complete risk manager, or kill switch.
+- Paper decisions exist, and demo Blitz orders are verified; there is no real-money path, no signal-to-order automation, and no complete risk manager.
+- Blitz has a 30-second expiry floor; a one-second contract is not offered by this broker.
 - No IQ-trained model artifact and no training pipeline yet.
 - No introduced-model edge on real data has been demonstrated.
 - Single instrument per capture; the paper lane filters to one `active_id`.
@@ -309,7 +359,7 @@ Deleted 2026-12-12: the orphaned `config/default.toml` and 16 dead test modules 
 - Using future data in features or labels.
 - Random-splitting time-series data.
 - Retrying a `buy` frame, or sending one without a journaled intent.
-- Treating a Blitz expiry as `entry_time + 60` instead of the minute boundary.
+- Treating a Blitz expiry as `entry_time + 60` or as the wall-clock minute; the broker sets `exp = created + expiration_size`.
 - Lowering `min_ev` or a threshold until trades appear.
 - Reporting AUC or accuracy as profitability.
 - Mapping a tie or a missing exit to a direction.
@@ -326,7 +376,7 @@ Deleted 2026-12-12: the orphaned `config/default.toml` and 16 dead test modules 
 ## 11. Agent Rules
 
 1. **Keep this file current.** Update it when architecture, commands, or decisions change.
-2. **Do not overstate the system.** Paper decisions exist; broker execution and a validated edge do not.
+2. **Do not overstate the system.** Demo Blitz orders work; a validated edge and a real-money path do not.
 3. **Preserve the tick/candle distinction.** Events are captured; candles are derived.
 4. **Record decisions.** Add a row to the decision log and a change-log entry; mark superseded rows rather than deleting them.
 5. **Use copy-paste-ready PowerShell** with the virtual environment path.
@@ -374,9 +424,15 @@ Deleted 2026-12-12: the orphaned `config/default.toml` and 16 dead test modules 
 | 2026-12-13 | Synthetic panning failed on the WebGL chart; added `--request-once`, which sends the page's own `get-candles` frame (paged by `from_id`/`to_id`) through the extension socket | Implementation agent |
 | 2026-12-13 | Confirmed the broker answers our requests; added `--backfill`, which pages below the oldest stored candle id until the target or the start of history | Implementation agent |
 | 2026-12-13 | Sanitised asset folder names (`US2000:N` → `US2000_N`) and made backfill grow its batch size adaptively up to `--max-count` | Implementation agent |
+| 2026-12-13 | Added `--capture-trade`: records one manual demo order and reports the buy frame, its reply, and the position events — the evidence base for execution | Implementation agent |
+| 2026-12-13 | Captured a real 30s Blitz order and built `iqoption_api/` + `tools trade` (balance, positions, buy, watch) with a shared extension bridge, demo-only limits, and a journal-before-send order flow | Implementation agent |
+| 2026-12-13 | Made `trade balance` and `trade positions` request state explicitly (`internal-billing.get-balances`, `portfolio.get-positions`) instead of waiting for pushed frames | Implementation agent |
+| 2026-12-13 | Placed and settled the first 60-second Blitz orders on demo (call `14538502354`, put `14538504929`); fixed the request-id mismatch that reported a live order as unconfirmed, added stale-price refusal and settlement recovery | Implementation agent |
+| 2026-12-13 | Consolidated the investigation surface into `iqoption_api/inspect.py` and `tools trade inspect`; deleted `tools/history_data/trades.py`; added the package reference at `iqoption_api/README.md` | Implementation agent |
+| 2026-12-13 | Found the payout source (`trading-params.commissions`, `payout = 100 − commission`), made `profit_percent` quote automatically, added one-shot correction on a rate refusal, measured the 30-second expiry floor, and recorded three winning 30-second demo orders | Implementation agent |
 
 ---
 
 ## 13. Last Updated
 
-**2026-12-12 — documentation correction pass**
+**2026-12-13 — payout quoted from the broker, 30-second floor measured, demo orders verified**

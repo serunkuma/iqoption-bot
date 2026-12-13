@@ -60,7 +60,7 @@ Status: Current
 - [Execution and Resolution](system/14_EXECUTION_AND_RESOLUTION.md) — Paper broker now, Blitz broker settlement next
 - [Vendored Engine Sync](system/17_POCKET_CORE_SYNC.md) — Pinned snapshot, allowlist, conflict policy, sync commands
 - [Paper Runtime and Engines](system/18_PAPER_RUNTIME_AND_ENGINES.md) — Paper lane end to end: warmup, settlement, storage
-- [IQ Option API](system/19_IQ_OPTION_API.md) - Historical: removed broker package; kept for a future order path
+- [IQ Option API](system/19_IQ_OPTION_API.md) - Blitz order placement through the extension bridge, with the captured frame shape and safety limits
 - [IQ Model Ownership](system/20_IQ_MODEL_OWNERSHIP.md) — Planned: schemas, labels, splits, calibration, manifests
 - [Signal Router](system/13_SIGNAL_ROUTER.md) — Historical: the removed EV router
 - [Reports and Diagnostics](system/15_REPORTS_AND_DIAGNOSTICS.md) — Historical: the removed report bundle

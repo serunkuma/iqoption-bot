@@ -18,6 +18,8 @@ from typing import Iterable, Optional
 
 from settings import SettingsError, load_settings
 
+from iqoption_api import inspect as frame_inspect
+
 from .capture import (
     COMMAND_SOURCE,
     DEFAULT_CAPTURE_HOST,
@@ -149,6 +151,18 @@ def _build_parser() -> argparse.ArgumentParser:
         help="pause between backfill requests",
     )
 
+    harvest.add_argument(
+        "--capture-trade",
+        action="store_true",
+        help="record one manual demo trade and print the frames it produced",
+    )
+    harvest.add_argument(
+        "--trade-wait",
+        type=float,
+        default=8.0,
+        help="seconds to keep listening after an order is detected",
+    )
+
     status = sub.add_parser("status", help="show stored candles and derived rows")
     status.add_argument("--settings", default="settings.json")
 
@@ -231,6 +245,8 @@ async def _listen(
     request_once: bool,
     request_count: int,
     request_wait: float,
+    capture_trade: bool = False,
+    trade_wait: float = 8.0,
 ) -> tuple[Optional[dict], Optional[dict]]:
     """Serve the extension, print progress, and optionally run one probe."""
 
@@ -240,6 +256,7 @@ async def _listen(
     advised = False
     pan: Optional[dict] = None
     request: Optional[dict] = None
+    order_at: Optional[float] = None
 
     try:
         while not serve_task.done():
@@ -250,6 +267,19 @@ async def _listen(
             if not advised and loop.time() - started >= ADVICE_AFTER_SECONDS:
                 advised = True
                 _advise(server.writer)
+
+            if capture_trade:
+                if order_at is None and frame_inspect.contains_order(server.writer.path):
+                    order_at = loop.time()
+                    print("order    : detected; collecting the reply and events")
+                elif order_at is not None and loop.time() - order_at >= trade_wait:
+                    break
+                print(
+                    f"  frames={server.writer.frames} "
+                    f"candles={server.writer.candles}",
+                    flush=True,
+                )
+                continue
 
             if request_once and request is None and server.writer.candles > 0:
                 request = await _send_request(server, symbol, request_count)
@@ -537,6 +567,43 @@ def _record_session(settings, args, symbol: str, window) -> Optional[Path]:
     server = CaptureServer(args.host, args.port, writer)
 
     print(f"capture  : {writer.directory}")
+    if args.capture_trade:
+        print("1. Reload the IQ Option page now (F5).")
+        print("2. Open Bitcoin Cash OTC and place ONE demo trade at minimum stake.")
+        print("3. The tool stops by itself a few seconds after it sees the order.")
+        print("")
+        try:
+            asyncio.run(
+                _listen(
+                    server,
+                    symbol=symbol,
+                    pan_once=False,
+                    pan_method="wheel",
+                    pan_pixels=0,
+                    pan_wait=0.0,
+                    request_once=False,
+                    request_count=0,
+                    request_wait=0.0,
+                    capture_trade=True,
+                    trade_wait=args.trade_wait,
+                )
+            )
+        except KeyboardInterrupt:
+            print("")
+            print(f"stopped  : frames={writer.frames} candles={writer.candles}")
+        except OSError as exc:
+            LOGGER.error(
+                "cannot bind %s:%s (%s); another process is using the capture port",
+                args.host,
+                args.port,
+                exc,
+            )
+            writer.close()
+            return None
+        finally:
+            writer.close()
+        return writer.path
+
     if args.backfill:
         print("1. Reload the IQ Option page now (F5) so the chart requests its history.")
         print("2. The tool will page backwards until the target or the start of history.")
@@ -623,6 +690,17 @@ def _harvest(args: argparse.Namespace) -> int:
     settings = load_settings(args.settings, repo_root=ROOT)
     root = settings.storage.history_root
     symbol = args.symbol or settings.asset.symbol or DEFAULT_SYMBOL
+
+    if args.capture_trade:
+        if args.session:
+            path = _resolve_session(settings, args.session)
+        else:
+            path = _record_session(settings, args, symbol, None)
+        if path is None:
+            return 2
+        for line in frame_inspect.render(path):
+            print(line)
+        return 0
 
     window = None
     if args.from_text or args.to_text or args.last_text:

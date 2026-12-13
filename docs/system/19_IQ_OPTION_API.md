@@ -1,191 +1,270 @@
 # IQ Option API
 
-Status: Historical
+Status: Current
 
-> **Removed 2026-12-13.** The `iqoption_api/` package was deleted: history is collected by scrolling the chart (`tools history_data harvest`), which needs no send path. Kept as a record for a future broker order path. See [Broker History](../data/10_BROKER_HISTORY.md) and [Active Build Plan](../planning/active-build-plan.md).
-
-> The private, in-repo `iqoption_api/` package: broker history fetching and Blitz trade execution.
+> `iqoption_api/` places Blitz orders by driving the Chrome extension's existing WebSocket. Every frame shape is taken from a captured trade.
 
 ---
 
-## Why It Exists
+## Why it exists
 
-The bot needs two things from the broker that tick ingress does not provide:
+The extension already speaks the broker protocol and already accepts commands. Placing an order is the same mechanism as fetching candles: build a frame, send it, match the reply.
 
-1. **History** — candles and ticks from before the receiver was running.
-2. **Execution** — placing a Blitz order and learning its outcome.
-
-Both speak the same WebSocket protocol as the page, so both belong in one package with one transport. The bot keeps risk, selection, and storage; the API only speaks broker.
+No broker credentials, no TLS handshake, no second session.
 
 ---
 
-## Package Layout
+## Package layout
 
 ```text
 iqoption_api/
-├── __init__.py          public surface: IQClient, Candle, Tick, Asset, Quote, Order, Position, errors
-├── client.py            IQClient facade
-├── session.py           ssid, balances, demo vs real balance id
-├── transport/
-│   ├── base.py          Transport protocol: send / request / frames
-│   ├── extension.py     via the receiver bridge (default)
-│   ├── direct.py        standalone websockets + ssid
-│   └── cdp.py           Runtime.evaluate fallback
-├── protocol/
-│   ├── frames.py        encode/decode, name allowlist
-│   ├── correlate.py     request/response matching and timeouts
-│   └── PROTOCOL_VERSION
-├── market/
-│   ├── assets.py        active_id ↔ name, option family, durations
-│   ├── quotes.py        payout, availability, round boundary
-│   └── history.py       candles + ticks pagination, cache, rate limit
-├── trade/
-│   ├── orders.py        buy, order state machine, caps
-│   ├── positions.py     open/closed from broker events
-│   └── journal.py       append-only order log, fsync before send
-├── models.py            wire-level dataclasses
-└── errors.py            typed taxonomy
+├── transport.py     extension bridge: ws 8766, send(frame), wait_for(predicate)
+├── protocol.py      frame builders and parsers
+├── session.py       balance discovery, demo/real selection
+├── orders.py        hard limits
+├── journal.py       append-only order log, fsync before send
+├── client.py        IQClient facade
+├── models.py        Balance, Order, Position, Settlement
+└── errors.py        typed failures
 ```
 
-### Dependency rules
-
-- `iqoption_api/` must not import `pocket_core` or `engines`.
-- `selenium` is never imported at module scope; it is only needed by the CDP transport.
-- `websockets` (already pinned) is the only hard dependency.
+The history tool imports the same `transport.py`, so capture and trading share one bridge.
 
 ---
 
-## Transport
+## The order frame
 
-```python
-class Transport(Protocol):
-    async def send(self, frame: dict) -> None: ...
-    async def request(self, name: str, body: dict, *, timeout: float) -> dict: ...
-    async def frames(self) -> AsyncIterator[dict]: ...
+Captured verbatim, then parameterised:
+
+```json
+{"name":"sendMessage","request_id":"900001","local_time":0,
+ "msg":{"name":"binary-options.open-option","version":"2.0",
+        "body":{"user_balance_id":108121381,"active_id":2148,"option_type_id":12,
+                "direction":"call","expired":1797167095,"refund_value":0,
+                "price":1.0,"value":185164065,"profit_percent":85,
+                "expiration_size":30}}}
 ```
 
-| Implementation | Use | Cost |
-|---|---|---|
-| `extension` | default for everything | Chrome and the extension must be open |
-| `direct` | bulk history, headless backfill | needs an `ssid`; may evict the browser session |
-| `cdp` | fallback if the extension is disabled | needs `--remote-debugging-port` |
+| Field | Rule |
+|---|---|
+| `option_type_id` | `12` — Blitz |
+| `price` | stake |
+| `value` | reference price × 1 000 000; the broker fills at its own price |
+| `expired` | `server_now + expiration_size − 1` (advisory) |
+| `expiration_size` | seconds; **minimum 30** (1, 5, 15, 20, 25, 29 refused; 30, 45, 60 accepted) |
+| `profit_percent` | payout percent — **mandatory**; the broker rejects the frame without it |
+| `user_balance_id` | demo balance id from `balances` |
 
-**Correlation is the hard part.** The broker does not reliably echo request ids, so responses are matched on `(name, active_id)` against a per-key FIFO of pending requests, with a monotonic generation counter so a timeout can never resolve a later request. A naive client silently returns the wrong candle window here.
+### Payout comes from the commission table
 
-The `direct` transport carries an unresolved risk: the broker may allow only one authenticated session per `ssid`, so opening a second socket could evict the browser. This is settled empirically by the history probe, not assumed.
+`profit_percent` cannot be omitted — the broker answers:
 
----
-
-## Two Different Error Philosophies
-
-|  | History | Execution |
-|---|---|---|
-| Guarantee | at-least-once | **at-most-once** |
-| Retry | yes, backoff + dedupe | **never** |
-| Duplicate cost | overlapping windows | a second real position |
-| Truth source | broker response | broker position events |
-
-The transport never retries on its own. `request(..., idempotent=False)` for any `buy*` frame; the policy lives in the caller.
-
----
-
-## History
-
-```python
-candles = await api.history.candles(asset.id, size=60, count=500)
-ticks   = await api.history.ticks(asset.id, count=2000)
+```text
+mandatory field OpenOptionRequestV2.ProfitPercent is not found in the json
 ```
 
-- Paginate on the broker's `to` + `count`, walking backwards until `count` is reached or a floor is hit.
-- Drop the forming bar; it differs between calls.
-- Dedupe by bar start.
-- Cache to Parquet keyed by `(asset, size, day)`; re-request only the tail.
-- Token-bucket rate limit per connection.
-- Everything returned is `provenance="broker_seed"`, never `live`.
+The page gets the number from its own request:
 
-The exact frame names, versions, units, and limits are **not assumed**. They are discovered by the probe and pinned as fixtures. See [Broker History](../data/10_BROKER_HISTORY.md).
-
----
-
-## Execution (Blitz)
-
-```python
-order = await api.trade.buy(asset.id, amount=1.0, direction="call", demo=True)
-position = await api.trade.wait_position(order.id, timeout=5.0)
+```json
+{"msg":{"name":"trading-settings.get-trading-group-params","version":"2.0",
+        "body":{"instrument_type":"blitz-option"}}}
 ```
 
-`buy()` takes **no duration**: a Blitz round expires on the wall-clock minute boundary, so the expiry comes from the live quote, not from the caller.
+```json
+{"name":"trading-params",
+ "msg":{"commissions":[{"active_id":1897,"value":17},
+                       {"active_id":2148,"value":15}]}}
+```
 
-### Two-phase flow
+`value` is the **commission**, so `payout = 100 − commission` (15 → 85).
+`IQClient.payout()` performs the request and the conversion, and `buy()` calls it
+when no payout is supplied, so `--payout` is optional.
 
-1. Append the intent to `trade/journal.py` and **fsync**. Abort if this fails.
-2. Subscribe to position events **first**, so a fast fill cannot be missed.
-3. Send exactly once. No retry.
-4. Confirm by returned id or by a matching position event.
-5. Unresolved after timeout → **halt** the lane and reconcile from open positions.
+A wrong rate is answered with the real one:
 
-### Caps live in the library
+```json
+{"name":"option","msg":{
+  "message":"The option has not been purchased because of the profit rate change.",
+  "result":{"actual_commission":{"active_id":2148,"commission":15}}}}
+```
 
-`max_amount`, `max_open`, trades per session, and daily loss are enforced in `trade/orders.py`, with the bot configuring stricter values. A strategy bug must not become a money bug.
+The order never opened, so the client resends once at `100 − commission` and
+journals both attempts. A **timeout** is still a hard stop and never resends.
 
-### Settlement
+### The expiry floor is 30 seconds
 
-Settlement comes from broker close events. A local tick comparison is recorded as a **shadow estimate** for parity only; it is never the source of truth.
+Every size below 30 was refused with the same message:
 
----
+```text
+Cannot purchase an option (active is suspended)
+```
 
-## Session and Balance
+| Size | Result |
+|---|---|
+| 1, 5, 15, 20, 25, 29 | refused |
+| 30, 45, 60 | accepted |
 
-Demo and real accounts have different balance ids. `session.py` reads balances and `buy(demo=True)` resolves the demo id; it is never hard-coded. `ssid` is never logged, never written to `settings.json`, and never committed.
+The message is misleading — the asset is trading normally. `--expired-in` ruled
+out the `expired` field: a 1-second size sent with a 30-second offset was
+refused identically. **A one-second Blitz does not exist on this broker.**
 
----
+### Expiry is decided by `expiration_size`
 
-## Error Taxonomy
+Two live orders prove the broker computes the expiry itself:
 
-| Error | Meaning | Caller action |
+| Sent `expired` | Reply `created` | Reply `exp` | `exp − created` |
+|---|---|---|---|
+| `…799` | `1797170740` | `1797170800` | **60** |
+| `…879` | `1797170820` | `1797170880` | **60** |
+
+So a slightly stale clock cannot produce a wrong contract length. It still
+matters for the audit trail, so the client syncs from the newest `timeSync`
+using its *receive* time.
+
+### The reference price
+
+Two frames carry a live price, and the second arrives far more often:
+
+| Frame | Field | Frequency |
 |---|---|---|
-| `NotAuthenticated` | `ssid` rejected or expired | re-extract from the browser |
-| `TransportClosed` | socket went away | reconnect, then reconcile |
-| `AssetClosed` | market not open | skip; no retry |
-| `RoundClosed` | the Blitz round already expired | skip; no retry |
-| `InsufficientBalance` | balance below stake | halt |
-| `PriceChanged` | quote moved out of tolerance | treat as no-trade |
-| `Rejected` | broker declined, with a reason string | journal and halt |
-| `Timeout` | no response in time | **halt** for a buy; retry for history |
+| `candle-generated` | `close` | once per bar update |
+| `candles-generated` | `value` | several per second |
+
+The client takes the newest of either for `active_id` and refuses a price older
+than 5 seconds, so a closed chart cannot supply a stale reference.
+
+The reply's `value` is the real fill, and it differs from the reference sent:
+`186.361885` was sent, `186.342105` was filled. The reply is authoritative.
 
 ---
 
-## Milestones
+## Account requests
 
-| # | Deliverable | Acceptance |
-|---|---|---|
-| A1 | Skeleton: models, errors, `Transport`, `FakeTransport` | unit tests, zero network |
-| A2 | Extension send path | a sent frame appears in broker traffic; paper lane unchanged |
-| A3 | History probe | verdict table + fixtures |
-| A4 | History client | `runner.py history` writes Parquet; rerun is a no-op |
-| A5 | Assets and quotes | `asset_names.json` populated |
-| A6 | Blitz demo buy | ≥20 demo orders, zero duplicates, zero unjournaled sends |
-| A7 | Live adapter | paper-vs-broker parity report |
+The client asks for account state instead of waiting for pushed frames — an idle
+page never sends `balance-changed`.
+
+| Request | Reply |
+|---|---|
+| `internal-billing.get-balances` v1.0 | `balances` (list, with `type: 4` for demo) |
+| `portfolio.get-positions` v4.0 | `positions` (list) |
+
+Both are matched by our own `request_id`. Pushed `balance-changed` /
+`positions-state` remain as a fallback if the request is refused.
 
 ---
 
-## Out of Scope
+## Confirmation
 
-- Strategy, signal selection, and risk sizing (the bot owns those).
-- Multi-asset rotation.
-- Real-money order placement before the validation gate.
-- Training models (IQ owns training, but not here).
+| Frame | Meaning |
+|---|---|
+| `result {success:true}` | acknowledged only — never sufficient |
+| `option` (same `request_id`) | authoritative order: id, fill price, expiry, `profit_income` |
+| `option` with `msg.message` | **rejection** — no `id`, so it is checked first |
+| `position-changed` `result:"opened"` | confirmed open |
+| `position-changed` `result:"win"` / `"loose"` | settlement and profit |
+| `positions-state` | live PnL — delayed, not used for confirmation |
+
+The broker spells a loss `loose`.
+
+`option.msg.profit_income` is the total return percent: `185` means a `85`
+payout. The client reports it as `payout=85%` and journals the fill.
+
+### When confirmation is missed
+
+A reply can be lost while the order is live — that happened once, and the
+journal recorded `unconfirmed` while a position was open. The client now asks
+the broker what it holds before failing: if a position exists on the
+`active_id`, the error names it and says the order will not be resent.
+
+---
+
+## Safety
+
+| Guard | Behaviour |
+|---|---|
+| Demo only | refuses unless the balance type is 4 |
+| One open position | asks `portfolio.get-positions` before sending |
+| Stake cap | `max_stake`, default 1.0 |
+| Session cap | `max_trades_per_session` |
+| Journal | intent written and fsynced before the frame leaves |
+| No retry | a timeout halts; a buy is never resent |
+| Rate correction | one resend only after an explicit rate refusal |
+| Stale price | a reference older than 5 s is refused |
+| Kill switch | `data/trade/KILL` blocks every send |
+
+---
+
+## Commands
+
+```powershell
+python -m tools trade balance
+python -m tools trade positions
+python -m tools trade buy --asset BCHUSD_otc --direction call --dry-run
+python -m tools trade buy --asset BCHUSD_otc --direction call --stake 1 --size 30 --watch
+python -m tools trade watch --option-id <id>
+```
+
+`--dry-run` prints the frame and sends nothing. `--watch` waits for the
+settlement in the same run. `--payout` is optional: the default asks the broker
+for the live quote.
+
+---
+
+## Investigating a log
+
+`iqoption_api/inspect.py` reads either log shape and pairs each order with the
+reply that shares its `request_id` and the settlement that names its
+`option_id`. That pairing is where every claim in this document came from.
+
+```powershell
+python -m tools trade inspect                     # newest log under data/
+python -m tools trade inspect --file <path>
+python -m tools trade inspect --names             # frame counts by name
+python -m tools trade inspect --grep profit       # search any payload
+python -m tools trade inspect --payout            # payout and commission frames
+```
+
+`--payout` is how the quote source was found: it surfaces every frame carrying a
+payout or commission key, including the `trading-params` reply.
+
+---
+
+## Verified on the demo account
+
+| Order | Direction | Size | Payout | Result |
+|---|---|---|---|---|
+| `14538502354` | call | 60 s | 85 | `loose` |
+| `14538504929` | put | 60 s | 85 | `loose` |
+| `14538556254` | call | 30 s | 85 | opened |
+| `14538559212` | call | 45 s | 85 | opened |
+| `14538570221` | call | 30 s | 85 quoted | `win` +0.85 |
+| `14538573843` | put | 30 s | 70 → 85 corrected | `win` +0.85 |
+| `14538580199` | call | 30 s | 85 quoted | `win` +0.85 |
+
+All $1, all placed without touching the page. The last three passed no payout.
+
+From the journal of the corrected order: send → confirmed in **0.364 s**; the
+whole sequence including the refusal and correction in **0.934 s**.
+
+---
+
+## Known gaps
+
+- Only the demo balance has been exercised.
+- The 30-second floor is measured on BCHUSD-OTC; another asset may differ.
+- No real-money path, and none should be added without the validation gate.
+- Automated order placement likely violates the broker's terms; the demo account
+  is the boundary.
 
 ---
 
 ## Related Documentation
 
-- [Active Build Plan](../planning/active-build-plan.md)
+- [Package reference](../../iqoption_api/README.md) — modules, protocol shapes, inspector
 - [Broker History](../data/10_BROKER_HISTORY.md)
-- [Dataset Store](../data/11_DATASET_STORE.md)
 - [Execution and Resolution](14_EXECUTION_AND_RESOLUTION.md)
-- [Interfaces](04_INTERFACES.md)
+- [Tools](../../tools/README.md)
 
 ---
 
-*Last updated: 2026-12-12*
+*Last updated: 2026-12-13*

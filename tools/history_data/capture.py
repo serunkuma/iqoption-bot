@@ -1,30 +1,36 @@
-"""Receive WebSocket frames from the Chrome extension, and send commands back.
+"""Frame capture for the history tool.
 
-The extension forwards every frame in both directions to a local socket. This
-module appends them to a JSONL session file and exposes ``send_all`` so the tool
-can ask the page to do something (pan the chart, reload, …).
+The socket itself lives in :mod:`iqoption_api.transport`; this module only adds
+the JSONL session writer, so capture and trading share one bridge.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
-import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
-import websockets
+from iqoption_api.transport import (
+    ACK_SOURCE,
+    CAPTURE_SOURCE,
+    COMMAND_SOURCE,
+    DEFAULT_HOST as DEFAULT_CAPTURE_HOST,
+    DEFAULT_PORT as DEFAULT_CAPTURE_PORT,
+    ExtensionBridge,
+)
 
-LOGGER = logging.getLogger("iqoption_bot.history_data.capture")
-
-DEFAULT_CAPTURE_HOST = "127.0.0.1"
-DEFAULT_CAPTURE_PORT = 8766
-
-CAPTURE_SOURCE = "IQ_CAPTURE"
-COMMAND_SOURCE = "IQ_COMMAND"
-ACK_SOURCE = "IQ_ACK"
+__all__ = [
+    "ACK_SOURCE",
+    "CAPTURE_SOURCE",
+    "COMMAND_SOURCE",
+    "CaptureServer",
+    "CaptureWriter",
+    "DEFAULT_CAPTURE_HOST",
+    "DEFAULT_CAPTURE_PORT",
+    "new_session_id",
+]
 
 #: Frame names that carry history bars.
 CANDLE_FRAME = "candles"
@@ -85,16 +91,6 @@ class CaptureWriter:
         if name == CANDLE_FRAME:
             self.candles += 1
 
-    def write_command(self, command: Mapping[str, Any], clients: int) -> None:
-        self._write(
-            {
-                "kind": "command",
-                "t": _now_ms(),
-                "clients": clients,
-                **{key: value for key, value in command.items() if key != "source"},
-            }
-        )
-
     def close(self) -> None:
         if self._handle is not None:
             try:
@@ -120,74 +116,9 @@ def _frame_name(payload: str) -> Optional[str]:
     return name if isinstance(name, str) else None
 
 
-@dataclass
-class CaptureServer:
-    """Serves the extension socket and can push commands back to the page."""
+class CaptureServer(ExtensionBridge):
+    """The shared bridge, wired to a JSONL writer."""
 
-    host: str
-    port: int
-    writer: CaptureWriter
-    clients: set = field(default_factory=set, repr=False)
-    acks: int = 0
-
-    async def serve(self, *, stop: Optional[asyncio.Event] = None) -> None:
-        async def handler(websocket: Any) -> None:
-            self.clients.add(websocket)
-            LOGGER.info("extension connected (%d client(s))", len(self.clients))
-            try:
-                async for raw in websocket:
-                    self._handle_message(raw)
-            except websockets.ConnectionClosed:
-                pass
-            finally:
-                self.clients.discard(websocket)
-                LOGGER.info("extension disconnected (%d client(s))", len(self.clients))
-
-        async with websockets.serve(
-            handler,
-            self.host,
-            self.port,
-            ping_interval=20,
-            ping_timeout=20,
-            max_size=8 * 1024 * 1024,
-        ):
-            LOGGER.info(
-                "Listening on ws://%s:%d (session=%s)",
-                self.host,
-                self.port,
-                self.writer.session_id,
-            )
-            if stop is None:
-                await asyncio.Future()
-            else:
-                await stop.wait()
-
-    def _handle_message(self, raw: Any) -> None:
-        try:
-            envelope = json.loads(raw)
-        except (json.JSONDecodeError, TypeError):
-            return
-        if not isinstance(envelope, dict):
-            return
-        source = envelope.get("source")
-        if source == CAPTURE_SOURCE:
-            self.writer.write_frame(envelope)
-        elif source == ACK_SOURCE:
-            self.acks += 1
-            LOGGER.info(
-                "ack: action=%s ok=%s", envelope.get("action"), envelope.get("ok")
-            )
-
-    async def send_all(self, message: Mapping[str, Any]) -> int:
-        """Send one command to every connected extension. Returns the count sent."""
-
-        payload = json.dumps(message, ensure_ascii=False)
-        sent = 0
-        for websocket in list(self.clients):
-            try:
-                await websocket.send(payload)
-                sent += 1
-            except Exception:
-                self.clients.discard(websocket)
-        self.writer.write_command(message, sent)
-        return sent
+    def __init__(self, host: str, port: int, writer: CaptureWriter) -> None:
+        super().__init__(host=host, port=port, sink=writer.write_frame)
+        self.writer = writer

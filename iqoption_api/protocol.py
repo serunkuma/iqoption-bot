@@ -1,0 +1,473 @@
+"""Frame builders and parsers, derived from captured traffic.
+
+Every shape here is taken from a real capture:
+
+* ``binary-options.open-option`` v2.0 with ``option_type_id: 12`` (blitz)
+* ``result`` → ``{"success": true}``
+* ``option`` → the confirmed order
+* ``position-changed`` → ``raw_event.binary_options_option_changed1``
+* ``positions-state`` → open positions
+* ``timeSync`` → server time in milliseconds
+"""
+
+from __future__ import annotations
+
+from typing import Any, Mapping, Optional
+
+from .models import Balance, Order, Position
+
+#: Blitz option type id, observed in the captured order.
+OPTION_TYPE_BLITZ = 12
+
+#: Prices travel as integers scaled by one million (185.164065 → 185164065).
+PRICE_SCALE = 1_000_000
+
+#: Smallest Blitz expiry this broker accepted. Sizes 1, 5, 15, 20, 25 and 29
+#: were all refused with "Cannot purchase an option (active is suspended)";
+#: 30, 45 and 60 were accepted. The message is misleading — the asset is fine.
+MIN_BLITZ_EXPIRATION = 30
+
+#: The broker spells a loss "loose".
+RESULT_OPENED = "opened"
+RESULT_WIN = "win"
+RESULT_LOSE = "loose"
+
+
+def build_open_option(
+    *,
+    request_id: int,
+    balance_id: int,
+    active_id: int,
+    direction: str,
+    stake: float,
+    price: float,
+    payout: Optional[int],
+    expiration_size: int,
+    expired: int,
+    local_time: int = 0,
+) -> dict[str, Any]:
+    """Build the order frame the page sends when you click CALL or PUT.
+
+    ``payout`` may be ``None``, in which case ``profit_percent`` is omitted and
+    the broker quotes the order itself.
+    """
+
+    if direction.lower() not in ("call", "put"):
+        raise ValueError("direction must be 'call' or 'put'")
+    if stake <= 0:
+        raise ValueError("stake must be positive")
+    if price <= 0:
+        raise ValueError("price must be positive")
+    if expiration_size <= 0:
+        raise ValueError("expiration_size must be positive")
+
+    body: dict[str, Any] = {
+        "user_balance_id": int(balance_id),
+        "active_id": int(active_id),
+        "option_type_id": OPTION_TYPE_BLITZ,
+        "direction": direction.lower(),
+        "expired": int(expired),
+        "refund_value": 0,
+        "price": float(stake),
+        "value": int(round(float(price) * PRICE_SCALE)),
+        "expiration_size": int(expiration_size),
+    }
+    if payout is not None:
+        body["profit_percent"] = int(payout)
+
+    return {
+        "name": "sendMessage",
+        "request_id": str(request_id),
+        "local_time": int(local_time),
+        "msg": {
+            "name": "binary-options.open-option",
+            "version": "2.0",
+            "body": body,
+        },
+    }
+
+
+def build_get_trading_params(
+    *,
+    request_id: int,
+    instrument_type: str = "blitz-option",
+    local_time: int = 0,
+) -> dict[str, Any]:
+    """Ask for the commission (payout) table (captured request shape)."""
+
+    return {
+        "name": "sendMessage",
+        "request_id": str(request_id),
+        "local_time": int(local_time),
+        "msg": {
+            "name": "trading-settings.get-trading-group-params",
+            "version": "2.0",
+            "body": {"instrument_type": instrument_type},
+        },
+    }
+
+
+def parse_trading_params(data: Mapping[str, Any], active_id: int) -> Optional[int]:
+    """The payout percent for ``active_id`` from a ``trading-params`` reply.
+
+    The reply carries ``commissions: [{"active_id": 2148, "value": 15}, ...]``.
+    ``value`` is the *commission*, so the payout the order frame must send as
+    ``profit_percent`` is ``100 - commission`` — verified: commission 15 is
+    accepted as ``profit_percent: 85``.
+    """
+
+    commission = parse_commission(data, active_id)
+    if commission is None:
+        return None
+    return 100 - commission
+
+
+def parse_commission(data: Mapping[str, Any], active_id: int) -> Optional[int]:
+    """The raw commission for ``active_id`` from a ``trading-params`` reply."""
+
+    if data.get("name") != "trading-params":
+        return None
+    message = data.get("msg")
+    if not isinstance(message, Mapping):
+        return None
+    for entry in message.get("commissions") or []:
+        if not isinstance(entry, Mapping):
+            continue
+        if entry.get("active_id") != int(active_id):
+            continue
+        value = entry.get("value")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return int(value)
+    return None
+
+
+def parse_actual_commission(data: Mapping[str, Any]) -> Optional[tuple[int, int]]:
+    """``(active_id, commission)`` from a rate-rejection ``option`` frame.
+
+    A refused order says::
+
+        {"message": "The option has not been purchased because of the profit
+                     rate change.",
+         "result": {"actual_commission": {"active_id": 2148, "commission": 15}}}
+    """
+
+    if data.get("name") != "option":
+        return None
+    message = data.get("msg")
+    if not isinstance(message, Mapping):
+        return None
+    result = message.get("result")
+    if not isinstance(result, Mapping):
+        return None
+    actual = result.get("actual_commission")
+    if not isinstance(actual, Mapping):
+        return None
+    try:
+        return int(actual["active_id"]), int(actual["commission"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def parse_time_sync(data: Mapping[str, Any]) -> Optional[int]:
+    """Server time in milliseconds from a ``timeSync`` frame."""
+
+    if data.get("name") != "timeSync":
+        return None
+    value = data.get("msg")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value)
+
+
+def parse_balances(data: Mapping[str, Any]) -> list[Balance]:
+    """Balances from either ``balance-changed`` shape."""
+
+    if data.get("name") != "balance-changed":
+        return []
+    message = data.get("msg")
+    if not isinstance(message, Mapping):
+        return []
+
+    found: list[Balance] = []
+    current = message.get("current_balance")
+    if isinstance(current, Mapping):
+        try:
+            found.append(
+                Balance(
+                    id=int(current["id"]),
+                    amount=float(current.get("amount", 0.0)),
+                    currency=str(current.get("currency", "")),
+                    type=None,
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            pass
+
+    if "id" in message and ("cash" in message or "amount" in message):
+        try:
+            found.append(
+                Balance(
+                    id=int(message["id"]),
+                    amount=float(message.get("cash", message.get("amount", 0.0))),
+                    currency=str(message.get("currency", "")),
+                    type=(
+                        int(message["type"])
+                        if isinstance(message.get("type"), int)
+                        else None
+                    ),
+                )
+            )
+        except (TypeError, ValueError):
+            pass
+    return found
+
+
+def parse_option_error(data: Mapping[str, Any]) -> Optional[str]:
+    """The broker's rejection text from an error-shaped ``option`` frame.
+
+    A refused order is answered with ``{"name": "option", "msg": {"message":
+    "..."}}`` and no ``id``, so it must be checked before :func:`parse_option`.
+    """
+
+    if data.get("name") != "option":
+        return None
+    message = data.get("msg")
+    if not isinstance(message, Mapping):
+        return None
+    if "id" in message:
+        return None
+    text = message.get("message")
+    return str(text) if isinstance(text, str) else None
+
+
+def parse_option(data: Mapping[str, Any]) -> Optional[Order]:
+    """The confirmed order from an ``option`` frame."""
+
+    if data.get("name") != "option":
+        return None
+    message = data.get("msg")
+    if not isinstance(message, Mapping):
+        return None
+    try:
+        created = int(message["created"])
+        expiry = int(message["exp"])
+        payout: Optional[int] = None
+        income = message.get("profit_income")
+        if isinstance(income, int) and not isinstance(income, bool):
+            # ``profit_income`` is the total return percent (100 + payout).
+            payout = income - 100
+        return Order(
+            option_id=int(message["id"]),
+            active_id=int(message.get("act", 0)),
+            direction=str(message.get("direction", "")),
+            stake=float(message.get("price", 0.0)),
+            open_price=float(message.get("value", 0.0)),
+            expiry=expiry,
+            created=created,
+            expiration_size=max(0, expiry - created),
+            payout_percent=payout,
+            option_type=str(message.get("type", "")),
+            raw=dict(message),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def parse_position_changed(data: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """The option lifecycle event, flattened."""
+
+    if data.get("name") != "position-changed":
+        return None
+    message = data.get("msg")
+    if not isinstance(message, Mapping):
+        return None
+    raw_event = message.get("raw_event")
+    if not isinstance(raw_event, Mapping):
+        return None
+    for value in raw_event.values():
+        if isinstance(value, Mapping) and "option_id" in value:
+            return dict(value)
+    return None
+
+
+def build_get_balances(
+    *,
+    request_id: int,
+    types_ids: tuple[int, ...] = (1, 4, 2),
+    tournaments_statuses_ids: tuple[int, ...] = (3, 2),
+    local_time: int = 0,
+) -> dict[str, Any]:
+    """Ask the broker for the balance list (captured request)."""
+
+    return {
+        "name": "sendMessage",
+        "request_id": str(request_id),
+        "local_time": int(local_time),
+        "msg": {
+            "name": "internal-billing.get-balances",
+            "version": "1.0",
+            "body": {
+                "types_ids": list(types_ids),
+                "tournaments_statuses_ids": list(tournaments_statuses_ids),
+            },
+        },
+    }
+
+
+def build_get_positions(
+    *,
+    request_id: int,
+    balance_id: int,
+    instrument_types: tuple[str, ...] = ("blitz-option",),
+    offset: int = 0,
+    limit: int = 30,
+    local_time: int = 0,
+) -> dict[str, Any]:
+    """Ask the broker for open positions (captured request)."""
+
+    return {
+        "name": "sendMessage",
+        "request_id": str(request_id),
+        "local_time": int(local_time),
+        "msg": {
+            "name": "portfolio.get-positions",
+            "version": "4.0",
+            "body": {
+                "offset": int(offset),
+                "limit": int(limit),
+                "user_balance_id": int(balance_id),
+                "instrument_types": list(instrument_types),
+            },
+        },
+    }
+
+
+def parse_balances_frame(data: Mapping[str, Any]) -> list[Balance]:
+    """Balances from the ``balances`` list reply."""
+
+    if data.get("name") != "balances":
+        return []
+    message = data.get("msg")
+    if not isinstance(message, list):
+        return []
+    found: list[Balance] = []
+    for raw in message:
+        if not isinstance(raw, Mapping):
+            continue
+        try:
+            found.append(
+                Balance(
+                    id=int(raw["id"]),
+                    amount=float(raw.get("amount", 0.0)),
+                    currency=str(raw.get("currency", "")),
+                    type=(
+                        int(raw["type"]) if isinstance(raw.get("type"), int) else None
+                    ),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    return found
+
+
+def _position(raw: Mapping[str, Any], expires_in: Any = None) -> Optional[Position]:
+    try:
+        return Position(
+            id=str(raw.get("id", "")),
+            active_id=(
+                int(raw["active_id"]) if raw.get("active_id") is not None else None
+            ),
+            direction=str(raw.get("direction", "")),
+            open_price=float(raw.get("open_price", 0.0)),
+            current_price=float(raw.get("current_price", 0.0)),
+            pnl=float(raw.get("pnl", 0.0)),
+            expected_profit=float(raw.get("expected_profit", 0.0)),
+            expires_in=int(expires_in) if isinstance(expires_in, int) else None,
+            instrument_type=str(raw.get("instrument_type", "")),
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_positions_frame(data: Mapping[str, Any]) -> list[Position]:
+    """Open positions from the ``positions`` reply."""
+
+    if data.get("name") != "positions":
+        return []
+    message = data.get("msg")
+    if not isinstance(message, Mapping):
+        return []
+    found: list[Position] = []
+    for raw in message.get("positions") or []:
+        if isinstance(raw, Mapping):
+            position = _position(raw)
+            if position is not None:
+                found.append(position)
+    return found
+
+
+def parse_positions_state(data: Mapping[str, Any]) -> list[Position]:
+    """Open positions from a ``positions-state`` frame."""
+
+    if data.get("name") != "positions-state":
+        return []
+    message = data.get("msg")
+    if not isinstance(message, Mapping):
+        return []
+    expires_in = message.get("expires_in")
+    found: list[Position] = []
+    for raw in message.get("positions") or []:
+        if isinstance(raw, Mapping):
+            position = _position(raw, expires_in)
+            if position is not None:
+                found.append(position)
+    return found
+
+
+def parse_result(data: Mapping[str, Any]) -> Optional[bool]:
+    """``result`` frames carry only success/failure."""
+
+    if data.get("name") != "result":
+        return None
+    message = data.get("msg")
+    if isinstance(message, Mapping) and isinstance(message.get("success"), bool):
+        return bool(message["success"])
+    return None
+
+
+def parse_last_price(data: Mapping[str, Any]) -> Optional[tuple[int, float, Optional[float]]]:
+    """``(active_id, close, at_seconds)`` from a price frame.
+
+    Two shapes carry a live price:
+
+    * ``candle-generated`` — one bar update, ``close`` is the current price.
+    * ``candles-generated`` — the tick stream, ``value`` is the mid price.
+
+    The second arrives far more often, so both are accepted. ``at`` is
+    nanoseconds since the epoch; it is absent on synthetic frames.
+    """
+
+    name = data.get("name")
+    message = data.get("msg")
+    if not isinstance(message, Mapping):
+        return None
+
+    if name == "candle-generated":
+        price_field = "close"
+    elif name == "candles-generated":
+        price_field = "value"
+    else:
+        return None
+
+    try:
+        active_id = int(message["active_id"])
+        close = float(message[price_field])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    at_seconds: Optional[float] = None
+    raw_at = message.get("at")
+    if isinstance(raw_at, int) and not isinstance(raw_at, bool) and raw_at > 0:
+        at_seconds = raw_at / 1_000_000_000.0
+    return active_id, close, at_seconds

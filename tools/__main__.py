@@ -17,10 +17,12 @@ from typing import Sequence
 
 COMMANDS: dict[str, str] = {
     "history_data": "tools.history_data.cli",
+    "trade": "tools.trade.cli",
 }
 
 DESCRIPTIONS: dict[str, str] = {
     "history_data": "Capture and inspect tick data under data/history",
+    "trade": "Place and inspect Blitz orders on the demo account",
 }
 
 

@@ -1,0 +1,242 @@
+# `iqoption_api`
+
+Status: Current
+
+Places Blitz orders on IQ Option by driving the Chrome extension's existing
+WebSocket. Every frame shape below was captured from a real session; nothing
+here is invented.
+
+```python
+from iqoption_api import IQClient, OrderLimits
+
+client = IQClient(
+    journal_path="data/trade/orders.jsonl",
+    limits=OrderLimits(max_stake=1.0, demo_only=True),
+)
+async with client:
+    await client.sync_time()
+    balance = await client.balance(demo=True)
+    order = await client.buy(
+        active_id=2148, direction="call", stake=1.0,
+        expiration_size=60, payout=85,
+    )
+    settlement = await client.wait_settlement(order.option_id)
+```
+
+---
+
+## Modules
+
+| Module | Responsibility |
+|---|---|
+| `transport.py` | Local bridge on `ws://127.0.0.1:8766`: receive frames, send frames, wait for a predicate |
+| `protocol.py` | Frame builders and parsers, one per captured shape |
+| `session.py` | Balance discovery and demo/real selection |
+| `orders.py` | Hard limits checked immediately before a send |
+| `journal.py` | Append-only JSONL order log, fsynced before the frame leaves |
+| `client.py` | `IQClient` facade |
+| `models.py` | `Balance`, `Order`, `Position`, `Settlement` |
+| `errors.py` | Typed failures |
+| `inspect.py` | Read a frame log and pair orders with replies and settlements |
+
+`tools/history_data` imports `transport.py` too, so capture and trading share one
+socket and cannot fight over the port.
+
+---
+
+## Protocol, as observed
+
+### Placing an order
+
+```json
+{"name":"sendMessage","request_id":"900002","local_time":819556,
+ "msg":{"name":"binary-options.open-option","version":"2.0",
+        "body":{"user_balance_id":108121381,"active_id":2148,"option_type_id":12,
+                "direction":"call","expired":1797170799,"refund_value":0,
+                "price":1,"value":186361885,"profit_percent":85,
+                "expiration_size":60}}}
+```
+
+| Field | Rule | Evidence |
+|---|---|---|
+| `option_type_id` | `12` — Blitz | captured order |
+| `price` | stake | captured order |
+| `value` | reference price × 1 000 000 | `186.361885 → 186361885` |
+| `expired` | `server_now + expiration_size − 1` | advisory; see below |
+| `expiration_size` | seconds; **minimum 30**, 45 and 60 also verified | `exp − created` |
+| `profit_percent` | payout percent — **mandatory** | broker rejects without it |
+| `user_balance_id` | demo balance id | `balances` reply, `type: 4` |
+
+**The broker decides the expiry.** Two live orders sent `expired` values that
+would have produced 19-second contracts and were still opened for 60 seconds:
+the reply always had `exp − created = expiration_size`.
+
+**The expiry floor is 30 seconds.** Sizes 1, 5, 15, 20, 25 and 29 were all
+refused with the same message, and 30, 45 and 60 were accepted:
+
+```text
+Cannot purchase an option (active is suspended)
+```
+
+That message is misleading — the asset is trading fine; the expiry is simply
+below the floor. `--expired-in` was used to rule out the `expired` field: a
+1-second size with a 30-second `expired` offset was refused identically.
+
+### Payout is quoted, not guessed
+
+`profit_percent` cannot be omitted — the broker answers:
+
+```text
+mandatory field OpenOptionRequestV2.ProfitPercent is not found in the json
+```
+
+The page gets the number from its own request:
+
+```json
+{"name":"sendMessage","request_id":"…",
+ "msg":{"name":"trading-settings.get-trading-group-params","version":"2.0",
+        "body":{"instrument_type":"blitz-option"}}}
+```
+
+The reply is a table, and `value` is a **commission**, not a payout:
+
+```json
+{"name":"trading-params",
+ "msg":{"commissions":[{"active_id":1897,"value":17},
+                       {"active_id":2148,"value":15}]}}
+```
+
+```text
+payout = 100 − commission        # 15 → 85
+```
+
+`IQClient.payout()` performs exactly that request and conversion, and `buy()`
+calls it when no payout is supplied, so `--payout` is optional.
+
+A wrong rate is answered with the real one, which makes the client
+self-correcting:
+
+```json
+{"name":"option","msg":{
+  "message":"The option has not been purchased because of the profit rate change.",
+  "result":{"actual_commission":{"active_id":2148,"commission":15}}}}
+```
+
+The order never opened, so one correction is safe: the client resends at
+`100 − actual_commission` and journals both attempts. A **timeout** is still a
+hard stop — it never resends.
+
+### Confirmation
+
+| Frame | Meaning |
+|---|---|
+| `result {success:true}` | acknowledged only — never sufficient |
+| `option` (same `request_id`) | authoritative: `id`, `value` (fill), `exp`, `profit_income` |
+| `option` with `msg.message` | **rejection** — no `id`, so check it first |
+| `position-changed` `result:"opened"` | position opened |
+| `position-changed` `result:"win"` / `"loose"` | settlement and profit |
+| `positions-state` | live PnL; delayed, not used for confirmation |
+
+The broker spells a loss `loose`. `profit_income: 185` means a payout of 85.
+
+### Account state
+
+Asked for, never awaited — an idle page pushes nothing.
+
+| Request | Reply |
+|---|---|
+| `internal-billing.get-balances` v1.0, `types_ids: [1,4,2]` | `balances` list |
+| `portfolio.get-positions` v4.0 | `positions` list |
+
+### Prices
+
+| Frame | Field | Notes |
+|---|---|---|
+| `candle-generated` | `close` | one bar update |
+| `candles-generated` | `value` | tick stream, several per second |
+
+The client takes the newest of either and refuses a price older than 5 seconds.
+The broker fills at its own price, so the reply's `value` is what matters.
+
+---
+
+## Safety
+
+| Guard | Behaviour |
+|---|---|
+| Demo only | refuses unless the balance type is 4 |
+| One open position | asks `portfolio.get-positions` before sending |
+| Stake cap | `max_stake`, default 1.0 |
+| Session cap | `max_trades_per_session` |
+| Journal | intent written and fsynced before the frame leaves |
+| No retry | a timeout halts; a buy is never resent |
+| Stale price | a reference older than 5 s is refused |
+| Kill switch | `data/trade/KILL` blocks every send |
+| Lost reply | asks for open positions before failing, and names any it finds |
+
+---
+
+## Inspecting a log
+
+`inspect.py` reads either log shape — `data/capture/<session>/frames.jsonl` from
+the history tool, or `data/trade/frames-<stamp>.jsonl` from
+`trade buy --log-frames` — and pairs each order with its reply and settlement.
+
+```python
+from iqoption_api import inspect
+
+report = inspect.build_report("data/trade/frames-20261213T170653.jsonl")
+for order in report.orders:
+    print(order.describe(), order.outcome)
+```
+
+| Helper | Returns |
+|---|---|
+| `read_frames(path)` | normalised `Frame` objects |
+| `order_requests(frames)` | outgoing order frames |
+| `replies(frames, request_id)` | frames answering that id |
+| `settlements(frames)` | position events that opened, won, or lost |
+| `payout_candidates(frames)` | frames carrying a payout or quote key |
+| `grep(frames, text)` | frames containing text |
+| `latest_log(root)` | newest log under a data root |
+| `build_report(path)` | orders paired with replies and settlements |
+
+This is how every claim above was found. The payout was located the same way:
+`trade inspect --payout` on a live log surfaces the frames carrying a payout or
+commission key, and the request that produces them is
+`trading-settings.get-trading-group-params`.
+
+---
+
+## Verified on demo
+
+| Order | Direction | Size | Payout | Outcome |
+|---|---|---|---|---|
+| `14538502354` | call | 60 s | 85 | `loose` |
+| `14538504929` | put | 60 s | 85 | `loose` |
+| `14538556254` | call | 30 s | 85 | opened |
+| `14538559212` | call | 45 s | 85 | opened |
+| `14538570221` | call | 30 s | 85 quoted | **`win`** +0.85 |
+| `14538573843` | put | 30 s | 70 → 85 corrected | **`win`** +0.85 |
+| `14538580199` | call | 30 s | 85 quoted | **`win`** +0.85 |
+
+$1 each. The last three used no payout argument at all.
+
+### Timing
+
+From the journal of the corrected order: send → confirmed in **0.364 s**, and
+the whole sequence (refused at 70, corrected, confirmed) in **0.934 s**.
+
+---
+
+## Known gaps
+
+- Only the demo balance has been exercised.
+- The 30-second floor is measured on BCHUSD-OTC; another asset may differ.
+- No real-money path, and none should be added without the validation gate.
+- Automated order placement likely violates the broker's terms; the demo account
+  is the boundary.
+
+---
+
+*Last updated: 2026-12-13*

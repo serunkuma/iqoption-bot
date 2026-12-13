@@ -2,7 +2,7 @@
 
 Status: Current
 
-> **Rebuild in progress.** The previous `engine/` package and `config/default.toml` were removed. This repository trades **IQ Option** and is not Pocket Auto v3 — Pocket Auto v3 is a concept donor only. The runnable path is paper-only.
+> **Rebuild in progress.** The previous `engine/` package and `config/default.toml` were removed. This repository trades **IQ Option** and is not Pocket Auto v3 — Pocket Auto v3 is a concept donor only. The runnable path is the demo account plus the paper lane.
 
 ## What This Is
 
@@ -13,12 +13,12 @@ Four layers:
 | **Tick ingress** | Chrome extension → `components/receiver.py` → `runner.py` | unique to this repository |
 | **Data Engine** | Ticks → candles, tick profiles, market snapshot | concept borrowed, code vendored in `pocket_core/` |
 | **Signal Engine** | Snapshot → candidate events | concept borrowed, code vendored in `pocket_core/` |
-| **Execution Engine** | Paper settlement today; Blitz broker orders are a later target | unique to this repository |
+| **Execution Engine** | Demo Blitz orders through `iqoption_api/`; paper settlement alongside | unique to this repository |
 
 IQ trains **its own models on its own data**. No Pocket-trained artifact is imported.
 
 > [!WARNING]
-> Not a working trading bot. There is no broker execution, no complete risk manager, no kill switch, and no demonstrated edge on real data.
+> Not a working trading bot. There is a demo order path with hard caps and a kill switch, but no real-money path, no complete risk manager, and no demonstrated edge on real data.
 
 ## Data Collection (Active)
 
@@ -42,6 +42,29 @@ derived-ticks.csv       candle_derived   4 points per bar (ohlc4-v1)
 ```
 
 See [Dataset Store](docs/data/11_DATASET_STORE.md) and [Tools](tools/README.md).
+
+## Trading (Demo)
+
+Orders go through the same extension bridge as the data tool. Everything is demo-only, $1 by default, and Blitz-only.
+
+```powershell
+# what the account looks like
+.\.venv\Scripts\python.exe -m tools trade balance
+.\.venv\Scripts\python.exe -m tools trade positions
+
+# print the exact frame, send nothing
+.\.venv\Scripts\python.exe -m tools trade buy --asset BCHUSD_otc --direction call --dry-run
+
+# one 30-second Blitz order at $1, then wait for the settlement
+.\.venv\Scripts\python.exe -m tools trade buy --asset BCHUSD_otc --direction call --stake 1 --size 30 --watch
+
+# explain what a recorded log contains
+.\.venv\Scripts\python.exe -m tools trade inspect
+```
+
+Verified on demo: 30- and 60-second calls and puts, confirmed and settled. The payout is quoted from the broker's own commission table, so `--payout` is optional. The order frame, the reply, and the settlement events are all captured traffic, not invented payloads.
+
+See [IQ Option API](docs/system/19_IQ_OPTION_API.md).
 
 ## Paper Lane (On Hold)
 
@@ -98,7 +121,7 @@ Planned:
 
 ```text
 chart history  -> history_data harvest -> candles + derived ticks -> IQ-owned models
-signal         -> (future) broker order  -> Blitz (demo first)
+signal         -> broker order (demo)   -> Blitz, verified end to end
 ```
 
 ## Repository Layout
@@ -109,10 +132,11 @@ iqoption-bot/
 ├── settings.json           # Asset, signal, receiver, execution, storage
 ├── config/                 # Event calibration overlay
 ├── pocket_core/            # Vendored Data + Signal engine (generated; do not edit)
+├── iqoption_api/           # Blitz orders, protocol shapes, frame inspector
 ├── engines/                # Market, signal, execution, risk, storage, telemetry
 ├── components/receiver.py  # Tick-feed boundary
 ├── chrome-extension/       # MV3 capture extension
-├── tools/                  # history_data (harvest, status) + repo maintenance
+├── tools/                  # history_data, trade, repo maintenance
 ├── data/                   # Local artifacts (gitignored)
 ├── tests/                  # Focused unittest coverage
 └── docs/                   # Start at docs/00_ORIENTATION.md
@@ -120,12 +144,12 @@ iqoption-bot/
 
 ## What It Does Not Do Yet
 
-- No broker order execution; no demo or live order path.
-- No kill switch, and no complete risk manager.
+- No real-money order path; the demo account is the boundary.
+- No signal-to-order automation: `trade buy` is a manual command.
+- No complete risk manager beyond fixed stake, one open position, and a kill switch.
 - No IQ-trained model artifact yet.
 - No dataset export or training pipeline yet.
-- No broker history client yet.
-- Single instrument only.
+- Single instrument at a time.
 - No evidence of positive expected value after payout.
 
 ## Documentation
@@ -152,4 +176,4 @@ iqoption-bot/
 
 ---
 
-*Last updated: 2026-12-12*
+*Last updated: 2026-12-13*
