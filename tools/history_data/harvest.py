@@ -14,9 +14,11 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 
 from .catalogue import find_catalogues, select_catalogue
+from engines.market.assets import names_match
 from .models import Candle, HarvestReport, derive_ticks
 from .storage import (
     candles_path,
+    coverage,
     derived_path,
     write_candles,
     write_derived,
@@ -26,6 +28,114 @@ from .storage import (
 HISTORY_REQUESTS = ("get-candles", "get-first-candles")
 
 DEFAULT_SYMBOL = "BCHUSD_otc"
+
+#: Request ids we send start high so they cannot collide with the page's own.
+REQUEST_ID_BASE = 900_000
+
+
+def build_candle_request(
+    *,
+    active_id: str | int,
+    size: int,
+    from_id: int,
+    to_id: int,
+    request_id: int,
+    local_time: int = 0,
+) -> dict:
+    """Build the same ``get-candles`` frame the chart sends when scrolling."""
+
+    return {
+        "name": "sendMessage",
+        "request_id": str(request_id),
+        "local_time": int(local_time),
+        "msg": {
+            "name": "get-candles",
+            "version": "2.0",
+            "body": {
+                "active_id": int(active_id),
+                "size": int(size),
+                "from_id": int(from_id),
+                "to_id": int(to_id),
+                "split_normalization": True,
+                "only_closed": True,
+            },
+        },
+    }
+
+
+def latest_state(path: Path | str, symbol: str) -> Optional[dict]:
+    """Oldest and newest candle id for ``symbol`` in a capture."""
+
+    parsed = parse_capture(path)
+    if not parsed.candles:
+        return None
+    name_by_id, _ = resolve_names(parsed.records, symbol)
+
+    best: Optional[dict] = None
+    for (active_id, size), candles in parsed.candles.items():
+        name = name_by_id.get(active_id)
+        if name is not None and not names_match(name, symbol):
+            continue
+        ids = [candle.candle_id for candle in candles if candle.candle_id]
+        numeric = []
+        for value in ids:
+            try:
+                numeric.append(int(value))
+            except (TypeError, ValueError):
+                continue
+        if not numeric:
+            continue
+        candidate = {
+            "asset": name or f"asset_{active_id}",
+            "active_id": active_id,
+            "size": size,
+            "oldest_id": min(numeric),
+            "newest_id": max(numeric),
+            "oldest_start": min(candle.start for candle in candles),
+            "candles": len(candles),
+        }
+        if best is None or candidate["candles"] > best["candles"]:
+            best = candidate
+    return best
+
+
+def response_summary(path: Path | str, request_id: int) -> Optional[dict]:
+    """Describe the response to one of our own requests, if it arrived."""
+
+    wanted = str(request_id)
+    for record in _read_records(path):
+        if record.get("kind") != "frame" or record.get("direction") != "in":
+            continue
+        data = _parse_frame(record)
+        if data is None or data.get("name") != "candles":
+            continue
+        if str(data.get("request_id")) != wanted:
+            continue
+        message = data.get("msg")
+        candles = message.get("candles") if isinstance(message, Mapping) else None
+        if not isinstance(candles, list) or not candles:
+            return {"count": 0, "first": None, "last": None}
+        starts = []
+        ids = []
+        for raw in candles:
+            if not isinstance(raw, Mapping):
+                continue
+            try:
+                starts.append(int(raw["from"]))
+            except (KeyError, TypeError, ValueError):
+                pass
+            try:
+                ids.append(int(raw["id"]))
+            except (KeyError, TypeError, ValueError):
+                pass
+        return {
+            "count": len(candles),
+            "first": min(starts) if starts else None,
+            "last": max(starts) if starts else None,
+            "min_id": min(ids) if ids else None,
+            "max_id": max(ids) if ids else None,
+        }
+    return None
 
 
 @dataclass
@@ -312,11 +422,17 @@ def harvest_session(
         target = candles_path(root, asset, size)
         written, _stored_total = write_candles(target, candles)
         report.written.append(str(written))
-        first = min(candle.start for candle in candles)
-        last = max(candle.start for candle in candles)
-        # Count is what this run stored; `status` reports the file total.
-        report.assets.setdefault(asset, {})[size] = (len(candles), first, last)
-        report.candles += len(candles)
+        report.added += len(candles)
+        # Report what is on disk, not just what this run added.
+        stored = coverage(root, asset, size)
+        if stored is None:
+            count, first, last = len(candles), min(c.start for c in candles), max(
+                c.start for c in candles
+            )
+        else:
+            count, first, last = stored
+        report.assets.setdefault(asset, {})[size] = (count, first, last)
+        report.candles += count
 
     if derive:
         for asset in sorted({asset for asset, _size in grouped}):
@@ -337,16 +453,24 @@ def harvest_session(
 
     if grouped:
         starts = [
-            candle.start for candles in grouped.values() for candle in candles
+            first
+            for by_size in report.assets.values()
+            for _count, first, _last in by_size.values()
         ]
-        report.captured_first = min(starts)
-        report.captured_last = max(starts)
+        ends = [
+            last
+            for by_size in report.assets.values()
+            for _count, _first, last in by_size.values()
+        ]
+        report.captured_first = min(starts) if starts else None
+        report.captured_last = max(ends) if ends else None
         if (
             report.window_start is not None
+            and report.captured_first is not None
             and report.captured_first > report.window_start + 60
         ):
             report.warnings.append(
-                "the chart did not scroll back to the requested start; "
+                "stored data does not reach the requested start; "
                 "the oldest bar is later than --from"
             )
 

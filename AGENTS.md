@@ -370,6 +370,10 @@ Deleted 2026-12-12: the orphaned `config/default.toml` and 16 dead test modules 
 | 2026-12-12 | Made the asset name the identity: `asset.symbol`, a generated `asset_names.json` registry, name-based tick filtering, and `history_data assets` extraction | Implementation agent |
 | 2026-12-13 | Simplified the history tool to `harvest` + `status`; deleted live capture, fetch, probe, review, and the `iqoption_api` scaffold; candles are canonical and ticks are derived | Implementation agent |
 | 2026-12-13 | Added friendly time windows to `harvest` (`--from yesterday`, `--from friday-close`, `--last 12h`) with coverage reporting | Implementation agent |
+| 2026-12-13 | Added a reverse command channel (server → extension) and a one-pan experiment (`--pan-once`) to test whether the chart accepts synthetic input | Implementation agent |
+| 2026-12-13 | Synthetic panning failed on the WebGL chart; added `--request-once`, which sends the page's own `get-candles` frame (paged by `from_id`/`to_id`) through the extension socket | Implementation agent |
+| 2026-12-13 | Confirmed the broker answers our requests; added `--backfill`, which pages below the oldest stored candle id until the target or the start of history | Implementation agent |
+| 2026-12-13 | Sanitised asset folder names (`US2000:N` → `US2000_N`) and made backfill grow its batch size adaptively up to `--max-count` | Implementation agent |
 
 ---
 

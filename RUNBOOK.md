@@ -35,12 +35,14 @@ History is collected on demand: open the chart, scroll, run one command, press C
 
 ```text
 capture  : ...\data\capture\20261213T093000000000Z
-Now scroll the IQ Option chart left. Press Ctrl+C when you have gone far enough.
-  frames=1240 candles=38
-  frames=3980 candles=142
+1. Reload the IQ Option page now (F5) so the chart requests its history.
+2. Then scroll left to reach further back.
+Press Ctrl+C when you have gone far enough.
 ```
 
-Scroll left as far as you need. The counter confirms the page is answering.
+Reloading first matters: the page requests its history on load. If the chart was already open before you started, those requests are gone.
+
+Scroll left as far as you need. The counter confirms the page is answering. If no candles arrive within 15 seconds, the tool says so.
 
 To keep only part of what you scrolled, add a window:
 

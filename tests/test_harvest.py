@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from tools.history_data.harvest import harvest_session, parse_capture
+from tools.history_data.harvest import (
+    build_candle_request,
+    harvest_session,
+    latest_state,
+    parse_capture,
+    response_summary,
+)
 from tools.history_data.storage import candles_path, derived_path, read_candles, read_derived
 
 BASE = 1_797_100_020  # aligned to a 60-second boundary
@@ -254,6 +261,282 @@ class HarvestTest(unittest.TestCase):
         )
         report = harvest_session(self.frames, self.store, now=NOW)
         self.assertIn("0/1 exact", report.validation)
+
+
+class RequestTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.capture = self.root / "capture" / "s1"
+        self.capture.mkdir(parents=True)
+        self.frames = self.capture / "frames.jsonl"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def write(self, records: list[dict]) -> None:
+        self.frames.write_text(
+            "\n".join(json.dumps(record) for record in records) + "\n",
+            encoding="utf-8",
+        )
+
+    def test_build_request_matches_the_page_shape(self) -> None:
+        frame = build_candle_request(
+            active_id=2148,
+            size=60,
+            from_id=100,
+            to_id=119,
+            request_id=900001,
+            local_time=5,
+        )
+        self.assertEqual("sendMessage", frame["name"])
+        self.assertEqual("900001", frame["request_id"])
+        self.assertEqual("get-candles", frame["msg"]["name"])
+        self.assertEqual("2.0", frame["msg"]["version"])
+        body = frame["msg"]["body"]
+        self.assertEqual(2148, body["active_id"])
+        self.assertEqual(60, body["size"])
+        self.assertEqual(100, body["from_id"])
+        self.assertEqual(119, body["to_id"])
+        self.assertTrue(body["only_closed"])
+
+    def test_latest_state_uses_the_symbol(self) -> None:
+        self.write(
+            [
+                catalogue_frame(),
+                request("1", 2148, size=60),
+                response("1", [bar(BASE + i * 60, size=60) for i in range(3)]),
+                request("2", 824, size=60),
+                response("2", [bar(BASE + 5000, size=60)]),
+            ]
+        )
+        state = latest_state(self.frames, "BCHUSD_otc")
+        assert state is not None
+        self.assertEqual("2148", state["active_id"])
+        self.assertEqual(3, state["candles"])
+        self.assertEqual(BASE, state["oldest_id"])
+
+    def test_latest_state_is_none_without_candles(self) -> None:
+        self.write([{"kind": "session_start"}])
+        self.assertIsNone(latest_state(self.frames, "BCHUSD_otc"))
+
+    def test_response_summary_finds_our_request(self) -> None:
+        self.write(
+            [
+                request("900001", 2148, size=60),
+                response("900001", [bar(BASE, size=60), bar(BASE + 60, size=60)]),
+            ]
+        )
+        summary = response_summary(self.frames, 900001)
+        assert summary is not None
+        self.assertEqual(2, summary["count"])
+        self.assertEqual(BASE, summary["first"])
+        self.assertEqual(BASE + 60, summary["last"])
+
+    def test_response_summary_is_none_when_absent(self) -> None:
+        self.write([request("900001", 2148)])
+        self.assertIsNone(response_summary(self.frames, 900001))
+
+    def test_response_summary_reports_an_empty_list(self) -> None:
+        self.write([response("900001", [])])
+        summary = response_summary(self.frames, 900001)
+        assert summary is not None
+        self.assertEqual(0, summary["count"])
+
+
+class BackfillLoopTest(unittest.TestCase):
+    """The loop pages backwards until a stop condition."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.capture = self.root / "capture" / "s1"
+        self.capture.mkdir(parents=True)
+        self.frames = self.capture / "frames.jsonl"
+        self.store = self.root / "history"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def seed(self) -> None:
+        self.frames.write_text(
+            "\n".join(
+                json.dumps(record)
+                for record in (
+                    catalogue_frame(),
+                    request("1", 2148, size=5),
+                    response("1", [bar(BASE, size=5), bar(BASE + 5, size=5)]),
+                )
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    class FakeWriter:
+        def __init__(self, path: Path) -> None:
+            self.path = path
+            self.candles = 1
+            self.frames = 1
+
+    class FakeServer:
+        def __init__(self, path: Path, empty_after: int = 99, cap: int = 10**9) -> None:
+            self.writer = BackfillLoopTest.FakeWriter(path)
+            self.acks = 0
+            self.sent = 0
+            self.empty_after = empty_after
+            self.cap = cap
+            self.sizes: list[int] = []
+
+        async def send_all(self, message: dict) -> int:
+            frame = message["frame"]
+            body = frame["msg"]["body"]
+            request_id = frame["request_id"]
+            self.sent += 1
+            requested = body["to_id"] - body["from_id"] + 1
+            self.sizes.append(requested)
+            candles = []
+            if self.sent <= self.empty_after:
+                take = min(requested, self.cap)
+                for offset in range(take):
+                    candle_id = body["from_id"] + offset
+                    start = candle_id * 5
+                    candles.append(
+                        {
+                            "id": candle_id,
+                            "from": start,
+                            "to": start + 5,
+                            "open": 100.0,
+                            "close": 100.5,
+                            "min": 99.0,
+                            "max": 101.0,
+                            "volume": 0,
+                        }
+                    )
+            with self.writer.path.open("a", encoding="utf-8") as handle:
+                handle.write(
+                    json.dumps(
+                        {
+                            "kind": "frame",
+                            "direction": "in",
+                            "name": "candles",
+                            "payload": json.dumps(
+                                {
+                                    "request_id": request_id,
+                                    "name": "candles",
+                                    "msg": {"candles": candles},
+                                }
+                            ),
+                        }
+                    )
+                    + "\n"
+                )
+            return 1
+
+    def test_pages_backwards_and_stops_at_the_limit(self) -> None:
+        from tools.history_data.cli import _backfill_loop
+
+        self.seed()
+        server = self.FakeServer(self.frames)
+        result = asyncio.run(
+            _backfill_loop(
+                server,
+                "BCHUSD_otc",
+                self.store,
+                count=5,
+                max_count=5,
+                wait=1.0,
+                max_requests=2,
+                pace=0.0,
+                target_start=None,
+            )
+        )
+        self.assertEqual(2, result["requests"])
+        self.assertEqual(10, result["candles"])
+        self.assertEqual("request limit reached", result["stop"])
+
+    def test_stops_when_the_broker_returns_nothing(self) -> None:
+        from tools.history_data.cli import _backfill_loop
+
+        self.seed()
+        server = self.FakeServer(self.frames, empty_after=1)
+        result = asyncio.run(
+            _backfill_loop(
+                server,
+                "BCHUSD_otc",
+                self.store,
+                count=5,
+                max_count=5,
+                wait=1.0,
+                max_requests=10,
+                pace=0.0,
+                target_start=None,
+            )
+        )
+        self.assertEqual(2, result["requests"])
+        self.assertEqual("broker returned no more candles", result["stop"])
+
+    def test_stops_when_the_target_is_reached(self) -> None:
+        from tools.history_data.cli import _backfill_loop
+
+        self.seed()
+        server = self.FakeServer(self.frames)
+        result = asyncio.run(
+            _backfill_loop(
+                server,
+                "BCHUSD_otc",
+                self.store,
+                count=5,
+                max_count=5,
+                wait=1.0,
+                max_requests=100,
+                pace=0.0,
+                target_start=BASE,
+            )
+        )
+        self.assertEqual("target reached", result["stop"])
+        self.assertLessEqual(result["earliest"], BASE)
+
+    def test_batch_grows_while_the_broker_answers_in_full(self) -> None:
+        from tools.history_data.cli import _backfill_loop
+
+        self.seed()
+        server = self.FakeServer(self.frames)
+        result = asyncio.run(
+            _backfill_loop(
+                server,
+                "BCHUSD_otc",
+                self.store,
+                count=2,
+                max_count=8,
+                wait=1.0,
+                max_requests=3,
+                pace=0.0,
+                target_start=None,
+            )
+        )
+        self.assertEqual([2, 4, 8], server.sizes)
+        self.assertEqual(8, result["batch"])
+        self.assertEqual(14, result["candles"])
+
+    def test_batch_plateaus_when_the_broker_truncates(self) -> None:
+        from tools.history_data.cli import _backfill_loop
+
+        self.seed()
+        server = self.FakeServer(self.frames, cap=3)
+        result = asyncio.run(
+            _backfill_loop(
+                server,
+                "BCHUSD_otc",
+                self.store,
+                count=2,
+                max_count=8,
+                wait=1.0,
+                max_requests=3,
+                pace=0.0,
+                target_start=None,
+            )
+        )
+        self.assertEqual([2, 4, 4], server.sizes)
 
 
 if __name__ == "__main__":

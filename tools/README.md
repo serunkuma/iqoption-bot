@@ -55,6 +55,114 @@ wrote    : ...\data\history\assets\BCHUSD-OTC\derived-ticks.csv (11280 rows)
 | `--no-validate` | skip the 5s→60s rollup check |
 | `--host`, `--port` | capture listener address |
 
+### Panning the chart (experiment)
+
+Scrolling far back by hand is slow, so the tool can ask the extension to pan the
+chart. This is an experiment: synthetic input is not trusted, and some charts
+ignore it.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools history_data harvest --pan-once
+```
+
+Flow: reload the page → the first candles arrive → the tool sends **one** pan →
+waits `--pan-wait` seconds → reports whether new candles appeared.
+
+```text
+pan      : sent (wheel, 400px) to 1 client(s); waiting 10s for new candles
+result   : pan works - 14 new candle responses after the pan
+```
+
+| Flag | Meaning |
+|---|---|
+| `--pan-once` | send one pan, then stop |
+| `--pan-method wheel\|drag` | how the extension pans |
+| `--pan-pixels` | drag distance |
+| `--pan-wait` | seconds to wait for new candles |
+
+If the result is "no new candles", try `--pan-method drag`. If both fail, the
+chart ignores synthetic events and panning would need CDP input instead.
+
+### Asking the broker directly (experiment)
+
+Synthetic panning did not drive the WebGL chart, so the tool can send the same
+`get-candles` frame the chart sends when you scroll. Read-only.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools history_data harvest --request-once
+```
+
+Flow: reload the page → the first candles arrive → the tool finds the oldest
+candle id for the asset → asks for the window just before it → reports.
+
+```text
+request  : active_id=2148 size=60s from_id=1197209 -> to_id=1197227 (request_id=900001)
+result   : works - 19 candles  2026-12-10 20:02:00 -> 2026-12-10 20:20:00
+```
+
+| Flag | Meaning |
+|---|---|
+| `--request-once` | send one request, then stop |
+| `--request-count` | how many bars to ask for (default 20) |
+| `--request-wait` | seconds to wait for the response |
+
+Paging is by candle `id`, not timestamp: `from_id` / `to_id` bound the window.
+If the result is "no response", the broker ignored our request id and the panning
+route (CDP input) is the remaining option.
+
+### Backfill: paging backwards automatically
+
+Once `--request-once` confirms the broker answers, the loop replaces scrolling
+entirely.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools history_data harvest --backfill --from friday-close
+```
+
+Reload the page, and it pages backwards on its own:
+
+```text
+backfill : BCHUSD-OTC 5s, paging below candle_id 14411530
+  request 1: +20 candles, earliest 2026-12-13 10:47:35
+  request 2: +20 candles, earliest 2026-12-13 10:45:55
+  ...
+backfill : 84 requests, 1680 candles, stop=target reached
+earliest : 2026-12-11 22:00:00
+```
+
+Stop conditions, in order of what usually fires:
+
+| Condition | Meaning |
+|---|---|
+| `target reached` | the earliest bar is at or before `--from` |
+| `broker returned no more candles` | you have reached the start of history |
+| `candle ids stopped moving` | the broker is not advancing; stop rather than loop |
+| `no response` twice | the request was ignored |
+| `request limit reached` | `--max-requests` (default 200) |
+
+| Flag | Meaning |
+|---|---|
+| `--backfill` | page backwards automatically |
+| `--request-count` | starting bars per request (default 200) |
+| `--max-count` | upper bound for the adaptive batch (default 2000) |
+| `--request-wait` | seconds to wait per response |
+| `--max-requests` | hard stop (default 200) |
+| `--pace-seconds` | pause between requests (default 0.5) |
+
+The batch starts at `--request-count` and **doubles** each time the broker answers
+in full, up to `--max-count`. If it returns fewer than asked, the size stays put —
+so the loop discovers the broker's real cap instead of assuming it.
+
+```text
+backfill : US2000:N 5s, paging below candle_id 17257263, batch 200
+  batch size -> 400
+  batch size -> 800
+  request 3: +800 candles, earliest 2026-12-09 04:12:00
+```
+
+It pages below the oldest candle id you already have, so re-running resumes
+instead of re-fetching.
+
 ### Time windows
 
 `--from` and `--to` accept dates, date-times, epoch values, or names. Everything is UTC; the resolved window is printed in both zones.
@@ -120,6 +228,9 @@ data/history/assets/BCHUSD-OTC/
 ├── candles-5s.csv          broker_seed      OHLC as the broker reported it
 └── derived-ticks.csv       candle_derived   4 points per bar, ohlc4-v1
 ```
+
+Folder names are sanitised for Windows — `US2000:N` is stored under `US2000_N`,
+and the `asset` column keeps the real name. `status` shows the real name.
 
 **Candles are canonical.** Everything else can be rebuilt from them, so this file is the one that matters.
 

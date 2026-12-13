@@ -153,6 +153,7 @@ class HarvestReport:
     requests: int = 0
     responses: int = 0
     candles: int = 0
+    added: int = 0
     derived: int = 0
     assets: dict[str, dict[int, tuple[int, int, int]]] = None  # type: ignore[assignment]
     written: list[str] = None  # type: ignore[assignment]
@@ -205,9 +206,11 @@ class HarvestReport:
         for asset, by_size in sorted(self.assets.items()):
             for size, (count, first, last) in sorted(by_size.items()):
                 lines.append(
-                    f"candles  : {asset} {size}s  count={count}  "
+                    f"candles  : {asset} {size}s  stored={count}  "
                     f"{format_utc(first)} -> {format_utc(last)}"
                 )
+        if self.added:
+            lines.append(f"added    : {self.added} bars this run")
         lines.append(f"derived  : {self.derived} ticks ({EXPANSION_VERSION})")
         if self.registry_entries:
             lines.append(f"registry : {self.registry_entries} entries")

@@ -14,6 +14,7 @@ from tools.history_data.storage import (
     derived_path,
     read_candles,
     read_derived,
+    safe_name,
     write_candles,
     write_derived,
 )
@@ -133,6 +134,45 @@ class DeriveTest(unittest.TestCase):
     def test_invalid_tick_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             DerivedTick(timestamp_ms=1, price=0.0)
+
+
+class SafeNameTest(unittest.TestCase):
+    def test_colon_is_replaced(self) -> None:
+        self.assertEqual("US2000_N", safe_name("US2000:N"))
+
+    def test_path_separators_are_replaced(self) -> None:
+        self.assertEqual("A_B_C", safe_name("A/B\\C"))
+
+    def test_trailing_dot_is_trimmed(self) -> None:
+        self.assertEqual("ABC", safe_name("ABC."))
+
+    def test_empty_becomes_asset(self) -> None:
+        self.assertEqual("asset", safe_name("   "))
+
+    def test_round_trip_keeps_the_real_name_in_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = candles_path(root, "US2000:N", 5)
+            self.assertIn("US2000_N", str(path))
+            write_candles(
+                path,
+                [
+                    Candle(
+                        asset="US2000:N",
+                        size=5,
+                        start=BASE,
+                        end=BASE + 5,
+                        open=100.0,
+                        high=101.0,
+                        low=99.0,
+                        close=100.5,
+                    )
+                ],
+            )
+            rows = read_candles(path)
+            self.assertEqual("US2000:N", rows[0].asset)
+            text = "\n".join(describe(root))
+        self.assertIn("US2000:N", text)
 
 
 if __name__ == "__main__":

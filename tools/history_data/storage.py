@@ -23,8 +23,27 @@ from .models import (
 )
 
 
+#: Characters Windows forbids in a path segment.
+INVALID_PATH_CHARS = frozenset('<>:"/\\|?*')
+
+
+def safe_name(asset: str) -> str:
+    """Filesystem-safe folder name for an asset.
+
+    Broker names can contain ``:`` (``US2000:N``), which Windows rejects. The
+    directory is sanitised; the rows keep the real name.
+    """
+
+    cleaned = "".join(
+        "_" if (char in INVALID_PATH_CHARS or ord(char) < 32) else char
+        for char in str(asset)
+    )
+    cleaned = cleaned.strip().rstrip(".")
+    return cleaned or "asset"
+
+
 def asset_dir(root: Path | str, asset: str) -> Path:
-    return Path(root) / asset
+    return Path(root) / safe_name(asset)
 
 
 def candles_path(root: Path | str, asset: str, size: int) -> Path:
@@ -156,14 +175,18 @@ def describe(root: Path | str) -> list[str]:
         return lines
 
     for directory in asset_dirs:
-        lines.append("")
-        lines.append(f"asset        : {directory.name}")
         files = _candle_files(directory)
+        by_file = {path: read_candles(path) for path in files}
+        asset_name = next(
+            (candle.asset for candles in by_file.values() for candle in candles),
+            directory.name,
+        )
+        lines.append("")
+        lines.append(f"asset        : {asset_name}")
         if not files:
             lines.append("  candles    : none")
-        for path in files:
+        for path, candles in by_file.items():
             size = path.stem.replace("candles-", "").replace("s", "")
-            candles = read_candles(path)
             if candles:
                 first = min(candle.start for candle in candles)
                 last = max(candle.start for candle in candles)
@@ -198,3 +221,15 @@ def coverage(root: Path | str, asset: str, size: int) -> Optional[tuple[int, int
         min(candle.start for candle in candles),
         max(candle.start for candle in candles),
     )
+
+
+def oldest_stored_id(root: Path | str, asset: str, size: int) -> Optional[int]:
+    """Smallest broker candle id already stored for one asset/size."""
+
+    ids = []
+    for candle in read_candles(candles_path(root, asset, size)):
+        try:
+            ids.append(int(candle.candle_id))
+        except (TypeError, ValueError):
+            continue
+    return min(ids) if ids else None

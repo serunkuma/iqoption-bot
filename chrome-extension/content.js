@@ -5,10 +5,11 @@ const MAX_QUEUED_MESSAGES = 500;
 const MAX_QUEUED_CAPTURE = 2000;
 
 class Forwarder {
-  constructor(url, label, maxQueue) {
+  constructor(url, label, maxQueue, onMessage) {
     this.url = url;
     this.label = label;
     this.maxQueue = maxQueue;
+    this.onMessage = onMessage;
     this.socket = null;
     this.timer = null;
     this.queue = [];
@@ -34,6 +35,12 @@ class Forwarder {
           this.socket.readyState === WebSocket.OPEN
         ) {
           this.socket.send(this.queue.shift());
+        }
+      };
+
+      this.socket.onmessage = (event) => {
+        if (this.onMessage) {
+          this.onMessage(event.data);
         }
       };
 
@@ -75,11 +82,36 @@ class Forwarder {
   }
 }
 
+// Commands arrive from the Python tool and are relayed into the page.
+function relayCommand(text) {
+  let command;
+  try {
+    command = JSON.parse(text);
+  } catch {
+    return;
+  }
+  if (command?.source !== "IQ_COMMAND") {
+    return;
+  }
+  window.postMessage(
+    {
+      source: "IQ_COMMAND",
+      action: command.action,
+      method: command.method,
+      pixels: command.pixels,
+      frame: command.frame,
+      id: command.id,
+    },
+    window.location.origin
+  );
+}
+
 const tickForwarder = new Forwarder(TICK_URL, "tick bridge", MAX_QUEUED_MESSAGES);
 const captureForwarder = new Forwarder(
   CAPTURE_URL,
   "frame capture",
-  MAX_QUEUED_CAPTURE
+  MAX_QUEUED_CAPTURE,
+  relayCommand
 );
 
 window.addEventListener("message", (event) => {
@@ -105,6 +137,18 @@ window.addEventListener("message", (event) => {
         direction: data.direction,
         t: data.t,
         payload: data.payload,
+      })
+    );
+    return;
+  }
+
+  if (data?.source === "IQ_ACK") {
+    captureForwarder.send(
+      JSON.stringify({
+        source: "IQ_ACK",
+        action: data.action,
+        ok: data.ok,
+        id: data.id,
       })
     );
   }
