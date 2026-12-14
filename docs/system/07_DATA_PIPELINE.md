@@ -83,11 +83,13 @@ Every row carries provenance: `broker_seed` for bars, `candle_derived` for recon
 | `data/runs/{run_id}/trades.jsonl` | open/settle events | run |
 | `data/runs/{run_id}/ticks.jsonl` | per-tick journal | run |
 | `data/event_ledger/{mode}/{run_id}/` | candidate ledger (`paper` or `demo`) | run |
-| `data/event_memory/{mode}/{asset}/chains.jsonl` | chain memory | asset |
+| `data/ticks/{asset}/{UTC-day}.csv` | canonical live ticks (`provenance=live`) | asset (runnable) |
 | `data/capture/{session}/frames.jsonl` | raw browser frames | session |
 | `data/history/assets/{asset}/candles-{size}s.csv` | broker bars | asset (runnable) |
 | `data/history/assets/{asset}/derived-ticks.csv` | reconstructed ticks | asset (runnable) |
-| `data/event_datasets/` | exported training frames | asset (planned) |
+| `data/event_datasets/` | built event and cycle datasets | asset (runnable) |
+| `data/models/{asset}/{version}.json` | trained-package manifest (asset, artifact, paper scope) | asset |
+| `data/payouts/` | quoted payout history | asset |
 
 ---
 

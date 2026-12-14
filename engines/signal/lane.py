@@ -30,6 +30,18 @@ class SignalLane:
     def mode(self) -> str:
         return str(getattr(self.calibration, "mode", ""))
 
+    @property
+    def feature_schema_version(self) -> str:
+        if self.engine == "event_driven":
+            from engines.signal.event_driven.feature_schema import (
+                FEATURE_SCHEMA_VERSION,
+            )
+
+            return FEATURE_SCHEMA_VERSION
+        from engines.signal.cycle_driven.features import FEATURE_SCHEMA_VERSION
+
+        return FEATURE_SCHEMA_VERSION
+
 
 def build_lane(settings: Settings) -> SignalLane:
     if settings.signal.engine not in ENGINES:

@@ -73,6 +73,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="payout percent; the default asks the broker for the live quote",
     )
     buy.add_argument(
+        "--min-payout",
+        type=int,
+        default=None,
+        help="refuse a quote below this percent; defaults to settings.execution.min_payout",
+    )
+    buy.add_argument(
         "--dry-run", action="store_true", help="print the frame and send nothing"
     )
     buy.add_argument(
@@ -198,6 +204,9 @@ def _positions(args) -> int:
 
 def _buy(args) -> int:
     active_id, name = _resolve_active_id(args.asset)
+    client_min_payout = int(
+        load_settings(args.settings, repo_root=ROOT).execution.min_payout
+    )
 
     async def action(client: IQClient):
         order = await client.buy(
@@ -208,6 +217,11 @@ def _buy(args) -> int:
             payout=args.payout,
             dry_run=args.dry_run,
             expired_in=args.expired_in,
+            min_payout=(
+                args.min_payout
+                if args.min_payout is not None
+                else client_min_payout
+            ),
         )
         if args.dry_run or not args.watch:
             return order, None

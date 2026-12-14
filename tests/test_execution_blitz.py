@@ -26,7 +26,7 @@ class FakeBrokerClient:
     def __init__(
         self,
         *,
-        payout: int = 85,
+        payout: int = 86,
         positions: list[Position] | None = None,
         order: Order | None = None,
         settlement: Settlement | None = None,
@@ -88,7 +88,7 @@ def make_order(*, option_id: int = 501, expiry_in: float = 60.0) -> Order:
         expiry=int(now + expiry_in),
         created=int(now),
         expiration_size=60,
-        payout_percent=85,
+        payout_percent=86,
         request_id=900123,
         raw={"id": option_id},
     )
@@ -98,7 +98,7 @@ def make_settlement(*, option_id: int = 501, result: str = "win") -> Settlement:
     return Settlement(
         option_id=option_id,
         result=result,
-        profit=1.85 if result == "win" else 0.0,
+        profit=1.86 if result == "win" else 0.0,
         amount=1.0,
         open_price=100.5,
         expiration_value=101.0 if result == "win" else 99.0,
@@ -146,7 +146,7 @@ class BlitzExecutionTest(unittest.IsolatedAsyncioTestCase):
         client = FakeBrokerClient(order=make_order(), settlement=make_settlement())
         engine = self._engine(client)
         await engine.start()
-        self.assertEqual(85, engine.payout_percent)
+        self.assertEqual(86, engine.payout_percent)
         trade = await engine.on_signal(
             make_signal(signal_expires_at=10_000.0), 100.0, 100.0
         )
@@ -157,8 +157,8 @@ class BlitzExecutionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(900123, trade.broker_request_id)
         self.assertEqual(100.5, trade.entry_price)
         self.assertEqual(1, len(client.buy_calls))
-        self.assertEqual(85, client.buy_calls[0]["payout"])
-        self.assertEqual(85, client.buy_calls[0]["min_payout"])
+        self.assertEqual(86, client.buy_calls[0]["payout"])
+        self.assertEqual(86, client.buy_calls[0]["min_payout"])
         self.assertEqual(60, client.buy_calls[0]["expiration_size"])
 
         await engine._settle_task
@@ -167,7 +167,7 @@ class BlitzExecutionTest(unittest.IsolatedAsyncioTestCase):
         assert settlement is not None
         self.assertTrue(settlement.settled)
         self.assertEqual("win", settlement.trade.outcome)
-        self.assertAlmostEqual(0.85, settlement.trade.profit)
+        self.assertAlmostEqual(0.86, settlement.trade.profit)
         self.assertEqual("broker", settlement.trade.settlement_source)
         self.assertIsNone(self.state.active_trade)
         self.assertIsNone(await engine.on_tick(161.0, 101.0))
@@ -193,6 +193,24 @@ class BlitzExecutionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(trade)
         self.assertEqual([], client.buy_calls)
         self.assertIn("order_skipped", [kind for kind, _ in self.events])
+
+    async def test_stale_payout_quote_is_refused(self) -> None:
+        client = FakeBrokerClient(order=make_order())
+        engine = self._engine(client)
+        await engine.start()
+        engine._payout_seen_at = time.time() - 10_000.0
+        client.payout_value = None
+        trade = await engine.on_signal(
+            make_signal(signal_expires_at=10_000.0), 100.0, 100.0
+        )
+        self.assertIsNone(trade)
+        self.assertEqual([], client.buy_calls)
+        reasons = [
+            fields.get("reason")
+            for kind, fields in self.events
+            if kind == "order_skipped"
+        ]
+        self.assertIn("payout_stale", reasons)
 
     async def test_rejected_order_is_journalled(self) -> None:
         client = FakeBrokerClient(order=make_order(), buy_error=Rejected("no"))
@@ -245,7 +263,7 @@ class BlitzExecutionTest(unittest.IsolatedAsyncioTestCase):
             open_price=100.0,
             current_price=100.0,
             pnl=0.0,
-            expected_profit=0.85,
+            expected_profit=0.86,
             expires_in=30,
             option_id=777,
         )
@@ -276,7 +294,7 @@ class BlitzExecutionTest(unittest.IsolatedAsyncioTestCase):
             open_price=100.0,
             current_price=100.0,
             pnl=0.0,
-            expected_profit=0.85,
+            expected_profit=0.86,
             expires_in=30,
             option_id=None,
         )

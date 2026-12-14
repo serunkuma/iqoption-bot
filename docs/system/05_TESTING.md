@@ -38,6 +38,12 @@ No test touches the network, a browser, or an account.
 | `test_paper_execution.py` | Open/hold/settle, draw handling, late estimates, unresolved |
 | `test_storage.py` | Run store, journals, candidate ledger paths |
 | `test_dataset.py` | CSV parts, header, rotation, atomic rename, dedupe, status, manifest |
+| `test_tick_store.py` | Canonical live tick corpus: schema, dedupe, status, event replay read |
+| `test_event_dataset.py` | Event samples built from a live tick file |
+| `test_event_calibration.py` | Chain removal, 0.86 payout floor, asset tick-size lookup |
+| `test_event_decision.py` | Weighted decision engine: level floors, rotation direction, no chain fields |
+| `test_event_package.py` | Package serving, filter veto, dead band |
+| `test_architecture.py` | Package import boundaries and runner-only wiring |
 | `test_tools_cli.py` | Hub dispatch, usage, unknown command, `history_data status`, active-id resolution |
 
 Helpers: `paper_helpers.py` builds settings and trades for the paper tests.

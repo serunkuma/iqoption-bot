@@ -151,9 +151,6 @@ class EventSnapshot:
     features: Mapping[str, float]
     available_features: FrozenSet[str]
     levels: Mapping[str, float] = field(default_factory=dict)
-    # Optional auction-chain context. Kept outside the 27-value schema so the
-    # feature contract and trained artifacts stay stable.
-    chain: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.timestamp):
@@ -191,7 +188,6 @@ class EventSnapshot:
                     raise ValueError(f"Event level {name!r} must be finite numeric")
                 cleaned[str(name)] = float(value)
             object.__setattr__(self, "levels", MappingProxyType(cleaned))
-        object.__setattr__(self, "chain", MappingProxyType(dict(self.chain)))
 
 
 def features_as_mapping(values: Mapping[str, float]) -> Dict[str, float]:

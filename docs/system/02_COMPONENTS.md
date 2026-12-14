@@ -29,6 +29,10 @@ Status: Current
 | Run store | Run metadata and directories | `engines/storage/runs.py` |
 | Journals | Events, signals, trades, ticks as JSONL | `engines/storage/journals.py` |
 | Candidate ledger | Candidate wiring to the candidate ledger | `engines/storage/candidates.py` |
+| Live tick corpus | Append normalized ticks per asset per UTC day | `engines/storage/ticks.py` |
+| Broker history reader | Warm-up candles from the stored broker corpus | `engines/storage/history_csv.py` |
+| Run session | Identity, payload, journals, and report finalisation shared by every lane | `engines/runtime/session.py` |
+| Payout log | Quoted payout history per run | `engines/execution/payout_log.py` |
 | Telemetry | Heartbeat, event lines, run log | `engines/telemetry/` |
 | Reporting | Run summary, breakdowns, broker reconciliation | `engines/reporting/` |
 | Settings | Typed settings loader and validation | `settings.py` |

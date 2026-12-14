@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -23,30 +22,11 @@ from .filter_features import FilterFeatureBuilder
 from .package_inference import TrainedPackageEngine
 from .trade_classification import candidate_direction
 from .cadence import CadenceGuard
-from .chain import EventChainMemory, context_tags
-from .chain_runtime import (
-    ChainPolicy,
-    ChainSettings,
-    ChainStore,
-    ForwardLabeler,
-    MotifMemory,
-    PendingLabel,
-    load_seed,
-)
 from .features import EventFeatureBuilder, InsufficientFeatureData
 from engines.signal.quality import normalize_quality
 
 if TYPE_CHECKING:
     from engines.data.feature_builder import MarketSnapshot
-
-
-@dataclass
-class _ChainState:
-    settings: ChainSettings
-    events: EventChainMemory
-    store: ChainStore
-    labeler: ForwardLabeler
-    policy: ChainPolicy
 
 
 class TriggerEngine:
@@ -68,8 +48,6 @@ class TriggerEngine:
         self.calibration = calibration
         self.detector = EventDetector(calibration.detector)
         self.feature_builder = EventFeatureBuilder()
-        self._chain_settings = calibration.chain
-        self._chain_states: Dict[tuple[str, str], _ChainState] = {}
         self.decision_engine: Optional[WeightedDecisionEngine] = None
         if calibration.mode == "manual":
             self.decision_engine = WeightedDecisionEngine(
@@ -99,10 +77,6 @@ class TriggerEngine:
         tick: TickData,
         state: RuntimeState,
     ) -> Optional[Signal]:
-        source = self._chain_source(state)
-        chain_state = self._ensure_chain(state.asset, source)
-        self._resolve_chain_labels(state.asset, source, tick)
-
         snapshot: Optional["MarketSnapshot"] = state.data_feature_snapshot
         if snapshot is None:
             self.last_rejection = {
@@ -134,7 +108,6 @@ class TriggerEngine:
         if not events:
             self.last_rejection = {"gate": "no_event", "reason": "No auction event fired"}
             return None
-        events = self._attach_chain(state.asset, source, events)
         for event in events:
             self._bump(state, f"matched:{event.event_id}")
         self._bump(state, "matched", len(events))
@@ -144,128 +117,6 @@ class TriggerEngine:
         else:
             signal = self._generate_manual_signal(events, snapshot, state)
         return signal
-
-    def _attach_chain(self, asset: str, source: str, events: list) -> list:
-        """Attach the prior auction story, then remember this tick's events.
-
-        Events that fire on the same tick are not chained to each other: they
-        describe one moment, not a sequence.
-        """
-        chain_state = self._chain_states[(asset, source)]
-        enriched = []
-        for event in events:
-            tags = context_tags(event.features)
-            chain = chain_state.events.features(
-                asset=asset,
-                event_id=event.event_id,
-                direction=event.event_direction,
-                timestamp=event.timestamp,
-                tags=tags,
-            )
-            enriched.append(replace(event, chain=chain))
-        for event in enriched:
-            chain_state.events.observe_event(
-                asset=asset,
-                event_id=event.event_id,
-                direction=event.event_direction,
-                timestamp=event.timestamp,
-                tags=context_tags(event.features),
-            )
-        return enriched
-
-    @staticmethod
-    def _chain_source(state: RuntimeState) -> str:
-        source = str(getattr(state, "run_source", "live") or "live")
-        run_id = str(getattr(state, "run_id", "") or "")
-        if source == "backtest" and run_id:
-            return f"backtest/{run_id}"
-        return source
-
-    def _ensure_chain(self, asset: str, source: str) -> _ChainState:
-        key = (asset, source)
-        state = self._chain_states.get(key)
-        if state is None:
-            store, motifs, _ = load_seed(self._chain_settings, asset, source)
-            state = _ChainState(
-                settings=self._chain_settings,
-                events=EventChainMemory(),
-                store=store,
-                labeler=ForwardLabeler(),
-                policy=ChainPolicy(self._chain_settings, motifs),
-            )
-            self._chain_states[key] = state
-        if self.decision_engine is not None:
-            self.decision_engine.chain_policy = state.policy
-        return state
-
-    def _resolve_chain_labels(
-        self, asset: str, source: str, tick: TickData
-    ) -> None:
-        state = self._chain_states.get((asset, source))
-        if state is None:
-            return
-        timestamp = float(getattr(tick, "timestamp_ms", 0) or 0) / 1000.0
-        if timestamp <= 0:
-            return
-        price = float(getattr(tick, "current_price", 0.0) or 0.0)
-        for row in state.labeler.resolve(timestamp, price):
-            if row.get("win") is not None:
-                state.policy.memory.add_chain(
-                    row,
-                    bool(row["win"]),
-                    asset=asset,
-                    timestamp=float(row["timestamp"]),
-                    seed=False,
-                )
-            if state.settings.memory_append:
-                state.store.append(asset, row)
-
-    def _register_chain_labels(
-        self,
-        asset: str,
-        events: list,
-        evaluations: Optional[list] = None,
-        state: Optional[RuntimeState] = None,
-        source: str = "live",
-    ) -> None:
-        chain_state = self._chain_states.get((asset, source))
-        if chain_state is None:
-            return
-        best: Dict[int, Any] = {}
-        for evaluation in evaluations or ():
-            if evaluation.direction == 0 or evaluation.score is None:
-                continue
-            current = best.get(evaluation.event.event_id)
-            if current is None or evaluation.score > current.score:
-                best[evaluation.event.event_id] = evaluation
-        run_id = getattr(state, "run_id", None)
-        for event in events:
-            evaluation = best.get(event.event_id)
-            direction = (
-                int(evaluation.direction)
-                if evaluation is not None
-                else int(event.event_direction)
-            )
-            chain_state.labeler.register(
-                PendingLabel(
-                    asset=asset,
-                    run_id=run_id,
-                    timestamp=float(event.timestamp),
-                    expiry_seconds=int(chain_state.settings.label_expiry_seconds),
-                    entry_price=float(event.price),
-                    direction=direction,
-                    chain=dict(event.chain),
-                    event_id=int(event.event_id),
-                    event_direction=int(event.event_direction),
-                    tags=str(event.chain.get("tags") or ""),
-                )
-            )
-
-    def flush_chain(self, timestamp: float) -> None:
-        for (asset, _source), chain_state in self._chain_states.items():
-            for row in chain_state.labeler.flush(float(timestamp)):
-                if chain_state.settings.memory_append:
-                    chain_state.store.append(asset, row)
 
     def _load_trained_engine(self, asset: str) -> Any:
         if self._trained_engine is not None and self._trained_asset == asset:
@@ -326,10 +177,6 @@ class TriggerEngine:
             )
         if isinstance(engine, TrainedPackageEngine):
             return self._generate_package_signal(events, snapshot, state)
-        self._register_chain_labels(
-            state.asset, events, None, state, self._chain_source(state)
-        )
-
         best: Optional[tuple] = None
         level = _martingale_level(state)
         floor = self.decision_engine.settings.min_score_for(level)
@@ -416,9 +263,6 @@ class TriggerEngine:
         level = _martingale_level(state)
         evaluations = self.decision_engine.evaluate_all(tuple(events), level=level)
         self._emit_candidates(state, evaluations)
-        self._register_chain_labels(
-            state.asset, events, evaluations, state, self._chain_source(state)
-        )
         for evaluation in evaluations:
             if not evaluation.admitted:
                 self._bump(state, f"abstain:{evaluation.reason}")
@@ -493,11 +337,6 @@ class TriggerEngine:
                     features=event.features,
                     available_features=event.available_features,
                     levels=event.levels,
-                    chain=event.chain,
-                    chain_prior=evaluation.chain_prior,
-                    chain_threshold=evaluation.chain_threshold,
-                    chain_node=evaluation.chain_node,
-                    chain_samples=evaluation.chain_samples,
                     regime=evaluation.regime,
                 )
             except Exception:
@@ -735,9 +574,6 @@ class TriggerEngine:
                 )
             )
         self._emit_candidates(state, evaluations)
-        self._register_chain_labels(
-            state.asset, events, evaluations, state, self._chain_source(state)
-        )
 
         admitted = [item for item in candidates if item["passed"]]
         best = max(
@@ -845,7 +681,6 @@ class TriggerEngine:
             "features": dict(event.features),
             "available_features": sorted(event.available_features),
             "levels": dict(event.levels),
-            "chain": dict(event.chain),
             "mode": mode,
             "confidence_is_calibrated_probability": quality.confidence_is_calibrated_probability,
             "probability": quality.probability,
@@ -858,25 +693,6 @@ class TriggerEngine:
             "snapshot_provenance": snapshot.provenance.to_dict(),
             "structure": snapshot.structure.to_dict(),
         }
-        chain_context = dict(event.chain)
-        chain_policy = (
-            self.decision_engine.chain_policy
-            if self.decision_engine is not None
-            else None
-        )
-        if chain_policy is not None:
-            level = int(decision_details.get("martingale_level", 1) or 1)
-            decision = chain_policy.evaluate(event.chain, level)
-            chain_context.update(
-                {
-                    "prior": decision.prior,
-                    "threshold": decision.threshold,
-                    "node": decision.node,
-                    "samples": decision.samples,
-                    "reason": decision.reason,
-                }
-            )
-        context["chain"] = chain_context
         context.update(decision_details)
         return Signal(
             direction=direction,

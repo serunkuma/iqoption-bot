@@ -100,7 +100,6 @@ class HistoryCliTest(unittest.TestCase):
                         "data_root": str(self.root / "data"),
                         "run_root": str(self.root / "runs"),
                         "ledger_root": str(self.root / "ledger"),
-                        "chain_root": str(self.root / "chain"),
                         "model_root": str(self.root / "models"),
                         "manifest_root": str(self.root / "manifests"),
                         "history_root": str(self.root / "history"),

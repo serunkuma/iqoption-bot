@@ -66,7 +66,7 @@ class RunnerDemoTest(unittest.IsolatedAsyncioTestCase):
         calibration.parent.mkdir(parents=True)
         calibration.write_text(
             json.dumps(
-                {"mode": "rule", "trigger_mode": "bar", "payout_floor": 0.85}
+                {"mode": "rule", "trigger_mode": "bar", "payout_floor": 0.86}
             ),
             encoding="utf-8",
         )
@@ -105,7 +105,7 @@ class RunnerDemoTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((run_dir / "report.json").is_file())
         report = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
         self.assertEqual(1, report["summary"]["wins"])
-        self.assertAlmostEqual(0.85, report["summary"]["net"])
+        self.assertAlmostEqual(0.86, report["summary"]["net"])
         trades = (run_dir / "trades.jsonl").read_text(encoding="utf-8")
         self.assertIn('"mode": "demo"', trades)
         self.assertIn('"outcome": "win"', trades)

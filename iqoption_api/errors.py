@@ -27,6 +27,10 @@ class NoBalance(IQOptionError):
     """No usable account balance was found."""
 
 
+class PositionUnreadable(IQOptionError):
+    """The broker returned positions, but none could be parsed."""
+
+
 class NotDemo(IQOptionError):
     """The requested balance is not a demo balance."""
 

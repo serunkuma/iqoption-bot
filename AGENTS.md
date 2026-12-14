@@ -95,11 +95,13 @@ iqoption-bot/
 │   ├── signal/                     # Calibration, package preflight, runtime, lanes
 │   ├── execution/                  # Execution protocol, paper engine, settlement
 │   ├── risk/                       # Fixed stake
-│   ├── storage/                    # Runs, journals, candidates, dataset writer
+│   ├── runtime/                    # RunSession identity/journals/report, provenance
+│   ├── storage/                    # Runs, journals, candidates, tick store, dataset writer
 │   └── telemetry/                  # Heartbeat and event lines
 ├── tools/                          # CLI hub: python -m tools <command>
 │   ├── __main__.py
 │   ├── history_data/               # Data acquisition: harvest | status
+│   ├── signal/                     # report | dataset | train | evaluate | inspect
 │   ├── trade/                      # Demo Blitz orders: balance | positions | buy | watch | inspect
 │   ├── check_docs.py
 │   ├── install_hooks.py
@@ -198,7 +200,17 @@ A trade run and the paper lane both want the bridge, so a live order and a live 
 .\.venv\Scripts\python.exe runner.py paper
 
 # Bars-only cycle rule report (no browser, no artifact)
-.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.85
+.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.86
+
+# Cycle dataset and package from the broker candle corpus
+.\.venv\Scripts\python.exe -m tools signal dataset --engine cycle_driven --asset BCHUSD-OTC --payout 0.86
+.\.venv\Scripts\python.exe -m tools signal train --engine cycle_driven --asset BCHUSD-OTC --dataset data\event_datasets\BCHUSD_OTC\cycle_bar.jsonl --output data\models\cycle --version v1
+.\.venv\Scripts\python.exe -m tools signal inspect --package data\models\cycle\BCHUSD_OTC\v1
+
+# Event dataset from recorded live ticks, then train, score, and inspect
+.\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset BCHUSD_otc --ticks data\ticks\BCHUSD_otc\2026-12-14.csv
+.\.venv\Scripts\python.exe -m tools signal train --engine event_driven --asset BCHUSD_otc --dataset data\event_datasets\BCHUSD_otc\event.jsonl --output data\models\event --version v1
+.\.venv\Scripts\python.exe -m tools signal evaluate --package data\models\event\BCHUSD_otc\v1 --dataset data\event_datasets\BCHUSD_otc\event.jsonl --payout 0.86
 
 # Run report and broker reconciliation
 .\.venv\Scripts\python.exe -m tools report --run latest
@@ -206,6 +218,10 @@ A trade run and the paper lane both want the bridge, so a live order and a live 
 ```
 
 `mode: demo` sends Blitz demo orders; the banner and `run.json` say so. `replay` forces paper. Ctrl+C during an open demo trade waits for the broker settlement, bounded by the contract plus `execution.shutdown_settle_seconds`.
+
+Training defaults to a payout of 0.86. The break-even win rate is `1 / (1 + 0.86) = 53.76%`; a package below that gate on held-out sessions is not an edge. `signal evaluate` scores a frozen package on a dataset — it is not a live result.
+
+Every live paper or demo run appends normalized ticks to `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`). That store is the training corpus; derived ticks never enter it. `history_data status` reports its row counts.
 
 ### Tests and documentation
 
@@ -236,18 +252,20 @@ IQ Option Traderoom
   -> iqoption_api/ticks.py           (per-asset subscription: received_at, stale guard)
   -> engines/market/                 (normalize to TickData for the configured asset)
   -> engines/signal/                 (Data Engine + the selected signal engine)
-  -> engines/execution/              (paper settlement)
-  -> journals, telemetry, run store
+  -> engines/execution/              (paper settlement or demo Blitz)
+  -> engines/storage/ticks.py        (data/ticks: canonical live tick corpus)
+  -> engines/runtime/session.py      (RunSession: identity, journals, report)
 ```
 
 Planned additions:
 
 ```text
 chart history -> tools history_data harvest -> candles + derived ticks -> IQ-owned models
-signal        -> (future) broker order      -> Blitz (demo first)
+live ticks    -> tools signal dataset|train|evaluate -> data/models (paper scope)
+signal        -> (future) broker order -> live Blitz (demo proven first)
 ```
 
-`engines/` is a root package; nothing imports a `pocket_core` or `core` package.
+`engines/` is a root package; nothing imports a `pocket_core` or `core` package. `engines/runtime/session.py` owns run bookkeeping, so paper, demo, and replay share one payload and one report path.
 
 ---
 
@@ -274,7 +292,7 @@ signal        -> (future) broker order      -> Blitz (demo first)
 | `execution` | `settlement_timeout_seconds`, `shutdown_settle_seconds` | Broker settlement waits |
 | `execution` | `demo_only`, `kill_switch_path`, `payout_refresh_seconds` | Demo safety and quote refresh |
 | `reporting` | `enabled`, `markdown`, `html` | Run report outputs |
-| `storage` | `data_root`, `run_root`, `ledger_root`, `chain_root`, `model_root`, `manifest_root`, `history_root`, `datasets_root` | Local artifact roots |
+| `storage` | `data_root`, `run_root`, `ledger_root`, `model_root`, `manifest_root`, `history_root`, `datasets_root`, `tick_root`, `payout_root` | Local artifact roots |
 | `telemetry` | `heartbeat_seconds` | Heartbeat interval |
 
 Bridge host and port may be overridden per run; the staleness window (`STALE_AFTER_SECONDS = 5`) and queue depth (`DEFAULT_QUEUE = 4096`) are fixed in `iqoption_api/ticks.py` and deliberately not configurable.
@@ -351,6 +369,13 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 | 2026-12-14 | Ctrl+C waits for the open broker trade, bounded by the contract plus `shutdown_settle_seconds` | The user chose block-until-settled; a bounded wait avoids an indefinite hang and records `unresolved_broker` otherwise |
 | 2026-12-14 | The first demo lane has no session or daily-loss cap | Explicit user choice: one open trade, fixed stake, payout floor, and kill switch only |
 | 2026-12-14 | Run reports include JSON, Markdown, and static HTML plus broker-journal reconciliation | The user asked for HTML; reconciliation catches a missing confirmation or a profit mismatch |
+| 2026-12-14 | The minimum payout is 0.86 everywhere: `execution.payout`, `execution.min_payout`, both calibration floors, and training defaults | The user set the account's minimum. The gate is `1 / (1 + 0.86) = 53.76%`, so 0.85-era numbers are not evidence for this account |
+| 2026-12-14 | Chain memory is deleted, not disabled | The user called it a failed experiment. A dormant feature keeps its schema keys, tests, and store alive; deleting it keeps the event engine honest about what it actually uses |
+| 2026-12-14 | The candidate ledger is kept | It is an append-only record of what the engine considered; it costs one JSONL line per candidate and is the raw material for the event dataset |
+| 2026-12-14 | Every paper and demo run writes normalized ticks to `data/ticks/{asset}/{UTC-day}.csv` with `provenance=live` | The training corpus must be IQ ticks, not candles. Writing during every run removes a separate capture step and keeps derived ticks out of the corpus |
+| 2026-12-14 | A trained package is resolved through a manifest in `data/models/{asset}/{version}.json` with `promotion_scope: paper` | The trainer emits `metadata.json`; the lane needs a reviewable pin naming asset, artifact, scope, and payout. A mismatch fails closed before the bridge opens |
+| 2026-12-14 | `RunSession` owns run identity, journals, payload, and report finalisation | Paper, demo, and replay had three copies of the same bookkeeping; one owner means one `run.json` shape and one place a field is added |
+| 2026-12-14 | `tests/test_architecture.py` enforces package import boundaries | A layering rule that is only documented decays; the test reads source, so a forbidden import fails even if never executed |
 
 ### Known Limitations
 
@@ -361,8 +386,8 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 - The live `positions` reply has not been captured with an open entry; adoption depends on `external_id` or the nested raw event and halts if it cannot resolve one.
 - Awaiting `buy` pauses the tick loop for roughly the confirmation latency; the gap is logged but not yet compensated.
 - Blitz has a 30-second expiry floor; a one-second contract is not offered by this broker.
-- No IQ-trained model artifact and no training pipeline yet.
-- No introduced-model edge on real data has been demonstrated.
+- A dataset, training, and evaluation pipeline exists (`tools signal dataset|train|evaluate`), but no IQ-trained artifact has been validated on held-out live ticks.
+- No introduced-model edge on real data has been demonstrated. The shipped cycle package is a wiring and gate check, not evidence.
 - The cycle rule report is a baseline with bar-close settlement; it is not a tick-path backtest and not evidence of an edge.
 - Single instrument per capture; the lane filters to one `active_id`.
 - The page is only observed to stream `candle-generated` for the chart that is open; several subscriptions are supported but live multi-asset streaming is unverified.
@@ -481,9 +506,13 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 | 2026-12-14 | Added the `signal.engine` lane switch, `engines/signal/lane.py`, a shared `SignalRuntime`, payout-floor startup validation, the cycle `trigger_mode: "bar"` path, and `tools signal report` | Implementation agent |
 | 2026-12-14 | Wired the demo execution engine: async execution protocol, `BlitzExecutionEngine`, `ExecutionGuard`, position adoption, broker settlement, `settings.mode` schema 3, `min_payout`, kill switch, and shutdown wait | Implementation agent |
 | 2026-12-14 | Added run logging and reporting: `events.jsonl`, `run.log`, `report.json`/`.md`/`.html`, `tools report`, and broker-journal reconciliation | Implementation agent |
+| 2026-12-14 | Independent-system pass: donor chain memory deleted; payout raised to 0.86 with a 53.76% gate; strict `positions()` parsing and adoption validation; payout quote staleness; execution exceptions halt instead of escaping; `--min-payout` on `tools trade buy` | Implementation agent |
+| 2026-12-14 | Added the canonical live tick store (`engines/storage/ticks.py`, `data/ticks`) written by every paper/demo run, `describe_ticks` in `history_data status`, broker-candle warm-up seeding, and event replay reading the tick-store schema | Implementation agent |
+| 2026-12-14 | Added `tools signal` dataset, train, evaluate, and inspect for both engines, the event-package manifest writer (`data/models/{asset}/{version}.json`), and cycle asset identity in package metadata | Implementation agent |
+| 2026-12-14 | Extracted `engines/runtime/` (`RunSession`, provenance), decoupled `engines/storage/candidates.py` from signal feature modules, trimmed the donor-only contracts, added the architecture boundary test, and ported the chain-free event decision/calibration/package tests | Implementation agent |
 
 ---
 
 ## 13. Last Updated
 
-**2026-12-14 — demo execution wired end to end; run logging, reports, and broker reconciliation; two signal engines behind one switch**
+**2026-12-14 — independent-system pass complete: donor chain memory deleted, 0.86 payout floor with a 53.76% gate, canonical live tick store, owned dataset/train/evaluate tools for both engines, `RunSession`, trimmed contracts, and enforced import boundaries**

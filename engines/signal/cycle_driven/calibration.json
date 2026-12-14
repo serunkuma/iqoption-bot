@@ -2,8 +2,8 @@
   "mode": "rule",
   "expiry_seconds": 60,
   "signal_valid_for_seconds": 8,
-  "payout_floor": 0.87,
-  "min_probability": 0.5208,
+  "payout_floor": 0.86,
+  "min_probability": 0.5376,
   "rule_probability": 0.55,
   "streak": {
     "min_length": 3,

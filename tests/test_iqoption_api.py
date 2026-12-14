@@ -9,8 +9,14 @@ import unittest
 from pathlib import Path
 
 from iqoption_api import protocol
-from iqoption_api.client import IQClient
-from iqoption_api.errors import CapExceeded, KillSwitch, NotDemo, PayoutBelowFloor
+from iqoption_api.client import IQClient, parse_positions_strict
+from iqoption_api.errors import (
+    CapExceeded,
+    KillSwitch,
+    NotDemo,
+    PayoutBelowFloor,
+    PositionUnreadable,
+)
 from iqoption_api.journal import OrderJournal
 from iqoption_api.models import Balance, Position, Settlement
 from iqoption_api.orders import OrderLimits, check_limits
@@ -128,6 +134,18 @@ class RequestBuildersTest(unittest.TestCase):
         self.assertEqual(1, len(positions))
         self.assertEqual("abc", positions[0].id)
 
+    def test_unreadable_positions_refuse_to_look_flat(self) -> None:
+        frame = {
+            "name": "positions",
+            "msg": {"positions": [{"unexpected": "shape"}]},
+        }
+        with self.assertRaises(PositionUnreadable):
+            parse_positions_strict(frame, "positions")
+
+    def test_empty_positions_are_flat(self) -> None:
+        frame = {"name": "positions", "msg": {"positions": [], "total": 0}}
+        self.assertEqual([], parse_positions_strict(frame, "positions"))
+
 
 class BuildOrderTest(unittest.TestCase):
     def frame(self, **overrides):
@@ -138,7 +156,7 @@ class BuildOrderTest(unittest.TestCase):
             direction="call",
             stake=1.0,
             price=185.164065,
-            payout=85,
+            payout=86,
             expiration_size=30,
             expired=1797167095,
         )
@@ -159,7 +177,7 @@ class BuildOrderTest(unittest.TestCase):
         self.assertEqual(1797167095, body["expired"])
         self.assertEqual(1.0, body["price"])
         self.assertEqual(185164065, body["value"])
-        self.assertEqual(85, body["profit_percent"])
+        self.assertEqual(86, body["profit_percent"])
         self.assertEqual(30, body["expiration_size"])
 
     def test_value_is_price_scaled_by_a_million(self) -> None:
@@ -567,7 +585,7 @@ class PayoutFloorTest(unittest.IsolatedAsyncioTestCase):
                 stake=1.0,
                 expiration_size=60,
                 payout=70,
-                min_payout=85,
+                min_payout=86,
             )
 
     async def test_above_floor_stops_before_the_bridge(self) -> None:
@@ -588,8 +606,8 @@ class PayoutFloorTest(unittest.IsolatedAsyncioTestCase):
                 direction="call",
                 stake=1.0,
                 expiration_size=60,
-                payout=85,
-                min_payout=85,
+                payout=86,
+                min_payout=86,
             )
 
 

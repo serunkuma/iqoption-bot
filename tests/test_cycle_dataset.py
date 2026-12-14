@@ -35,7 +35,7 @@ def make_candles(count: int, *, rising: bool = True) -> list[CandleSnapshot]:
 class BarDatasetTest(unittest.TestCase):
     def setUp(self) -> None:
         self.calibration = CycleDrivenCalibration.from_mapping(
-            {"mode": "rule", "trigger_mode": "bar", "payout_floor": 0.85}
+            {"mode": "rule", "trigger_mode": "bar", "payout_floor": 0.86}
         )
 
     def test_builds_samples_without_ticks(self) -> None:
@@ -44,7 +44,7 @@ class BarDatasetTest(unittest.TestCase):
             session="test",
             calibration=self.calibration,
             tick_size=0.01,
-            payout=0.85,
+            payout=0.86,
         )
         self.assertGreater(dataset.candidates, 0)
         self.assertGreater(len(dataset.samples), 0)
@@ -61,7 +61,7 @@ class BarDatasetTest(unittest.TestCase):
             session="test",
             calibration=self.calibration,
             tick_size=0.01,
-            payout=0.85,
+            payout=0.86,
         )
         times = [sample.entry_time for sample in dataset.samples]
         self.assertEqual(times, sorted(times))

@@ -6,8 +6,6 @@ the candidate ledger, and the stale-tick guard; the trigger is injected from
 
 - ``update_from_context(tick, state)``
 - ``generate_signal(tick=..., state=...)``
-
-Chain memory is an event-engine capability only; it is flushed when present.
 """
 
 from __future__ import annotations
@@ -86,6 +84,11 @@ class SignalRuntime:
         """Update the payout the signal engines gate against."""
         self.state.payout_rate = float(payout)
 
+    def seed_candles(self, candles: Any, *, now: Optional[float] = None) -> None:
+        """Seed completed candles from broker history; tick profiles stay live."""
+        if candles:
+            self.data_engine.seed_signal_history(candles, now=now)
+
     def on_tick(self, tick: TickData) -> Optional[Signal]:
         if not isinstance(tick, TickData):
             raise TypeError("tick must be TickData")
@@ -124,10 +127,6 @@ class SignalRuntime:
         finalize: bool = True,
     ) -> Optional[Any]:
         archive = None
-        try:
-            self._flush_chain_safe(float(timestamp))
-        except Exception:
-            LOGGER.exception("Chain flush failed during shutdown")
         if finalize and hasattr(self.trigger, "finalize_online_session"):
             try:
                 archive = self.trigger.finalize_online_session()
@@ -139,12 +138,6 @@ class SignalRuntime:
             except Exception:
                 LOGGER.exception("Candidate ledger close failed")
         return archive
-
-    def _flush_chain_safe(self, timestamp: float) -> None:
-        """Flush pending chain labels when the engine keeps chain memory."""
-        flush = getattr(self.trigger, "flush_chain", None)
-        if callable(flush):
-            flush(float(timestamp))
 
     def _on_candle_closed(self, candle: Any) -> None:
         self.state.candle_buffer.append(

@@ -32,11 +32,11 @@ class LaneTest(unittest.TestCase):
     def test_cycle_rule_lane_needs_no_package(self) -> None:
         calibration = self._write(
             "cycle.json",
-            {"mode": "rule", "trigger_mode": "bar", "payout_floor": 0.85},
+            {"mode": "rule", "trigger_mode": "bar", "payout_floor": 0.86},
         )
         settings = write_settings(
             self.root,
-            payout=0.85,
+            payout=0.86,
             calibration_path=str(calibration),
             signal={"engine": "cycle_driven"},
         )
@@ -53,7 +53,7 @@ class LaneTest(unittest.TestCase):
         )
         settings = write_settings(
             self.root,
-            payout=0.85,
+            payout=0.86,
             calibration_path=str(calibration),
             signal={"engine": "cycle_driven"},
         )
@@ -117,13 +117,13 @@ class EngineSettingTest(unittest.TestCase):
             "bridge": {"host": "127.0.0.1", "port": 8766},
             "execution": {
                 "stake": 1.0,
-                "payout": 0.85,
+                "payout": 0.86,
                 "max_open_trades": 1,
                 "settlement_grace_seconds": 5.0,
                 "cooldown_seconds": 0.0,
                 "settlement_timeout_seconds": 180.0,
                 "shutdown_settle_seconds": 180.0,
-                "min_payout": 85,
+                "min_payout": 86,
                 "demo_only": True,
                 "kill_switch_path": str(self.root / "KILL"),
                 "payout_refresh_seconds": 0.0,
@@ -132,7 +132,6 @@ class EngineSettingTest(unittest.TestCase):
                 "data_root": "data",
                 "run_root": "data/runs",
                 "ledger_root": "data/event_ledger",
-                "chain_root": "data/event_memory",
                 "model_root": "data/signal_models",
                 "manifest_root": "data/models",
             },

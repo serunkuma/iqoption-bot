@@ -109,7 +109,7 @@ class CalibrationTest(unittest.TestCase):
     def test_default_calibration_loads(self) -> None:
         calibration = CycleDrivenCalibration.load()
         self.assertEqual(calibration.mode, "rule")
-        self.assertAlmostEqual(calibration.payout_floor, 0.87)
+        self.assertAlmostEqual(calibration.payout_floor, 0.86)
         self.assertEqual(calibration.streak.min_length, 3)
         self.assertEqual(calibration.cycle.window, 7)
         self.assertEqual(calibration.trigger.offset_seconds, 15)
@@ -390,7 +390,7 @@ class EngineTest(unittest.TestCase):
 
     def test_bar_mode_evaluates_one_entry_per_candle(self) -> None:
         calibration = CycleDrivenCalibration.from_mapping(
-            {"mode": "rule", "trigger_mode": "bar", "payout_floor": 0.87}
+            {"mode": "rule", "trigger_mode": "bar", "payout_floor": 0.86}
         )
         engine = TriggerEngine(settings=None, calibration=calibration)
         rows: list = []

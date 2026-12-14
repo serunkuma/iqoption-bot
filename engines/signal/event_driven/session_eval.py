@@ -139,7 +139,7 @@ def evaluate_package(
     payout = (
         float(payout_rate)
         if payout_rate is not None
-        else float((metadata.get("filter") or {}).get("payout_rate", 0.92))
+        else float((metadata.get("filter") or {}).get("payout_rate", 0.86))
     )
 
     directional = joblib.load(
@@ -373,7 +373,7 @@ def evaluate_package_one_per_minute(
     payout = (
         float(payout_rate)
         if payout_rate is not None
-        else float((metadata.get("filter") or {}).get("payout_rate", 0.92))
+        else float((metadata.get("filter") or {}).get("payout_rate", 0.86))
     )
     directional = joblib.load(
         artifact_path / f"directional_{EVENT_EXPIRY_SECONDS}s.joblib"

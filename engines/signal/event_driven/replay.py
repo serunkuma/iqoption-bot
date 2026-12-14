@@ -128,17 +128,20 @@ def read_capture_csv(path: Path) -> Iterator[PriceTick]:
             if "epoch_ns" in reader.fieldnames
             else "timestamp_ns"
             if "timestamp_ns" in reader.fieldnames
+            else "received_at_ms"
+            if "received_at_ms" in reader.fieldnames
             else None
         )
+        divisor = 1_000_000_000.0 if timestamp_column in ("epoch_ns", "timestamp_ns") else 1000.0
         required = {"bid", "ask"}
         if timestamp_column is None or not required.issubset(reader.fieldnames):
             raise ValueError(
-                f"{path} must have epoch_ns/timestamp_ns,bid,ask columns"
+                f"{path} must have epoch_ns/timestamp_ns/received_at_ms,bid,ask columns"
             )
         has_sequence = "sequence" in reader.fieldnames
         for line_number, row in enumerate(reader, start=2):
             try:
-                timestamp = int(row[timestamp_column]) / 1_000_000_000.0
+                timestamp = int(row[timestamp_column]) / divisor
                 bid = float(row["bid"])
                 ask = float(row["ask"])
                 sequence = int(row["sequence"]) if has_sequence else line_number

@@ -21,12 +21,43 @@ from .errors import (
     NoPrice,
     NotConnected,
     PayoutBelowFloor,
+    PositionUnreadable,
     Rejected,
     Timeout,
     UnresolvedAsset,
 )
 from .journal import OrderJournal
 from .models import Balance, Order, Position, Settlement
+
+
+def parse_positions_strict(frame: Any, source: str) -> list[Position]:
+    """Parse a positions frame; refuse to read unreadable rows as flat.
+
+    A row shape the parser does not recognise means we do not know the account
+    state. Returning ``[]`` there would let the lane place a second order on top
+    of an open position, so this raises instead.
+    """
+
+    parser = (
+        protocol.parse_positions_state
+        if source == "positions-state"
+        else protocol.parse_positions_frame
+    )
+    parsed = parser(frame)
+    message = frame.get("msg") or {}
+    rows = [
+        row
+        for row in (message.get("positions") or [])
+        if isinstance(row, dict)
+    ]
+    usable = [p for p in parsed if p.id and p.open_price > 0]
+    if rows and len(usable) != len(rows):
+        raise PositionUnreadable(
+            f"the broker returned {len(rows)} {source} row(s) but only "
+            f"{len(usable)} carried an id and a price; refusing to assume the "
+            "account is flat"
+        )
+    return usable
 from .orders import OrderLimits, check_limits
 from .session import merge_balances, select_balance
 from .ticks import DEFAULT_QUEUE, AssetResolver, TickFeed, TickSubscription
@@ -274,7 +305,7 @@ class IQClient:
                     since=cursor,
                 )
                 if data is not None:
-                    return protocol.parse_positions_frame(data)
+                    return parse_positions_strict(data, "positions")
 
         data = await self.bridge.wait_for(
             lambda direction, frame: direction == "in"
@@ -283,7 +314,7 @@ class IQClient:
         )
         if data is None:
             return []
-        return protocol.parse_positions_state(data)
+        return parse_positions_strict(data, "positions-state")
 
     # -- market ------------------------------------------------------------
 

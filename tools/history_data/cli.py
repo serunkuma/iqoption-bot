@@ -18,6 +18,7 @@ from typing import Iterable, Optional
 
 from settings import SettingsError, load_settings
 
+from engines.storage.ticks import describe_ticks
 from iqoption_api import inspect as frame_inspect
 
 from .capture import (
@@ -741,6 +742,8 @@ def _harvest(args: argparse.Namespace) -> int:
 def _status(args: argparse.Namespace) -> int:
     settings = load_settings(args.settings, repo_root=ROOT)
     for line in describe(settings.storage.history_root):
+        print(line)
+    for line in describe_ticks(settings.storage.tick_root):
         print(line)
     return 0
 

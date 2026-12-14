@@ -109,12 +109,13 @@ def _resolve_cycle(
         raise SettingsError(f"trained cycle package directory is missing: {package_path}")
     metadata_path = package_path / "metadata.json"
     manifest = _load_manifest(metadata_path)
-    asset = str(manifest.get("asset", settings.asset.symbol))
     expected_asset = settings.asset.symbol
-    if asset != expected_asset and not manifest.get("pooled_assets"):
+    asset = str(manifest.get("asset") or "")
+    pooled = manifest.get("pooled_assets") or []
+    if asset != expected_asset and expected_asset not in pooled:
         raise SettingsError(
             f"trained cycle package asset {asset!r} does not match "
-            f"{expected_asset!r}"
+            f"{expected_asset!r} and is not in pooled_assets"
         )
     try:
         CycleModel(package_path)

@@ -18,6 +18,7 @@ from collections import deque
 from typing import Any, Callable, Deque, Mapping, Optional
 
 from engines.contracts import RuntimeState, Signal
+from engines.execution.payout_log import PayoutLogger, PayoutReading
 from engines.execution.guard import ExecutionGuard, ExecutionGuardConfig
 from engines.execution.models import Settlement, TradeRecord
 from iqoption_api import (
@@ -28,6 +29,7 @@ from iqoption_api import (
     NotConnected,
     NotDemo,
     PayoutBelowFloor,
+    PositionUnreadable,
     Rejected,
     Timeout,
 )
@@ -55,6 +57,7 @@ class BlitzExecutionEngine:
         trade_journal: Optional[Any] = None,
         event_sink: Optional[Callable[[str, Mapping[str, Any]], None]] = None,
         min_payout: Optional[int] = None,
+        payout_logger: Optional[PayoutLogger] = None,
     ) -> None:
         self.settings = settings
         self.client = client
@@ -63,6 +66,7 @@ class BlitzExecutionEngine:
         self.run_id = run_id
         self.journal = trade_journal
         self._event_sink = event_sink
+        self._payout_logger = payout_logger
         self.execution = settings.execution
         self.min_payout = int(
             min_payout if min_payout is not None else settings.execution.min_payout
@@ -81,6 +85,7 @@ class BlitzExecutionEngine:
         self._settle_task: Optional[asyncio.Task] = None
         self._payout_task: Optional[asyncio.Task] = None
         self._payout_percent: Optional[int] = None
+        self._payout_seen_at: Optional[float] = None
         self._balance: Optional[Any] = None
         self._sequence = 0
         self.state.active_trade = None
@@ -133,6 +138,22 @@ class BlitzExecutionEngine:
             )
             raise PositionUnmanaged(
                 "an open position exists but its option id could not be resolved; "
+                "settle it with `tools trade positions` before starting the lane"
+            )
+        if position.open_price <= 0 or str(position.direction).lower() not in (
+            "call",
+            "put",
+        ):
+            self._halt("position_unreadable")
+            self._event(
+                "position_unreadable",
+                position_id=position.id,
+                option_id=position.option_id,
+                open_price=position.open_price,
+                direction=position.direction,
+            )
+            raise PositionUnreadable(
+                "an open position has no usable fill price or direction; "
                 "settle it with `tools trade positions` before starting the lane"
             )
         now = time.time()
@@ -192,7 +213,20 @@ class BlitzExecutionEngine:
 
     def _set_payout(self, payout: int) -> None:
         self._payout_percent = int(payout)
+        self._payout_seen_at = time.time()
         self.state.payout_rate = float(payout) / 100.0
+        if self._payout_logger is not None:
+            try:
+                self._payout_logger.record(
+                    PayoutReading(
+                        timestamp=self._payout_seen_at,
+                        asset=self.settings.asset.symbol,
+                        payout_rate=self.state.payout_rate,
+                        source=self.settings.mode,
+                    )
+                )
+            except Exception:
+                LOGGER.exception("payout logger failed")
 
     # -- signal / settlement ----------------------------------------------
 
@@ -204,6 +238,12 @@ class BlitzExecutionEngine:
     ) -> Optional[TradeRecord]:
         if self._active is not None:
             self._event("order_skipped", reason="open_trade")
+            return None
+        if self.state.trading_halted:
+            self._event(
+                "order_skipped",
+                reason=f"halted:{self.state.halt_reason or 'state'}",
+            )
             return None
         if self._guard.halted:
             self._event("order_skipped", reason=f"halted:{self._guard.halt_reason}")
@@ -223,10 +263,30 @@ class BlitzExecutionEngine:
             return None
 
         payout_percent = self._payout_percent
-        if payout_percent is None:
-            payout_percent = await self.client.payout(self.active_id)
-            if payout_percent is not None:
-                self._set_payout(payout_percent)
+        payout_age = (
+            time.time() - self._payout_seen_at
+            if self._payout_seen_at is not None
+            else None
+        )
+        if (
+            payout_percent is None
+            or payout_age is None
+            or payout_age > float(self.execution.payout_max_age_seconds)
+        ):
+            refreshed = await self.client.payout(self.active_id)
+            if refreshed is not None:
+                self._set_payout(refreshed)
+                payout_percent = refreshed
+            elif payout_percent is None:
+                self._event("order_skipped", reason="payout_unavailable")
+                return None
+            else:
+                self._event(
+                    "order_skipped",
+                    reason="payout_stale",
+                    age=round(float(payout_age or 0.0), 1),
+                )
+                return None
         decision = self._guard.check(
             now=float(tick_time),
             stake=float(self.execution.stake),

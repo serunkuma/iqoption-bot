@@ -350,7 +350,7 @@ def segment_table(
     rows: Sequence[Mapping[str, Any]],
     key: str,
     *,
-    payout: float = 0.87,
+    payout: float = 0.86,
     min_n: int = 1,
 ) -> List[Dict[str, Any]]:
     """Win rate, interval and EV for one segment definition."""
@@ -395,7 +395,7 @@ def segment_table(
 def most_probable(
     rows: Sequence[Mapping[str, Any]],
     *,
-    payout: float = 0.87,
+    payout: float = 0.86,
     min_n: int = 30,
     top: int = 20,
 ) -> List[Dict[str, Any]]:
@@ -412,7 +412,7 @@ def build_stats(
     horizon: int,
     *,
     resamples: int = 200,
-    payout: float = 0.87,
+    payout: float = 0.86,
 ) -> Dict[str, Any]:
     rows = load_ledger_rows(directories, horizon)
     deduped = dedupe_per_asset_minute(rows)

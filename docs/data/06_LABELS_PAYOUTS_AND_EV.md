@@ -58,10 +58,11 @@ Rules:
 |---|---|
 | 0.80 | 55.6% |
 | 0.85 | 54.1% |
+| **0.86** | **53.8%** |
 | 0.90 | 52.6% |
 | 0.95 | 51.3% |
 
-A 54% hit rate is a losing strategy at 0.85 payout. Never report accuracy as profitability.
+The account floor is **0.86**, so the working gate is `1 / 1.86 = 53.76%`. A 54% hit rate is a losing strategy there. Never report accuracy as profitability.
 
 ---
 

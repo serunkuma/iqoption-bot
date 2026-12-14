@@ -11,8 +11,8 @@ Status: Current
 | Limitation | Consequence |
 |---|---|
 | Real-money execution does not exist | Demo only; a live path still needs the validation gate |
-| No IQ-trained artifact | The event lane has no trained package; the cycle rule lane runs without one |
-| No dataset export/training pipeline | Training data collection and export are still the bottleneck |
+| No validated IQ-trained artifact | The pipeline exists (`tools signal dataset/train/evaluate`), but no package has cleared the gate on held-out live ticks; the cycle rule lane runs without one |
+| Live tick corpus is fresh | `data/ticks` starts when a lane first runs; nothing before that can be recovered |
 | Historical ticks cannot be backfilled | Tick-corpus features start when live collection starts |
 | Single instrument | No rotation or portfolio behaviour |
 | Frame semantics partly unverified | Tick cadence and completeness are approximate; the live `positions` shape with an open entry is not fully captured |
@@ -30,8 +30,8 @@ Status: Current
 
 | Item | Priority | Blocked by |
 |---|---|---|
-| Dataset store and export (B1/B2) | critical | nothing |
-| IQ-trained artifact (B4) | high | B1–B3, enough ticks |
+| Accumulate live ticks long enough for a trained event package | critical | nothing (runs now write `data/ticks`) |
+| IQ-trained artifact cleared on held-out live ticks (B4) | high | enough tick sessions, evaluation |
 | Live demo parity report across many sessions | high | this execution pass |
 | Daily loss / session caps | medium | explicit risk decision |
 | Multi-asset rotation | low | single-instrument proof first |

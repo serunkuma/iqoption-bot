@@ -116,7 +116,7 @@ Warmup is **live only**. Historical replay is a validation tool, never a product
 - the trigger built by `engines/signal/lane.py` for the selected engine,
 - `RuntimeState(run_source="paper")`, `min_candles_required=2`, the payout rate, and the candidate sink,
 - candle-close projection into `state.candle_buffer`,
-- a safe flush of pending chain labels through the engine's `flush_chain` when present.
+- broker-candle warm-up seeding (`state.candle_buffer` from `data/history`) without fabricating tick profiles.
 
 ---
 
@@ -167,9 +167,9 @@ See [Execution and Resolution](14_EXECUTION_AND_RESOLUTION.md).
 | `data/runs/{run_id}/run.log` | full file log |
 | `data/trade/orders.jsonl` | broker order journal (durable) |
 | `data/event_ledger/{mode}/{run_id}/` | candidate ledger (`paper` or `demo`) |
-| `data/event_memory/{mode}/{asset}/chains.jsonl` | chain memory |
+| `data/ticks/{asset}/{UTC-day}.csv` | canonical live tick corpus (`provenance=live`) |
 | `data/signal_models/{asset}/{version}/` | package directory |
-| `data/models/{asset}/signal_model.json` | generated manifest |
+| `data/models/{asset}/{version}.json` | generated trained-package manifest |
 
 `data/` is local and gitignored.
 
@@ -212,7 +212,7 @@ See [Configuration](03_CONFIGURATION.md).
 .\.venv\Scripts\python.exe runner.py paper
 
 # Bars-only cycle rule report (no browser, no artifact)
-.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.85
+.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.86
 
 # Render or regenerate a run report
 .\.venv\Scripts\python.exe -m tools report --run latest
@@ -227,7 +227,7 @@ See [Configuration](03_CONFIGURATION.md).
 .\.venv\Scripts\python.exe -m unittest tests.test_settings tests.test_ticks tests.test_tick_normalization tests.test_feed tests.test_assets tests.test_event_runtime tests.test_cycle_driven tests.test_cycle_dataset tests.test_signal_lane tests.test_signal_runtime_cycle tests.test_paper_execution tests.test_execution_blitz tests.test_full_flow tests.test_runner_demo tests.test_report tests.test_storage -v
 .\.venv\Scripts\python.exe runner.py check
 .\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\bchusd_otc_derived_60s.jsonl --data-root .tmp\paper-replay
-.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.85
+.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.86
 .\.venv\Scripts\python.exe tools\check_docs.py
 ```
 

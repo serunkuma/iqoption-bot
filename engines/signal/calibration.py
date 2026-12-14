@@ -39,11 +39,6 @@ def _resolve_event(settings: Settings, path: Path) -> EventDrivenCalibration:
         calibration = EventDrivenCalibration.load(str(path))
     except (OSError, ValueError) as exc:
         raise SettingsError(f"invalid event calibration {path}: {exc}") from exc
-    chain = replace(
-        calibration.chain,
-        seed_directory=str(settings.storage.chain_root),
-    )
-    calibration = replace(calibration, chain=chain)
     if calibration.trained_manifest:
         manifest_path = settings.resolve(calibration.trained_manifest)
         calibration = replace(

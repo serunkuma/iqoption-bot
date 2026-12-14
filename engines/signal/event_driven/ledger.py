@@ -18,7 +18,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, TextIO
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, TextIO
 
 from engines.risk.bust import wilson_interval
 
@@ -115,11 +115,6 @@ class CandidateLedger:
         features: Mapping[str, float],
         available_features: Iterable[str],
         levels: Optional[Mapping[str, float]] = None,
-        chain: Optional[Mapping[str, Any]] = None,
-        chain_prior: Optional[float] = None,
-        chain_threshold: Optional[float] = None,
-        chain_node: Optional[str] = None,
-        chain_samples: int = 0,
         regime: Optional[str] = None,
     ) -> Optional[str]:
         """Append one candidate row and schedule its labels."""
@@ -163,13 +158,6 @@ class CandidateLedger:
             ],
             "available_features": sorted(available),
             "levels": {name: float(value) for name, value in (levels or {}).items()},
-            "chain": dict(chain or {}),
-            "chain_prior": None if chain_prior is None else float(chain_prior),
-            "chain_threshold": (
-                None if chain_threshold is None else float(chain_threshold)
-            ),
-            "chain_node": chain_node,
-            "chain_samples": int(chain_samples),
             "regime": regime,
         }
         self._candidates.write(json.dumps(row, separators=(",", ":")) + "\n")

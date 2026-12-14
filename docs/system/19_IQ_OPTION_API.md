@@ -261,6 +261,10 @@ payout or commission key, including the `trading-params` reply.
 
 All $1, all placed without touching the page. The last three passed no payout.
 
+> These captures predate the 0.86 account floor. `execution.min_payout` is now
+> 86, so a demo order is refused unless the live quote reaches it; the 85 rows
+> above are protocol evidence, not the current gate.
+
 From the journal of the corrected order: send → confirmed in **0.364 s**; the
 whole sequence including the refusal and correction in **0.934 s**.
 

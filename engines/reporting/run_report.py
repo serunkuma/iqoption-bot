@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
+REPORT_SCHEMA_VERSION = 1
+
 
 def _read_jsonl(path: Path) -> List[dict[str, Any]]:
     rows: List[dict[str, Any]] = []
@@ -123,6 +125,7 @@ class RunReport:
         return {
             "metadata": {
                 "run_id": self.run_id,
+                "report_schema_version": REPORT_SCHEMA_VERSION,
                 "asset": self.asset,
                 "mode": self.mode,
                 "engine": self.engine,

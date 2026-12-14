@@ -275,7 +275,6 @@ class TriggerEngine:
                 features=feature_map,
                 available_features=sorted(feature_map),
                 levels=levels,
-                chain=None,
             )
         except Exception:
             # Ledger failures must never affect trading.

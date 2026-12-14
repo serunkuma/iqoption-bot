@@ -45,7 +45,7 @@ There are no environment-variable overrides. `Settings.settings_hash()` produces
 | `engine` | `cycle_driven` or `event_driven`; exactly one runs |
 | `calibration_path` | That engine's overlay, e.g. `config/cycle_driven.bch.rule.json` |
 
-The overlay is intentionally small: the absorbed default calibration supplies detector bands, weights, expiry, and chain-filter defaults. Trained mode resolves a package; rule/manual mode needs none. See [Signal Engines](21_SIGNAL_ENGINES.md).
+The overlay is intentionally small: the absorbed default calibration supplies detector bands, weights, expiry, and the asset tick size. Trained mode resolves a package; rule/manual mode needs none. See [Signal Engines](21_SIGNAL_ENGINES.md).
 
 ---
 
@@ -101,11 +101,12 @@ fails closed when the quote is below `min_payout`.
 | `storage` | `data_root` | `data` | Base for local artifacts |
 | `storage` | `run_root` | `data/runs` | Per-run journals and metadata |
 | `storage` | `ledger_root` | `data/event_ledger` | candidate ledger |
-| `storage` | `chain_root` | `data/event_memory` | chain memory |
 | `storage` | `model_root` | `data/signal_models` | Imported or trained packages |
 | `storage` | `manifest_root` | `data/models` | Manifests |
 | `storage` | `history_root` | `data/history/assets` | Captured tick CSV and fetched ranges |
-| `storage` | `datasets_root` | `data/event_datasets` | Exported training frames |
+| `storage` | `datasets_root` | `data/event_datasets` | Built event and cycle datasets |
+| `storage` | `tick_root` | `data/ticks` | Canonical live tick corpus (`provenance=live`) |
+| `storage` | `payout_root` | `data/payouts` | Quoted payout history per run |
 
 All paths are repository-relative unless absolute. `data/` is gitignored.
 

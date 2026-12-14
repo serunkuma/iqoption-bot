@@ -66,9 +66,9 @@ class RunReportTest(unittest.TestCase):
                     "mode": "demo",
                     "status": "settled",
                     "outcome": "win",
-                    "profit": 0.85,
+                    "profit": 0.86,
                     "stake": 1.0,
-                    "payout": 0.85,
+                    "payout": 0.86,
                     "entry_time": 1000.0,
                     "settlement_time": 1060.0,
                     "broker_option_id": 501,
@@ -81,7 +81,7 @@ class RunReportTest(unittest.TestCase):
                     "outcome": None,
                     "profit": 0.0,
                     "stake": 1.0,
-                    "payout": 0.85,
+                    "payout": 0.86,
                     "entry_time": 1100.0,
                     "broker_option_id": 502,
                 },
@@ -92,7 +92,7 @@ class RunReportTest(unittest.TestCase):
             self.broker_journal,
             [
                 {"event": "confirmed", "option_id": 501, "request_id": 1},
-                {"event": "settlement", "option_id": 501, "result": "win", "net": 0.85},
+                {"event": "settlement", "option_id": 501, "result": "win", "net": 0.86},
                 {"event": "confirmed", "option_id": 502, "request_id": 2},
             ],
         )
@@ -111,8 +111,8 @@ class RunReportTest(unittest.TestCase):
         self.assertEqual(1, report.unresolved)
         self.assertEqual(1, report.wins)
         self.assertAlmostEqual(1.0, report.win_rate)
-        self.assertAlmostEqual(0.85, report.net)
-        self.assertAlmostEqual(0.85, report.ev_per_trade)
+        self.assertAlmostEqual(0.86, report.net)
+        self.assertAlmostEqual(0.86, report.ev_per_trade)
         self.assertEqual(2, report.reconciliation["confirmed"])
         self.assertEqual(1, report.reconciliation["settlements"])
         self.assertEqual([], report.issues)

@@ -53,7 +53,7 @@ class PaperExecutionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(settlement)
         self.assertTrue(settlement.settled)
         self.assertEqual("win", settlement.trade.outcome)
-        self.assertAlmostEqual(0.87, settlement.trade.profit)
+        self.assertAlmostEqual(0.86, settlement.trade.profit)
         self.assertEqual("settled", settlement.trade.status)
         self.assertEqual("paper_tick", settlement.trade.settlement_source)
         self.assertIsNone(self.state.active_trade)

@@ -52,6 +52,7 @@ class ExecutionSettings:
     demo_only: bool
     kill_switch_path: Path
     payout_refresh_seconds: float
+    payout_max_age_seconds: float
 
 
 @dataclass(frozen=True)
@@ -59,11 +60,12 @@ class StorageSettings:
     data_root: Path
     run_root: Path
     ledger_root: Path
-    chain_root: Path
     model_root: Path
     manifest_root: Path
     history_root: Path
     datasets_root: Path
+    tick_root: Path
+    payout_root: Path
 
 
 @dataclass(frozen=True)
@@ -269,6 +271,10 @@ def load_settings(
         "execution.payout_refresh_seconds",
         allow_zero=True,
     )
+    payout_max_age = _positive_float(
+        execution_raw.get("payout_max_age_seconds", 90.0),
+        "execution.payout_max_age_seconds",
+    )
 
     storage_raw = _mapping(payload.get("storage"), "storage")
     def storage_path(key: str, default: str = "") -> Path:
@@ -325,16 +331,18 @@ def load_settings(
             demo_only=demo_only,
             kill_switch_path=storage_path_like(kill_switch_value, root),
             payout_refresh_seconds=payout_refresh,
+            payout_max_age_seconds=payout_max_age,
         ),
         storage=StorageSettings(
             data_root=storage_path("data_root"),
             run_root=storage_path("run_root"),
             ledger_root=storage_path("ledger_root"),
-            chain_root=storage_path("chain_root"),
             model_root=storage_path("model_root"),
             manifest_root=storage_path("manifest_root"),
             history_root=storage_path("history_root", "data/history/assets"),
             datasets_root=storage_path("datasets_root", "data/event_datasets"),
+            tick_root=storage_path("tick_root", "data/ticks"),
+            payout_root=storage_path("payout_root", "data/payouts"),
         ),
         telemetry=TelemetrySettings(heartbeat_seconds=heartbeat),
         reporting=ReportingSettings(

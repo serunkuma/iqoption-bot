@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, List, Optional, Sequence
 
@@ -29,7 +29,6 @@ from engines.data.hour_auction import (
 from engines.data.shared_features import SharedCandleFeatureBuilder
 
 from .calibration import EventDrivenCalibration
-from .chain import EventChainMemory, context_tags
 from .decision import WeightedDecisionEngine
 from .event_detector import EventDetector
 from .features import EventFeatureBuilder
@@ -67,7 +66,6 @@ def build_offline_ledger(
     hour_builder = HourAuctionBuilder()
     feature_builder = EventFeatureBuilder()
     detector = EventDetector(calibration.detector)
-    chain_memory = EventChainMemory()
     engine = WeightedDecisionEngine(
         settings=calibration.decision,
         caps=calibration.evidence_caps,
@@ -150,26 +148,6 @@ def build_offline_ledger(
         events = detector.detect(asset, source, result)
         if not events:
             continue
-        enriched = []
-        for event in events:
-            tags = context_tags(event.features)
-            chain = chain_memory.features(
-                asset=asset,
-                event_id=event.event_id,
-                direction=event.event_direction,
-                timestamp=event.timestamp,
-                tags=tags,
-            )
-            enriched.append(replace(event, chain=chain))
-        for event in enriched:
-            chain_memory.observe_event(
-                asset=asset,
-                event_id=event.event_id,
-                direction=event.event_direction,
-                timestamp=event.timestamp,
-                tags=context_tags(event.features),
-            )
-        events = enriched
         events_found += len(events)
         evaluations = engine.evaluate_all(events, level=1)
         for evaluation in evaluations:
@@ -193,7 +171,6 @@ def build_offline_ledger(
                 features=event.features,
                 available_features=event.available_features,
                 levels=event.levels,
-                chain=event.chain,
             )
             if candidate_id is not None:
                 candidates_written += 1

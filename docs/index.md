@@ -35,7 +35,7 @@ Status: Current
 - [Broker History](data/10_BROKER_HISTORY.md) - Scrolling the chart, request/response pairing, timeframe trade-offs, validation
 - [Dataset Store](data/11_DATASET_STORE.md) - Canonical candles, derived ticks, provenance, what history cannot support
 - [AMT Feature Specification](data/05_AMT_FEATURE_SPEC.md) — Historical: the removed AMT feature stack
-- [Tick Store](data/07_TICK_STORE.md) — Historical: the removed batch tick table
+- [Tick Store](data/07_TICK_STORE.md) — The canonical live tick corpus (`data/ticks`), its schema, writer, and gaps
 - [Snapshots and Continuity](data/08_SNAPSHOTS_AND_CONTINUITY.md) — Historical: the removed candle-close sampler
 
 **Use when:** You need exact data contracts, formulas, or schemas.

@@ -11,20 +11,30 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import shutil
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, List, Optional, Sequence
 
 from engines.data.candles import CANDLE_SECONDS, CandleSnapshot
+from engines.market.assets import names_match
 from engines.signal.cycle_driven.calibration import CycleDrivenCalibration
+from engines.signal.cycle_driven.dataset import CycleSample
 from engines.signal.cycle_driven.dataset_bar import BarDataset, build_bar_samples
+from engines.signal.cycle_driven.features import (
+    FEATURE_SCHEMA_VERSION as CYCLE_FEATURE_SCHEMA_VERSION,
+)
+from engines.signal.cycle_driven.package_training import train_cycle_package
+from engines.signal.event_driven.calibration import EventDrivenCalibration
+from engines.signal.event_driven.package_training import train_two_model_package
+from engines.signal.event_driven.replay import build_event_dataset
 from settings import load_settings
 
 from tools.history_data.storage import candles_path
 
 DEFAULT_SIZE = 60
-DEFAULT_PAYOUT = 0.85
+DEFAULT_PAYOUT = 0.86
 
 
 @dataclass(frozen=True)
@@ -265,6 +275,340 @@ def _print_report(report: dict[str, Any]) -> None:
     print("lower bound above break-even on an untouched forward sample.")
 
 
+def _sample_row(sample: CycleSample) -> dict[str, Any]:
+    return {
+        "session": sample.session,
+        "timestamp": sample.timestamp,
+        "decision_time": sample.decision_time,
+        "entry_time": sample.entry_time,
+        "entry_price": sample.entry_price,
+        "streak_length": sample.streak_length,
+        "streak_direction": sample.streak_direction,
+        "cycle_position": sample.cycle_position,
+        "cycle_shape": sample.cycle_shape,
+        "trigger_kind": sample.trigger_kind,
+        "trigger_state": sample.trigger_state,
+        "direction": sample.direction,
+        "features": dict(sample.features),
+        "ret": sample.ret,
+        "up": sample.up,
+    }
+
+
+def _asset_identity(settings, asset: str) -> str:
+    """The settings symbol when the requested asset is the configured one.
+
+    History folders and CLI arguments use the broker name (``BCHUSD-OTC``);
+    artifacts are pinned to the identity the runtime gates on
+    (``BCHUSD_otc``). Anything else keeps the caller's spelling.
+    """
+    if names_match(asset, settings.asset.symbol):
+        return settings.asset.symbol
+    return asset
+
+
+def _read_dataset(path: Path) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"cannot read dataset {path}: {exc}") from exc
+    if not isinstance(payload, dict) or payload.get("engine") != "cycle_driven":
+        raise SystemExit(f"{path} is not a cycle_driven dataset")
+    return payload
+
+
+def _samples(payload: dict[str, Any]) -> List[CycleSample]:
+    samples = []
+    for row in payload.get("samples") or []:
+        samples.append(
+            CycleSample(
+                session=str(row["session"]),
+                timestamp=float(row["timestamp"]),
+                decision_time=float(row["decision_time"]),
+                entry_time=float(row["entry_time"]),
+                entry_price=float(row["entry_price"]),
+                streak_length=int(row["streak_length"]),
+                streak_direction=int(row["streak_direction"]),
+                cycle_position=float(row["cycle_position"]),
+                cycle_shape=str(row["cycle_shape"]),
+                trigger_kind=str(row["trigger_kind"]),
+                trigger_state=str(row["trigger_state"]),
+                direction=int(row["direction"]),
+                features={name: float(value) for name, value in row["features"].items()},
+                ret=float(row["ret"]),
+                up=bool(row["up"]),
+            )
+        )
+    return samples
+
+
+def _build_dataset(args: argparse.Namespace, settings) -> int:
+    if args.engine == "event_driven":
+        return _build_event_dataset(args, settings)
+    if args.engine != "cycle_driven":
+        raise SystemExit(
+            "only cycle_driven has a bars-only dataset; event_driven needs the "
+            "live tick corpus"
+        )
+    calibration = CycleDrivenCalibration.load(
+        str(
+            settings.resolve(
+                args.calibration or settings.signal.calibration_path
+            )
+        )
+    )
+    if calibration.trigger_mode != "bar":
+        raise SystemExit("cycle dataset requires trigger_mode='bar'")
+    if args.payout + 1e-9 < calibration.payout_floor:
+        raise SystemExit(
+            f"payout {args.payout:.4f} is below the calibration floor "
+            f"{calibration.payout_floor:.4f}"
+        )
+    asset = args.asset
+    candles = _read_candles(
+        candles_path(settings.storage.history_root, asset, args.size), args.size
+    )
+    if not candles:
+        raise SystemExit(f"no {args.size}s candles for {asset}")
+    segments = _segments(candles)
+    samples: List[CycleSample] = []
+    for segment in segments:
+        if len(segment.candles) < 10:
+            continue
+        dataset = build_bar_samples(
+            segment.candles,
+            session=segment.name,
+            calibration=calibration,
+            tick_size=calibration.tick_size(asset),
+            payout=args.payout,
+        )
+        samples.extend(dataset.samples)
+    if not samples:
+        raise SystemExit("the calibration produced no samples")
+    output = (
+        Path(args.output)
+        if args.output
+        else settings.storage.datasets_root / asset / "cycle_bar.jsonl"
+    )
+    output.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "dataset_schema_version": 1,
+        "engine": "cycle_driven",
+        "feature_schema_version": CYCLE_FEATURE_SCHEMA_VERSION,
+        "asset": asset,
+        "payout": float(args.payout),
+        "trigger_mode": calibration.trigger_mode,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "samples": [_sample_row(sample) for sample in samples],
+    }
+    output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    wins = sum(1 for sample in samples if sample.win)
+    print(
+        f"dataset {output}\n"
+        f"asset={asset} rows={len(samples)} wins={wins} "
+        f"rate={wins / len(samples) * 100:.2f}% payout={args.payout:.2f}"
+    )
+    return 0
+
+
+def _build_event_dataset(args: argparse.Namespace, settings) -> int:
+    ticks = list(args.ticks or [])
+    if not ticks:
+        raise SystemExit("event dataset needs --ticks FILE [FILE ...]")
+    calibration = EventDrivenCalibration.load(
+        str(settings.resolve(args.calibration)) if args.calibration else None
+    )
+    asset = _asset_identity(settings, args.asset)
+    try:
+        pip_size = calibration.pip_size(asset)
+        min_tick = calibration.min_tick_size(asset)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    output = (
+        Path(args.output)
+        if args.output
+        else settings.storage.datasets_root / asset / "event.jsonl"
+    )
+    stats = build_event_dataset(
+        [Path(path) for path in ticks],
+        output,
+        asset,
+        pip_size,
+        min_tick,
+        max_tick_delay_seconds=args.max_tick_delay,
+        provenance={"source": "live_ticks", "files": [str(path) for path in ticks]},
+    )
+    print(
+        f"dataset {output}\n"
+        f"asset={asset} ticks={stats.ticks_read} events={stats.events_found} "
+        f"samples={stats.samples_written} missing_labels={stats.samples_without_labels}"
+    )
+    return 0
+
+
+def _train(args: argparse.Namespace, settings) -> int:
+    if args.engine == "event_driven":
+        return _train_event(args, settings)
+    if args.engine != "cycle_driven":
+        raise SystemExit("unsupported engine")
+    payload = _read_dataset(Path(args.dataset))
+    samples = _samples(payload)
+    if len(samples) < 10:
+        raise SystemExit(f"dataset has {len(samples)} rows; need at least 10")
+    split = int(len(samples) * 0.8)
+    purge = 1
+    train = samples[: max(1, split - purge)]
+    test = samples[split:]
+    if not train or not test:
+        raise SystemExit("chronological split produced an empty side")
+    output = Path(args.output)
+    if output.exists() and not args.force:
+        raise SystemExit(f"refusing to overwrite {output}; pass --force")
+    metadata = train_cycle_package(
+        train,
+        test,
+        output,
+        payout=float(payload.get("payout", args.payout)),
+        version=args.version,
+        asset=_asset_identity(settings, args.asset),
+    )
+    print(
+        f"package {output}\n"
+        f"version={metadata['version']} train={metadata['train_samples']} "
+        f"test={metadata['test_samples']} selected={metadata['selected_n']} "
+        f"win_rate={metadata['win_rate']} wilson_low={metadata['wilson95_low']} "
+        f"gate={metadata['gate']:.6f} positive_sessions={metadata['positive_sessions']}"
+    )
+    return 0
+
+
+def _train_event(args: argparse.Namespace, settings) -> int:
+    dataset = Path(args.dataset)
+    output_root = Path(args.output)
+    asset = _asset_identity(settings, args.asset)
+    package_dir = output_root / asset / args.version
+    if package_dir.exists():
+        if not args.force:
+            raise SystemExit(
+                f"refusing to overwrite {package_dir}; pass --force"
+            )
+        shutil.rmtree(package_dir)
+    result = train_two_model_package(
+        [dataset],
+        output_root,
+        [asset],
+        args.version,
+        tie_rule=args.tie_rule,
+        allow_small_dataset=args.allow_small,
+        payout_rate=float(args.payout),
+    )
+    manifest_path = _write_event_manifest(
+        settings, args, asset=asset, package_dir=Path(result.artifact_path)
+    )
+    print(
+        f"package {result.artifact_path}\n"
+        f"asset={result.asset} version={result.version} "
+        f"directional={result.directional_samples} meta={result.meta_samples} "
+        f"dead_band={result.dead_band} filter_threshold={result.filter_threshold}\n"
+        f"manifest {manifest_path}"
+    )
+    return 0
+
+
+def _write_event_manifest(
+    settings,
+    args: argparse.Namespace,
+    *,
+    asset: str,
+    package_dir: Path,
+) -> Path:
+    """Write the preflight manifest a trained event lane resolves.
+
+    The trainer emits ``metadata.json`` only; the lane pins a manifest that names
+    the asset, the artifact directory and the promotion scope it was validated
+    for. A locally trained package is paper scope by construction: there is no
+    live order path to promote it to.
+    """
+    metadata_path = package_dir / "metadata.json"
+    metadata: dict[str, Any] = {}
+    if metadata_path.is_file():
+        try:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            metadata = {}
+    manifest = {
+        "manifest_schema_version": 1,
+        "engine": "event_driven",
+        "asset": asset,
+        "version": args.version,
+        "artifact_path": str(package_dir.resolve()),
+        "promotion_scope": "paper",
+        "feature_schema_version": metadata.get("feature_schema_version"),
+        "payout_rate": float(args.payout),
+        "training_dataset": str(Path(args.dataset).resolve()),
+        "sample_limited": metadata.get("sample_limited"),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    target = (
+        Path(settings.storage.manifest_root)
+        / asset
+        / f"{args.version}.json"
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return target
+
+
+def _evaluate(args: argparse.Namespace, settings) -> int:
+    if args.engine != "event_driven":
+        raise SystemExit(
+            "cycle_driven evaluation is `tools signal report`; this command "
+            "scores a trained event package"
+        )
+    from engines.signal.event_driven.session_eval import evaluate_package
+
+    assets = [_asset_identity(settings, args.asset)] if args.asset else None
+    payload = evaluate_package(
+        Path(args.package),
+        [Path(args.dataset)],
+        assets=assets,
+        payout_rate=float(args.payout),
+    )
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0
+    overall = payload["overall"]
+    gate = 1.0 / (1.0 + float(payload["payout_rate"]))
+    print(f"package            {payload['artifact']} ({payload['version']})")
+    print(f"payout             {payload['payout_rate']:.2f} (gate {gate:.4f})")
+    print(f"dead_band          {payload['dead_band']}")
+    print(f"filter_threshold   {payload['filter_threshold']}")
+    print(f"candidates         {overall['directional_candidates']}")
+    print(f"filter_passed      {overall['filter_passed']}")
+    print(f"coverage           {overall['filter_coverage']:.4f}")
+    for name in ("filter_win_rate", "base_win_rate", "expected_value", "filter_auc"):
+        value = overall.get(name)
+        print(f"{name:<18} {'n/a' if value is None else value}")
+    print(f"sessions           {', '.join(payload['sessions']) or 'none'}")
+    print(
+        "note               dataset evaluation, not a live result; "
+        "payout is fixed at the configured rate"
+    )
+    return 0
+
+
+def _inspect(args: argparse.Namespace) -> int:
+    path = Path(args.package) / "metadata.json"
+    try:
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"cannot read {path}: {exc}") from exc
+    print(json.dumps(metadata, indent=2, sort_keys=True))
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="tools signal")
     sub = parser.add_subparsers(dest="command")
@@ -276,23 +620,79 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     report.add_argument("--limit-segments", type=int, default=None)
     report.add_argument("--json", action="store_true")
 
+    dataset = sub.add_parser("dataset", help="Build a cycle bars-only dataset")
+    dataset.add_argument("--engine", default="cycle_driven")
+    dataset.add_argument("--asset", default="BCHUSD-OTC")
+    dataset.add_argument("--size", type=int, default=DEFAULT_SIZE)
+    dataset.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
+    dataset.add_argument("--output", default=None)
+    dataset.add_argument("--settings", default="settings.json")
+    dataset.add_argument("--calibration", default=None)
+    dataset.add_argument(
+        "--ticks",
+        nargs="+",
+        default=None,
+        help="event_driven: live tick CSV files (TickStore or capture format)",
+    )
+    dataset.add_argument(
+        "--max-tick-delay",
+        type=float,
+        default=2.0,
+        help="event_driven: maximum label tick delay",
+    )
+
+    train = sub.add_parser("train", help="Train a cycle package")
+    train.add_argument("--engine", default="cycle_driven")
+    train.add_argument("--dataset", required=True)
+    train.add_argument("--output", required=True)
+    train.add_argument("--version", default="v1")
+    train.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
+    train.add_argument("--force", action="store_true")
+    train.add_argument("--settings", default="settings.json")
+    train.add_argument("--calibration", default=None)
+    train.add_argument("--asset", default="BCHUSD-OTC")
+    train.add_argument("--tie-rule", default="push")
+    train.add_argument("--allow-small", action="store_true")
+
+    inspect = sub.add_parser("inspect", help="Print a package manifest")
+    inspect.add_argument("--package", required=True)
+
+    evaluate = sub.add_parser(
+        "evaluate", help="Score a trained event package on a dataset"
+    )
+    evaluate.add_argument("--engine", default="event_driven")
+    evaluate.add_argument("--package", required=True)
+    evaluate.add_argument("--dataset", required=True)
+    evaluate.add_argument("--asset", default=None)
+    evaluate.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
+    evaluate.add_argument("--settings", default="settings.json")
+    evaluate.add_argument("--json", action="store_true")
+
     args = parser.parse_args(list(argv) if argv is not None else None)
-    if args.command != "report":
+    if args.command == "inspect":
+        return _inspect(args)
+    if args.command not in ("report", "dataset", "train", "evaluate"):
         parser.print_help()
         return 2
     settings = load_settings(args.settings, repo_root=Path.cwd())
-    payload = _report(
-        settings,
-        asset=args.asset,
-        size=args.size,
-        payout=args.payout,
-        limit_segments=args.limit_segments,
-    )
-    if args.json:
-        print(json.dumps(payload, indent=2, sort_keys=True))
-    else:
-        _print_report(payload)
-    return 0
+    if args.command == "report":
+        payload = _report(
+            settings,
+            asset=args.asset,
+            size=args.size,
+            payout=args.payout,
+            limit_segments=args.limit_segments,
+        )
+        if args.json:
+            print(json.dumps(payload, indent=2, sort_keys=True))
+        else:
+            _print_report(payload)
+        return 0
+    if args.command == "dataset":
+        return _build_dataset(args, settings)
+    if args.command == "evaluate":
+        return _evaluate(args, settings)
+    return _train(args, settings)
 
 
 if __name__ == "__main__":

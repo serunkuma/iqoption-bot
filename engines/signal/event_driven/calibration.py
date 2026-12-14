@@ -20,7 +20,6 @@ from .decision import (
     EvidenceCaps,
     _normalise_weights,
 )
-from .chain_runtime import ChainSettings
 from .contract import EVENT_EXPIRY_SECONDS
 from .event_detector import EventDetectorConfig
 
@@ -45,9 +44,9 @@ class EventDrivenCalibration:
     )
     calibration: CalibrationCurve = field(default_factory=CalibrationCurve)
     calibrated: bool = False
-    chain: ChainSettings = field(default_factory=ChainSettings)
     min_tick_sizes: Mapping[str, float] = field(default_factory=dict)
     pip_sizes: Mapping[str, float] = field(default_factory=dict)
+    payout_floor: float = 0.86
     trained_manifest: Optional[str] = None
     live_override: bool = False
     live_override_reason: Optional[str] = None
@@ -63,6 +62,11 @@ class EventDrivenCalibration:
             )
         if not math.isfinite(float(self.min_delta_pips)) or self.min_delta_pips < 0:
             raise ValueError("event calibration min_delta_pips must be finite and non-negative")
+        if (
+            not math.isfinite(float(self.payout_floor))
+            or not 0.0 < float(self.payout_floor) < 1.0
+        ):
+            raise ValueError("event calibration payout_floor must be between 0 and 1")
         if not 1 <= int(self.signal_valid_for_seconds) <= int(self.expiry_seconds):
             raise ValueError(
                 "event calibration signal_valid_for_seconds must be between 1 and expiry"
@@ -151,9 +155,9 @@ class EventDrivenCalibration:
                 "slope": self.calibration.slope,
                 "intercept": self.calibration.intercept,
             },
-            "chain": self.chain.to_mapping(),
             "min_tick_sizes": dict(self.min_tick_sizes),
             "pip_sizes": dict(self.pip_sizes),
+            "payout_floor": self.payout_floor,
             "trained_manifest": self.trained_manifest,
             "live_override": self.live_override,
             "live_override_reason": self.live_override_reason,
@@ -220,9 +224,9 @@ class EventDrivenCalibration:
             "evidence_caps",
             "weights",
             "calibration",
-            "chain",
             "min_tick_sizes",
             "pip_sizes",
+            "payout_floor",
             "trained_manifest",
             "live_override",
             "live_override_reason",
@@ -246,10 +250,6 @@ class EventDrivenCalibration:
         curve_raw = config.get("calibration", {})
         if not isinstance(curve_raw, Mapping):
             raise ValueError("event calibration calibration section must be a mapping")
-        chain_raw = config.get("chain", {}) or {}
-        if not isinstance(chain_raw, Mapping):
-            raise ValueError("event chain settings must be an object")
-
         decision_known = set(DecisionSettings.__dataclass_fields__)
         decision_unknown = set(decision_raw) - decision_known - {"min_score"}
         if decision_unknown:
@@ -293,9 +293,9 @@ class EventDrivenCalibration:
             evidence_caps=EvidenceCaps(**dict(caps_raw)),
             weights=_normalise_weights(weights_raw),
             calibration=CalibrationCurve(**dict(curve_raw)),
-            chain=ChainSettings.from_mapping(chain_raw),
             min_tick_sizes=dict(config.get("min_tick_sizes", {})),
             pip_sizes=dict(config.get("pip_sizes", {})),
+            payout_floor=float(config.get("payout_floor", 0.86)),
             trained_manifest=(
                 str(config["trained_manifest"])
                 if config.get("trained_manifest") is not None

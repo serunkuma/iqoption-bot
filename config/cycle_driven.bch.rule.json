@@ -3,8 +3,8 @@
   "trigger_mode": "bar",
   "expiry_seconds": 60,
   "signal_valid_for_seconds": 8,
-  "payout_floor": 0.85,
-  "min_probability": 0.5405,
+  "payout_floor": 0.86,
+  "min_probability": 0.5376,
   "rule_probability": 0.55,
   "min_tick_size": 0.00001,
   "streak": {

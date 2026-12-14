@@ -16,26 +16,28 @@
   },
   "execution": {
     "stake": 1.0,
-    "payout": 0.85,
+    "payout": 0.86,
     "max_open_trades": 1,
     "settlement_grace_seconds": 5.0,
     "cooldown_seconds": 0.0,
     "settlement_timeout_seconds": 180.0,
     "shutdown_settle_seconds": 180.0,
-    "min_payout": 85,
+    "min_payout": 86,
     "demo_only": true,
     "kill_switch_path": "data/trade/KILL",
-    "payout_refresh_seconds": 30.0
+    "payout_refresh_seconds": 30.0,
+    "payout_max_age_seconds": 90.0
   },
   "storage": {
     "data_root": "data",
     "run_root": "data/runs",
     "ledger_root": "data/event_ledger",
-    "chain_root": "data/event_memory",
     "model_root": "data/signal_models",
     "manifest_root": "data/models",
     "history_root": "data/history/assets",
-    "datasets_root": "data/event_datasets"
+    "datasets_root": "data/event_datasets",
+    "tick_root": "data/ticks",
+    "payout_root": "data/payouts"
   },
   "telemetry": {
     "heartbeat_seconds": 5.0

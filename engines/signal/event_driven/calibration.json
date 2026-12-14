@@ -1,5 +1,6 @@
 {
   "mode": "manual",
+  "payout_floor": 0.86,
   "expiry_seconds": 60,
   "signal_valid_for_seconds": 8,
   "min_delta_pips": 0.0,
@@ -193,32 +194,5 @@
     "CITI_otc": 0.1,
     "MARA_otc": 0.1,
     "VISA_otc": 0.1
-  },
-  "chain": {
-    "enabled": true,
-    "mode": "filter",
-    "min_samples": 20,
-    "min_prior_by_level": {
-      "1": 0.55,
-      "2": 0.57,
-      "3": 0.59
-    },
-    "unknown_policy": "allow",
-    "label_expiry_seconds": 60,
-    "seed": {
-      "enabled": true,
-      "directory": "data/event_memory",
-      "max_seed_samples": 100,
-      "max_age_days": 30
-    },
-    "memory": {
-      "max_events": 512,
-      "append": true
-    },
-    "blend": {
-      "parent_weight": 20.0
-    },
-    "score_weight": 0.0,
-    "max_adjustment": 0.05
   }
 }

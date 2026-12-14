@@ -27,7 +27,7 @@ class CycleDrivenCalibration:
     mode: str = "rule"
     expiry_seconds: int = 60
     signal_valid_for_seconds: int = 8
-    payout_floor: float = 0.87
+    payout_floor: float = 0.86
     min_probability: float = 0.5208
     rule_probability: float = 0.55
     streak: StreakConfig = field(default_factory=StreakConfig)
@@ -115,7 +115,7 @@ class CycleDrivenCalibration:
             mode=str(config.get("mode", "rule")),
             expiry_seconds=int(config.get("expiry_seconds", 60)),
             signal_valid_for_seconds=int(config.get("signal_valid_for_seconds", 8)),
-            payout_floor=float(config.get("payout_floor", 0.87)),
+            payout_floor=float(config.get("payout_floor", 0.86)),
             min_probability=float(config.get("min_probability", 0.5348)),
             rule_probability=float(config.get("rule_probability", 0.55)),
             streak=StreakConfig.from_mapping(streak_raw),

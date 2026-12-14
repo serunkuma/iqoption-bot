@@ -266,10 +266,6 @@ class CandidateEvaluation:
     decision: Optional["EventDecision"] = None
     level: int = 1
     min_score: float = 0.0
-    chain_prior: Optional[float] = None
-    chain_threshold: Optional[float] = None
-    chain_node: Optional[str] = None
-    chain_samples: int = 0
     regime: Optional[str] = None
 
     @property
@@ -304,14 +300,6 @@ class CandidateEvaluation:
             result["score"] = round(float(self.score), 6)
         if self.direction_label is not None:
             result["direction"] = self.direction_label
-        if self.chain_prior is not None:
-            result["chain_prior"] = round(float(self.chain_prior), 6)
-        if self.chain_threshold is not None:
-            result["chain_threshold"] = round(float(self.chain_threshold), 6)
-        if self.chain_node is not None:
-            result["chain_node"] = self.chain_node
-        if self.chain_samples:
-            result["chain_samples"] = int(self.chain_samples)
         if self.regime is not None:
             result["regime"] = self.regime
         return result
@@ -327,13 +315,11 @@ class WeightedDecisionEngine:
         weights: Mapping[int, Mapping[str, Mapping[str, float]]],
         curve: Optional[CalibrationCurve] = None,
         expiry_seconds: int = 60,
-        chain_policy: Optional[Any] = None,
     ) -> None:
         self.settings = settings
         self.caps = caps
         self.weights = _normalise_weights(weights)
         self.curve = curve or CalibrationCurve()
-        self.chain_policy = chain_policy
         self.expiry_seconds = int(expiry_seconds)
 
     def evaluate_all(
@@ -463,14 +449,6 @@ class WeightedDecisionEngine:
                 and probability < probability_floor
             ):
                 rejection = "below_min_probability"
-        chain_decision = None
-        if rejection is None and self.chain_policy is not None:
-            chain_decision = self.chain_policy.evaluate(event.chain, level)
-            if chain_decision.adjustment:
-                score = max(0.0, min(1.0, score + chain_decision.adjustment))
-                probability, calibrated = self.curve.probability(score)
-            if not chain_decision.allowed:
-                rejection = chain_decision.reason
         if rejection is not None:
             return CandidateEvaluation(
                 event=event,
@@ -484,18 +462,6 @@ class WeightedDecisionEngine:
                 evidence=MappingProxyType(dict(evidence)),
                 level=level,
                 min_score=floor,
-                chain_prior=(
-                    chain_decision.prior if chain_decision is not None else None
-                ),
-                chain_threshold=(
-                    chain_decision.threshold if chain_decision is not None else None
-                ),
-                chain_node=(
-                    chain_decision.node if chain_decision is not None else None
-                ),
-                chain_samples=(
-                    chain_decision.samples if chain_decision is not None else 0
-                ),
             )
 
         expiry, target_level, runway = self._target(event, reading, direction, levels)
@@ -526,18 +492,6 @@ class WeightedDecisionEngine:
             decision=decision,
             level=level,
             min_score=floor,
-            chain_prior=(
-                chain_decision.prior if chain_decision is not None else None
-            ),
-            chain_threshold=(
-                chain_decision.threshold if chain_decision is not None else None
-            ),
-            chain_node=(
-                chain_decision.node if chain_decision is not None else None
-            ),
-            chain_samples=(
-                chain_decision.samples if chain_decision is not None else 0
-            ),
         )
 
     def _hard_reject(

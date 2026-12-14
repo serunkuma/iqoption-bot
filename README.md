@@ -82,7 +82,7 @@ Blitz orders on the demo balance and settles from the broker.
 .\.venv\Scripts\python.exe runner.py paper
 
 # Bars-only cycle rule report (no browser, no artifact)
-.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.85
+.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.86
 
 # Run report and broker reconciliation
 .\.venv\Scripts\python.exe -m tools report --run latest

@@ -45,7 +45,7 @@ class FullFlowTest(unittest.IsolatedAsyncioTestCase):
             engine="cycle_driven",
         )
         self.calibration = CycleDrivenCalibration.from_mapping(
-            {"mode": "rule", "trigger_mode": "bar", "payout_floor": 0.85}
+            {"mode": "rule", "trigger_mode": "bar", "payout_floor": 0.86}
         )
         self.runtime = SignalRuntime(
             self.settings,
@@ -100,10 +100,10 @@ class FullFlowTest(unittest.IsolatedAsyncioTestCase):
         assert settlement is not None
         self.assertTrue(settlement.settled)
         self.assertEqual("win", settlement.trade.outcome)
-        self.assertAlmostEqual(0.85, settlement.trade.profit)
+        self.assertAlmostEqual(0.86, settlement.trade.profit)
         self.assertIsNone(self.engine.active_trade)
         self.assertIsNone(self.runtime.state.active_trade)
-        self.assertAlmostEqual(0.85, self.engine.guard.net_pnl)
+        self.assertAlmostEqual(0.86, self.engine.guard.net_pnl)
         for expected in ("order_intent", "order_confirmed", "settlement"):
             self.assertIn(expected, self.events)
 

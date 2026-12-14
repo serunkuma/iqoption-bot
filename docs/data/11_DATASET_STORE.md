@@ -65,6 +65,23 @@ The expansion exists so the existing pipeline can consume history in tick shape.
 
 ---
 
+## Built Datasets and the Live Corpus
+
+`data/history` is what the broker told us. Training reads two other stores:
+
+| Path | Content | Provenance |
+|---|---|---|
+| `data/ticks/{asset}/{day}.csv` | normalized live ticks written by every paper/demo run | `live` |
+| `data/event_datasets/{asset}/event.jsonl` | event samples built from the tick corpus | derived from `live` |
+| `data/event_datasets/{asset}/cycle_bar.jsonl` | bar samples built from broker candles | derived from `broker_seed` |
+| `data/models/{asset}/{version}.json` | trained-package manifest (asset, artifact, paper scope) | artifact |
+
+The provenance values never merge. The [tick store](07_TICK_STORE.md) only
+accepts normalized live ticks, so `candle_derived` rows cannot leak into an
+event dataset.
+
+---
+
 ## Provenance
 
 | Value | Meaning |

@@ -34,7 +34,7 @@ Two execution modes. `paper` settles locally; `demo` places and settles Blitz de
 | Data Engine | `engines/data/` | concept borrowed from the donor; absorbed as IQ code |
 | Signal Engine | `engines/signal/` | concept borrowed from the donor; absorbed as IQ code |
 | Execution Engine | `engines/execution/` | unique to IQ Option Bot |
-| Storage and telemetry | `engines/storage/`, `engines/telemetry/` | IQ |
+| Storage and telemetry | `engines/storage/`, `engines/runtime/`, `engines/telemetry/` | IQ |
 
 The absorbed code is ordinary IQ-owned source. The one-off absorption is recorded in the [Donor Absorption Record](../reference/DONOR_ABSORPTION.md); there is no sync contract.
 

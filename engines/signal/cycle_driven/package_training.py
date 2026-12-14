@@ -17,7 +17,7 @@ import numpy as np
 from .dataset import CycleSample
 from .features import FEATURE_NAMES, FEATURE_SCHEMA_VERSION
 
-ASSUMED_PAYOUT = 0.92
+ASSUMED_PAYOUT = 0.86
 TRAINING_GATE = 1.0 / (1.0 + ASSUMED_PAYOUT)
 INTERACTION_NAMES = (
     "ix_streak_trigger",
@@ -70,6 +70,8 @@ def train_cycle_package(
     version: str = "v1",
     seed: int = 42,
     interactions: bool = False,
+    asset: Optional[str] = None,
+    pooled_assets: Sequence[str] = (),
 ) -> Dict[str, Any]:
     """Fit, evaluate and write a candidate package."""
 
@@ -141,6 +143,8 @@ def train_cycle_package(
 
     metadata: Dict[str, Any] = {
         "version": version,
+        "asset": asset,
+        "pooled_assets": list(pooled_assets) or ([asset] if asset else []),
         "feature_schema_version": FEATURE_SCHEMA_VERSION,
         "feature_names": list(FEATURE_NAMES),
         "interactions": bool(interactions),

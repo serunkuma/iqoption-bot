@@ -1,8 +1,27 @@
 # Active Build Plan
 
-Status: Planning
+Status: Current
 
 > The single active plan for IQ Option Bot. No item is complete until its acceptance check passes. Replaces the former `tick-runtime-rebuild.md`.
+
+---
+
+## Independent-system pass (done 2026-12-14)
+
+The repository no longer needs Pocket Auto v3 for anything it does. The five
+areas below were closed in one pass; each has a test or a command you can run.
+
+| Area | What changed | Check |
+|---|---|---|
+| Safety | strict `positions()` parsing, adoption validation, payout-quote staleness, execution exceptions halt the lane, `--min-payout` on `tools trade buy` | `tests.test_iqoption_api`, `tests.test_execution_blitz` |
+| Tick corpus | every live run appends normalized ticks to `data/ticks/{asset}/{day}.csv`; `history_data status` reports rows | `tests.test_tick_store` |
+| Owned models | `tools signal dataset/train/evaluate/inspect` for both engines; manifests pin asset, artifact, feature schema, and paper scope | `tests.test_event_dataset`, `tools signal train/evaluate` |
+| Architecture | `engines/runtime/` (`RunSession`, provenance), candidate ledger decoupled from signal features, donor-only contracts removed | `tests.test_architecture` |
+| Event lane | chain memory deleted; decision, calibration, and package tests ported chain-free; payout floor 0.86 in both calibrations | `tests.test_event_*` |
+
+The payout floor is **0.86** everywhere. Break-even is `1 / 1.86 = 53.76%`; any
+90-day hit rate below that is a loss. No trained package has cleared the gate on
+held-out live ticks.
 
 ---
 
@@ -19,16 +38,16 @@ Status: Planning
 | IQ owns | Borrowed as a concept |
 |---|---|
 | `data/history` corpus (candles + derived ticks) | Data Engine shape (candles, profiles, POC/VAH/VAL) |
-| Blitz labels and outcomes | Signal Engine shape (event detection, candidates) |
-| Training pipeline and `iq-artifact-v1` | Cycle phase and streak framing |
-| Execution engine (paper and demo broker) | The trigger surface (`update_from_context`, `generate_signal`) |
-| — | `CandidateLedger`, calibration, package inference |
+| `data/ticks` live tick corpus (training source) | Signal Engine shape (event detection, candidates) |
+| Blitz labels and outcomes | Cycle phase and streak framing |
+| Training pipeline and its manifest | The trigger surface (`update_from_context`, `generate_signal`) |
+| Execution engine (paper and demo broker) | `CandidateLedger`, calibration, package inference |
 
 **Rule:** a concept may be borrowed; the code that implements it is IQ's and is changed under review.
 
 ---
 
-## Phase 1 — History collection (active)
+## Phase 1 - History collection (done)
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools history_data harvest
@@ -59,35 +78,35 @@ Status: Planning
 
 ---
 
-## Phase 2 — Dataset export (next)
+## Phase 2 - Dataset export (done)
 
 ```text
-data/history  -> replay through the owned engines
-              -> candidate rows: event, pinned feature vector, outcome
-              -> data/event_datasets/
+data/ticks  -> event samples: event, pinned feature vector, outcome
+            -> data/event_datasets/{asset}/event.jsonl
 ```
 
-| Item | Acceptance |
+| Item | State |
 |---|---|
-| Candidate row format | one row per evaluated event, feature schema recorded per row |
-| Blitz label | outcome at `entry + duration` (the broker sets `created + expiration_size`), with `draw` and `excluded` explicit |
-| Baseline report | `python -m tools signal report` prints the bars-only cycle rule baseline and its Wilson interval |
-| Export command | `python -m tools signal export` writes a columnar frame (next) |
-| Parity | exported rows reconcile with the candidate ledger |
+| Candidate row format | done: one row per evaluated event, feature schema recorded per row |
+| Blitz label | done: outcome at `entry + 60s`, `draw` and `excluded` explicit, `tie_rule=push` |
+| Baseline report | done: `tools signal report` prints the bars-only cycle baseline and its Wilson interval |
+| Export command | done: `tools signal dataset --engine event_driven --ticks ...` |
+| Parity | done for the event route: the dataset is built from the same detector the lane runs |
 
 ---
 
-## Phase 3 — IQ training and artifact
+## Phase 3 - IQ training and artifact (done, paper scope)
 
-| Item | Acceptance |
+| Item | State |
 |---|---|
-| Purged walk-forward harness | split reproducible from the manifest |
-| `iq-artifact-v1` | manifest pins feature schema, engine source, label version, split, calibration |
-| Model fit | one binary event filter, not a horizon router |
-| Evaluation | held-out win rate against `1/(1+payout)`, reliability table |
-| Loader | the artifact loads through the owned trained-mode path |
+| Purged walk-forward harness | done: chronological outer folds with a purge window |
+| Manifest | done: `data/models/{asset}/{version}.json` pins asset, artifact, feature schema, payout, and `promotion_scope: paper` |
+| Model fit | done: directional + filter package, not a horizon router |
+| Evaluation | done: held-out win rate against `1/(1+payout)`, coverage, EV, AUC |
+| Loader | done: `resolve_trained_package` preflights the artifact and fails closed on a mismatch |
 
-**Open investigation before coding:** read `engines/signal/event_driven/package_inference.py` and `engines/signal/cycle_driven/package_inference.py` to enumerate exactly what each trained-mode loader requires. IQ artifacts are emitted in that shape.
+`tools signal train` writes the artifact and the manifest; `tools signal
+evaluate` scores it on a dataset. Neither is evidence of an edge.
 
 ---
 

@@ -13,33 +13,37 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
-import hashlib
 import json
 import logging
 import time
 import warnings
 from collections import Counter
 from dataclasses import replace
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 
+from engines.execution.payout_log import PayoutLogger
 from engines.execution.blitz import BlitzExecutionEngine
 from engines.execution.paper import PaperExecutionEngine
 from engines.market.assets import AssetRegistry, default_registry_path
 from engines.market.feed import BridgeFeed
 from engines.market.ticks import TickRejected, normalize_tick
-from engines.reporting.run_report import build_report, write_report
-from engines.signal.lane import SignalLane, build_lane
+from engines.runtime.session import (
+    RunSession,
+    broker_journal_path,
+    execution_fields,
+    iso_now,
+    ledger_dir,
+    new_run_id,
+    run_metadata,
+)
+from engines.signal.lane import build_lane
 from engines.signal.calibration import tick_size
 from engines.signal.runtime import SignalRuntime
-from engines.storage.candidates import (
-    build_candidate_ledger,
-    feature_schema_version,
-)
+from engines.storage.history_csv import candles_path as history_candles_path
+from engines.storage.history_csv import read_candles
 from engines.storage.journals import RunJournals
-from engines.storage.runs import RunStore
-from engines.telemetry.logging import attach_run_log, detach_run_log
+from engines.storage.ticks import TickStore
 from engines.telemetry.status import StatusReporter
 from iqoption_api import IQClient, IQOptionError, OrderLimits
 from iqoption_api.ticks import IDENTITY_FIELDS
@@ -48,22 +52,6 @@ from engines.contracts import Signal
 
 ROOT = Path(__file__).resolve().parent
 LOGGER = logging.getLogger("iqoption_bot")
-
-
-def _new_run_id(asset: str, prefix: str = "paper") -> str:
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    raw = f"{stamp}-{prefix}-{asset}"
-    return "".join(char if char.isalnum() or char in "-_." else "_" for char in raw)
-
-
-def _iso_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-def _file_hash(path: Path) -> str:
-    digest = hashlib.sha256()
-    digest.update(path.read_bytes())
-    return digest.hexdigest()
 
 
 def _signal_row(signal: Signal) -> dict[str, Any]:
@@ -89,73 +77,6 @@ def _signal_row(signal: Signal) -> dict[str, Any]:
     }
 
 
-def _broker_journal_path(settings: Settings) -> Path:
-    return settings.storage.data_root / "trade" / "orders.jsonl"
-
-
-def _ledger_dir(settings: Settings, run_id: str) -> Path:
-    return settings.storage.ledger_root / settings.mode / run_id
-
-
-def _run_metadata(
-    settings: Settings,
-    *,
-    run_id: str,
-    lane: SignalLane,
-    calibration,
-) -> dict[str, Any]:
-    calibration_path = settings.resolve(settings.signal.calibration_path)
-    package = lane.package
-    adapter = "paper" if settings.mode == "paper" else "blitz_demo"
-    return {
-        "run_id": run_id,
-        "mode": settings.mode,
-        "status": "starting",
-        "started_at": _iso_now(),
-        "asset": {
-            "active_id": settings.asset.active_id,
-            "symbol": settings.asset.symbol,
-            "display_name": settings.asset.display_name,
-        },
-        "execution": {
-            "adapter": adapter,
-            "bridge": {
-                "host": settings.bridge.host,
-                "port": settings.bridge.port,
-            },
-            "stake": settings.execution.stake,
-            "payout": settings.execution.payout,
-            "min_payout": settings.execution.min_payout,
-            "max_open_trades": settings.execution.max_open_trades,
-            "cooldown_seconds": settings.execution.cooldown_seconds,
-            "demo_only": settings.execution.demo_only,
-            "kill_switch_path": str(settings.execution.kill_switch_path),
-            "broker_journal": str(_broker_journal_path(settings)),
-        },
-        "settings": settings.to_dict(),
-        "signal": {
-            "engine": lane.engine,
-            "mode": lane.mode,
-            "payout_rate": settings.execution.payout,
-        },
-        "calibration": {
-            "path": str(calibration_path),
-            "sha256": _file_hash(calibration_path),
-            "sources": list(calibration.sources),
-        },
-        "package": (
-            {
-                "manifest": str(package.manifest_path),
-                "artifact_path": str(package.artifact_path),
-                "version": package.version,
-                "promotion_scope": package.promotion_scope,
-            }
-            if package is not None
-            else None
-        ),
-    }
-
-
 def _readiness_fields(runtime: SignalRuntime) -> dict[str, Any]:
     readiness = runtime.readiness or {}
     return {
@@ -168,26 +89,11 @@ def _readiness_fields(runtime: SignalRuntime) -> dict[str, Any]:
     }
 
 
-def _execution_fields(execution: Any) -> dict[str, Any]:
-    status = getattr(execution, "status", None)
-    if callable(status):
-        try:
-            payload = dict(status())
-        except Exception:
-            return {}
-        guard = payload.pop("guard", None)
-        if isinstance(guard, dict):
-            payload["net_pnl"] = guard.get("net_pnl")
-            payload["halted"] = guard.get("halted")
-        return payload
-    return {"open_trade": bool(getattr(execution, "active_trade", None))}
-
-
 def _apply_execution_metadata(
     run_payload: dict[str, Any], execution: Any
 ) -> None:
     block = run_payload.setdefault("execution", {})
-    block.update(_execution_fields(execution))
+    block.update(execution_fields(execution))
     min_payout = getattr(execution, "min_payout", None)
     if min_payout is not None:
         block["min_payout"] = int(min_payout)
@@ -217,9 +123,9 @@ def _heartbeat_payload(
         "active_trade": bool(getattr(execution, "active_trade", None)),
         "payout": getattr(runtime.state, "payout_rate", None),
         "feed": feed.stats,
-        "updated_at": _iso_now(),
+        "updated_at": iso_now(),
     }
-    payload.update(_execution_fields(execution))
+    payload.update(execution_fields(execution))
     payload.update(_readiness_fields(runtime))
     return payload
 
@@ -257,6 +163,7 @@ async def _consume(
     journals: RunJournals,
     status: StatusReporter,
     counters: dict[str, int],
+    tick_store: Optional[TickStore] = None,
 ) -> None:
     consecutive_errors = 0
     while True:
@@ -265,6 +172,8 @@ async def _consume(
             continue
         tick_time = tick.timestamp_ms / 1000.0
         counters["ticks"] += 1
+        if tick_store is not None:
+            tick_store.record(tick)
         if journals.ticks is not None:
             journals.ticks.write(
                 {
@@ -310,7 +219,20 @@ async def _consume(
             confidence=signal.confidence,
             entry=signal.entry_price,
         )
-        trade = await execution.on_signal(signal, tick_time, tick.current_price)
+        try:
+            trade = await execution.on_signal(signal, tick_time, tick.current_price)
+        except Exception as exc:
+            LOGGER.exception("Execution failed")
+            runtime.state.trading_halted = True
+            runtime.state.halt_reason = "order_error"
+            guard = getattr(execution, "guard", None)
+            if guard is not None:
+                try:
+                    guard.halt("order_error")
+                except Exception:
+                    pass
+            status.event("order_error", detail=str(exc))
+            continue
         if trade is None:
             continue
         counters["trades"] += 1
@@ -349,7 +271,7 @@ def _build_client(settings: Settings, registry: AssetRegistry) -> IQClient:
     return IQClient(
         host=settings.bridge.host,
         port=settings.bridge.port,
-        journal_path=_broker_journal_path(settings),
+        journal_path=broker_journal_path(settings),
         limits=OrderLimits(
             max_stake=settings.execution.stake,
             max_open_positions=1,
@@ -392,6 +314,10 @@ def _build_execution(
         trade_journal=journals.trades,
         event_sink=lambda kind, fields: status.event(kind, **fields),
         min_payout=floor,
+        payout_logger=PayoutLogger(
+            settings.storage.payout_root,
+            source=settings.mode,
+        ),
     )
 
 
@@ -403,36 +329,48 @@ async def _run_paper_async(
     settings.validate_for_mode()
     lane = build_lane(settings)
     calibration = lane.calibration
-    run_id = _new_run_id(settings.asset.symbol, prefix=settings.mode)
-    run_store = RunStore(settings.storage.run_root, run_id)
-    log_handler = attach_run_log(run_store.run_dir)
-    settings_hash = settings.settings_hash()
-    journals = RunJournals(run_store.run_dir, include_ticks=include_ticks)
-    status = StatusReporter(run_store, LOGGER, events=journals.events)
-    ledger = build_candidate_ledger(
+    session = RunSession.open(
         settings,
-        run_id=run_id,
-        settings_hash=settings_hash,
-        feature_schema_version=feature_schema_version(lane.engine),
+        lane=lane,
+        calibration=calibration,
+        prefix=settings.mode,
+        include_ticks=include_ticks,
     )
+    run_id = session.run_id
+    journals = session.journals
+    status = session.status
     runtime = SignalRuntime(
         settings,
         calibration,
         lane.trigger,
-        candidate_ledger=ledger,
+        candidate_ledger=session.ledger,
         run_id=run_id,
     )
     registry = AssetRegistry.load(default_registry_path(settings.repo_root))
+    entry = registry.find(settings.asset.symbol)
+    history_asset = entry.name if entry is not None else settings.asset.symbol
+    seeded_candles = read_candles(
+        history_candles_path(settings.storage.history_root, history_asset, 60),
+        size=60,
+        limit=75,
+    )
+    if seeded_candles:
+        runtime.seed_candles(seeded_candles, now=time.time())
+        LOGGER.info(
+            "seeded %d broker candles from history; tick profiles remain live",
+            len(seeded_candles),
+        )
     client = _build_client(settings, registry)
+    tick_store = TickStore(settings.storage.tick_root, settings.asset.symbol)
     feed: Optional[BridgeFeed] = None
     execution = None
-    counters: Counter[str] = Counter()
-    run_payload = _run_metadata(
-        settings,
-        run_id=run_id,
-        lane=lane,
-        calibration=calibration,
-    )
+    counters: Counter[str] = session.counters
+    run_payload = session.payload
+    run_payload["seed"] = {
+        "candles": len(seeded_candles),
+        "source": "broker_seed",
+        "asset": history_asset,
+    }
     heartbeat_task: Optional[asyncio.Task] = None
     worker_task: Optional[asyncio.Task] = None
     last_tick_time: Optional[float] = None
@@ -467,7 +405,7 @@ async def _run_paper_async(
         feed = BridgeFeed(settings, client, registry=registry)
         feed.open()
         _apply_execution_metadata(run_payload, execution)
-        run_store.write_run(run_payload)
+        session.write()
         LOGGER.info(
             "[START] run=%s asset=%s engine=%s mode=%s adapter=%s calibration=%s",
             run_id,
@@ -498,6 +436,7 @@ async def _run_paper_async(
                 journals,
                 status,
                 counters,
+                tick_store=tick_store,
             )
         )
         done, pending = await asyncio.wait(
@@ -542,37 +481,22 @@ async def _run_paper_async(
         archive = runtime.shutdown(
             last_tick_time if last_tick_time is not None else time.time()
         )
-        journals.close()
-        run_payload.update(
-            {
-                "status": "failed" if failed else "finished",
-                "finished_at": _iso_now(),
-                "session_archive": str(archive) if archive is not None else None,
-                "counters": dict(counters),
+        tick_store.close()
+        session.finish(
+            failed=failed,
+            archive=archive,
+            readiness=_readiness_fields(runtime),
+            extra={
+                "tick_store": {
+                    "root": str(settings.storage.tick_root),
+                    "written": tick_store.written,
+                    "skipped": tick_store.skipped,
+                },
                 "feed": feed.stats if feed is not None else {},
-                "readiness": _readiness_fields(runtime),
-            }
+            },
+            execution=execution,
+            broker_journal=broker_journal_path(settings),
         )
-        if execution is not None:
-            _apply_execution_metadata(run_payload, execution)
-        run_store.write_run(run_payload)
-        if settings.reporting.enabled:
-            try:
-                report = build_report(
-                    run_store.run_dir,
-                    broker_journal=_broker_journal_path(settings),
-                    ledger_dir=_ledger_dir(settings, run_id),
-                )
-                paths = write_report(
-                    run_store.run_dir,
-                    report,
-                    markdown=settings.reporting.markdown,
-                    html_report=settings.reporting.html,
-                )
-                run_payload["report"] = paths
-                run_store.write_run(run_payload)
-            except Exception:
-                LOGGER.exception("run report failed")
         LOGGER.info(
             "[STOP] run=%s ticks=%s signals=%s trades=%s settlements=%s "
             "unresolved=%s archive=%s",
@@ -584,7 +508,7 @@ async def _run_paper_async(
             counters.get("unresolved", 0),
             archive,
         )
-        detach_run_log(log_handler)
+        session.close()
     return 1 if failed else 0
 
 
@@ -705,28 +629,26 @@ async def _run_replay_async(
         data_root=data_root,
         run_root=data_root / "runs",
         ledger_root=data_root / "event_ledger",
-        chain_root=data_root / "event_memory",
     )
     settings = replace(settings, storage=storage, mode="paper")
     settings.validate_for_mode()
     lane = build_lane(settings)
     calibration = lane.calibration
-    run_id = _new_run_id(settings.asset.symbol, prefix="replay")
-    run_store = RunStore(settings.storage.run_root, run_id)
-    log_handler = attach_run_log(run_store.run_dir)
-    journals = RunJournals(run_store.run_dir, include_ticks=True)
-    status = StatusReporter(run_store, LOGGER, events=journals.events)
-    ledger = build_candidate_ledger(
+    session = RunSession.open(
         settings,
-        run_id=run_id,
-        settings_hash=settings.settings_hash(),
-        feature_schema_version=feature_schema_version(lane.engine),
+        lane=lane,
+        calibration=calibration,
+        prefix="replay",
+        include_ticks=True,
     )
+    run_id = session.run_id
+    journals = session.journals
+    status = session.status
     runtime = SignalRuntime(
         settings,
         calibration,
         lane.trigger,
-        candidate_ledger=ledger,
+        candidate_ledger=session.ledger,
         run_id=run_id,
     )
     paper = PaperExecutionEngine(
@@ -735,14 +657,9 @@ async def _run_replay_async(
         run_id=run_id,
         trade_journal=journals.trades,
     )
-    run_payload = _run_metadata(
-        settings,
-        run_id=run_id,
-        lane=lane,
-        calibration=calibration,
-    )
-    run_store.write_run(run_payload)
-    counters = Counter()
+    run_payload = session.payload
+    session.write()
+    counters = session.counters
     previous_price = 0.0
     last_tick_time: Optional[float] = None
     registry = AssetRegistry.load(default_registry_path(settings.repo_root))
@@ -810,32 +727,11 @@ async def _run_replay_async(
         finalize=False,
     )
     journals.close()
-    run_payload.update(
-        {
-            "status": "finished",
-            "finished_at": _iso_now(),
-            "session_archive": str(archive) if archive is not None else None,
-            "counters": dict(counters),
-            "readiness": _readiness_fields(runtime),
-        }
+    session.finish(
+        failed=False,
+        archive=archive,
+        readiness=_readiness_fields(runtime),
     )
-    run_store.write_run(run_payload)
-    if settings.reporting.enabled:
-        try:
-            report = build_report(
-                run_store.run_dir,
-                ledger_dir=_ledger_dir(settings, run_id),
-            )
-            paths = write_report(
-                run_store.run_dir,
-                report,
-                markdown=settings.reporting.markdown,
-                html_report=settings.reporting.html,
-            )
-            run_payload["report"] = paths
-            run_store.write_run(run_payload)
-        except Exception:
-            LOGGER.exception("replay report failed")
     rejected = {
         key[len("rejected_"):]: value
         for key, value in counters.items()
@@ -859,9 +755,9 @@ async def _run_replay_async(
             f"asset.symbol={settings.asset.symbol!r}; check the rejection reasons "
             "above and use a fixture captured for the configured asset."
         )
-        detach_run_log(log_handler)
+        session.close()
         return 1
-    detach_run_log(log_handler)
+    session.close()
     return 0
 
 

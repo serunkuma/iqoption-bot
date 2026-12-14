@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,11 +35,7 @@ class EventRuntimeTest(unittest.TestCase):
             self.root, signal={"engine": "event_driven"}
         )
         calibration = EventDrivenCalibration.load()
-        chain = dataclasses.replace(
-            calibration.chain,
-            seed_directory=str(self.root / "event_memory"),
-        )
-        self.calibration = dataclasses.replace(calibration, chain=chain)
+        self.calibration = calibration
         self.runtime = SignalRuntime(
             self.settings,
             self.calibration,

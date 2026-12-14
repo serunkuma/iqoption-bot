@@ -12,12 +12,17 @@ Status: Current
 
 | Command | Purpose | Writes |
 |---|---|---|
-| `runner.py paper` | Subscribe to ticks, run the selected signal engine, execute at most one trade in the configured mode | `data/runs/{run_id}/`, ledger, chain memory, report |
+| `runner.py paper` | Subscribe to ticks, run the selected signal engine, execute at most one trade in the configured mode | `data/runs/{run_id}/`, ledger, `data/ticks/`, payout log, report |
 | `runner.py check` | Validate settings, calibration, executor, and package | nothing |
 | `runner.py asset-discover` | Print observed `active_id` identities | nothing |
 | `runner.py replay` | Feed a JSONL tick fixture through the paper runtime | isolated `--data-root` |
 | `tools history_data harvest` | Collect broker history by scrolling | `data/history/assets/` |
-| `tools history_data status` | Summarise stored candles and derived ticks | nothing |
+| `tools history_data status` | Summarise stored candles, derived ticks, and the live tick corpus | nothing |
+| `tools signal report` | Bars-only cycle rule report | nothing |
+| `tools signal dataset` | Build a cycle (bars) or event (ticks) dataset | `data/event_datasets/` |
+| `tools signal train` | Train a cycle or event package and write its manifest | `data/models/`, manifest |
+| `tools signal evaluate` | Score a trained event package on a dataset | nothing |
+| `tools signal inspect` | Print a package manifest | nothing |
 | `tools report` | Render and reconcile a run report | optional report files |
 
 Global flags:

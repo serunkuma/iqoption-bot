@@ -79,7 +79,7 @@ Modes:
 | `trained` | yes | a pinned `CycleModel` |
 
 `config/cycle_driven.bch.rule.json` is the runnable rule lane:
-`trigger_mode: "bar"`, `payout_floor: 0.85`, `min_tick_size: 1e-05`.
+`trigger_mode: "bar"`, `payout_floor: 0.86`, `min_tick_size: 1e-05`.
 
 ---
 
@@ -90,7 +90,7 @@ Both lanes are payout-aware. The cycle engine refuses when
 that `execution.payout >= payout_floor` so the process does not start into a
 configuration where every candidate abstains.
 
-Break-even is `1 / (1 + payout)`. At a quoted 0.85 that is 54.05%.
+Break-even is `1 / (1 + payout)`. At the account floor of 0.86 that is 53.76%.
 
 ---
 
@@ -100,7 +100,7 @@ Break-even is `1 / (1 + payout)`. At a quoted 0.85 that is 54.05%.
 candle corpus and applies the same `decide` function the runtime uses.
 
 ```powershell
-.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.85
+.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.86
 ```
 
 The report prints candidates, selected rows, win rate with a Wilson interval,
@@ -109,6 +109,32 @@ is the `entry + 60s` candle close — a proxy, not a tick observation.
 
 A rule report is a baseline. It is not evidence of an edge, and it does not
 pass the [validation gate](09_MODEL_VALIDATION.md) on a point estimate.
+
+---
+
+## Datasets, Training, and Evaluation
+
+The same command group owns both engines' corpora:
+
+| Command | Engine | Input | Output |
+|---|---|---|---|
+| `run report` | cycle | broker candles | console / `--json` |
+| `signal report` | cycle | broker candles | console / `--json` |
+| `signal dataset --engine cycle_driven` | cycle | broker candles | `data/event_datasets/{asset}/cycle_bar.jsonl` |
+| `signal dataset --engine event_driven --ticks ...` | event | live tick corpus | `data/event_datasets/{asset}/event.jsonl` |
+| `signal train --engine ...` | both | dataset | package + `data/models/{asset}/{version}.json` |
+| `signal evaluate` | event | package + dataset | per-fold and pooled metrics |
+| `signal inspect` | both | package | the metadata document |
+
+The event route reads the schema written by the [tick store](../data/07_TICK_STORE.md)
+(`received_at_ms`, `bid`, `ask`, optional `sequence`) and also accepts the older
+nanosecond capture files. Labels are the forward 60-second price delta from the
+recorded entry; `tie_rule=push` drops exact ties rather than inventing a side.
+
+Training pins the payout it was fitted at (default 0.86) and writes a manifest
+with `promotion_scope: paper`. The lane resolves that manifest before the bridge
+opens and refuses an asset, feature-schema, or scope mismatch. `signal evaluate`
+scores the frozen artifact - it is a dataset measurement, not a live result.
 
 ---
 

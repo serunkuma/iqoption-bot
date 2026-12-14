@@ -131,7 +131,7 @@ def train_two_model_package(
     regime_weekend: bool = True,
     outer_test_starts: Sequence[float] = (0.60, 0.80),
     random_state: int = 42,
-    payout_rate: float = 0.92,
+    payout_rate: float = 0.86,
     purge_seconds: Optional[float] = None,
 ) -> PackageTrainingResult:
     """Train one pooled directional + filter package for the given assets."""
@@ -1033,7 +1033,7 @@ def _select_thresholds(
     new_filter,
     asset_columns,
     np,
-    payout_rate: float = 0.92,
+    payout_rate: float = 0.86,
 ) -> Tuple[float, float, Dict[str, float]]:
     fallback = (0.0, 0.5, dict(DEFAULT_LOCATION_POLICY))
     if len(meta) < 4:

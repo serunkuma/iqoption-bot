@@ -1,127 +1,85 @@
 # Tick Store
 
-Status: Historical
+Status: Current
 
-> **Superseded 2026-12-12.** This describes the removed batch `TickStore`. Ticks are now consumed live by the feed, and the training corpus will be the planned [Dataset Store](11_DATASET_STORE.md). Kept as a record.
+> The canonical live tick corpus. Every live paper or demo run appends normalized
+> ticks to `data/ticks/{asset}/{UTC-day}.csv`; `tools signal dataset --engine
+> event_driven` reads those files. Derived ticks never enter this store.
 
-> The batch tick store is the canonical file-loaded tick table. It enforces the tick contract, preserves duplicates and sequence, stably orders rows, and exposes point-in-time lookups. Live streaming is owned by `engine.stream.StreamStore`.
+---
+
+## Why It Exists
+
+History from the chart is **bars, not ticks**: it has no tick density, no real
+POC, and no volume. Tick-profile features exist only in the live stream, so the
+event engine's training corpus has to be captured while a lane runs. The run
+journal (`data/runs/{run_id}/ticks.jsonl`) answers "what happened in this
+session"; this store answers "what has this asset done" and survives run pruning.
 
 ---
 
 ## Position in the Pipeline
 
 ```text
-CSV / JSONL / Parquet -> TickStore -> offline sampler
-extension -> receiver -> StreamStore -> hourly event/candle parts -> runtime
+extension -> bridge -> engines/market (TickData)
+                              |
+                              +-> engines/signal (live decision)
+                              +-> engines/storage/ticks.py -> data/ticks/{asset}/{day}.csv
+                                                                       |
+                                                          tools signal dataset --engine event_driven
+                                                                       |
+                                                             data/event_datasets/.../event.jsonl
 ```
 
-`build` constructs the batch store in memory and writes `data/ticks.parquet`. `serve` uses the separate streaming store, which assigns acceptance sequences and persists event/candle parts.
+The writer is `TickStore` in `engines/storage/ticks.py`. The runner creates one
+per live run (`paper` or `demo`); replay writes no corpus because its input is a
+fixture, not observations.
 
 ---
 
-## Schema
+## File Layout and Schema
 
-| Column | Type | Meaning |
-|--------|------|---------|
-| `tick_id` | int64 | Store row ordinal after stable sorting |
-| `sequence` | int64 | Preserved or assigned event sequence; tie-breaker after timestamp |
-| `timestamp` | `datetime64[ns, UTC]` | `received_at`, the local receipt time |
-| `utc_offset_seconds` | int64 | Original UTC offset, retained for local-time features |
-| `price` | float64 | Tick price, from the payload `close` |
-| `active_id` | Int64 (nullable) | Instrument key |
+One file per asset per UTC day, appended in arrival order:
 
-`tick_id` is assigned by the store and rebuilt after ordering. It is not a stream identity; `sequence` carries the event order. CSV/JSONL inputs without a sequence receive one based on row order. Parquet preserves the sequence column when present.
-
-Batch row order is ascending `(timestamp, sequence)` using a stable mergesort. Streaming ingestion follows accepted arrival order and rejects late events rather than sorting them into a finalized candle.
-
----
-
-## Ingestion Rules
-
-| Rule | Behaviour |
-|------|-----------|
-| Timestamp present | Required |
-| Timestamp timezone-aware | Required; a naive timestamp is rejected |
-| Price numeric | Required |
-| Price positive | Required; zero and negatives are rejected |
-| `active_id` optional | Nullable; CSV/JSONL may omit it |
-| `active_id` mismatch | Rejected when a configured `instrument.active_id` disagrees |
-| Exact duplicate `(timestamp, price)` | Preserved as a distinct row; duplicate count is diagnostic |
-| Out-of-order batch rows | Stable-sorted, with a count recorded |
-| Late streaming event | Rejected and counted; not persisted or used to rewrite a candle |
-
-Every violation raises `TickStoreError` with the line number. Bad input fails loudly; it is never repaired silently.
-
-### CSV
-
-Required columns are `timestamp` and `price`; `active_id` is optional. Timestamps must be ISO 8601 with an offset, for example `2026-11-18T12:00:02.100+01:00`.
-
-```csv
-timestamp,price,active_id
-2026-11-18T12:00:02.100+01:00,1.2500,42
-2026-11-18T12:00:15.400+01:00,1.2505,42
+```text
+data/ticks/BCHUSD_otc/2026-12-14.csv
 ```
 
-### JSONL
-
-Each line is a receiver record:
-
-```json
-{"received_at": "2026-11-18T12:00:02.100000+01:00", "active_id": 42, "price": 1.25, "payload": {"close": 1.25, "at": 123}}
-```
-
-Only `received_at`, `active_id`, and `price` are promoted. `payload` stays on disk as evidence; it is not stored in the tick table.
-
-### Parquet
-
-Parquet is treated as an already-validated store. The schema is still checked for `timestamp` and `price`, but row-level validation is not repeated.
-
----
-
-## Duplicate Preservation
-
-No exact or near-duplicate removal is applied. Repeated timestamp/price pairs remain distinct, each with sequence identity. `diagnose` reports the number of repeated `(timestamp, price)` pairs so their effect on tick density can be measured against real captures.
-
----
-
-## Access API
-
-| Member | Purpose |
+| Column | Meaning |
 |--------|---------|
-| `TickStore.from_ticks(ticks)` | Build from `Tick` objects |
-| `TickStore.from_csv(path, active_id=...)` | Load and validate a CSV |
-| `TickStore.from_jsonl(path, active_id=...)` | Load a raw capture |
-| `TickStore.from_parquet(path)` | Reload a store |
-| `TickStore.empty()` | Empty store |
-| `.is_empty` | True when there are no rows |
-| `.frame` | The underlying DataFrame |
-| `.as_ticks()` | Convert back to `Tick` objects |
-| `.between(start, end)` | Inclusive time slice |
-| `.last_price_at(timestamp)` | Last price at or before a time |
-| `.price_at(timestamps)` | Vectorised point-in-time merge |
-| `.appended(ticks)` | New store with ticks merged and duplicates preserved |
-| `.write_parquet(path)` | Persist the store |
+| `received_at_ms` | Local receipt time in milliseconds (`received_at`, not the payload `at`) |
+| `price` | Normalized tick price |
+| `bid` | Normalized bid (falls back to `price` when absent) |
+| `ask` | Normalized ask (falls back to `price` when absent) |
+| `sequence` | Accepted-event sequence for the run |
+| `provenance` | Always `live` |
 
-`last_price_at` and `price_at` use a backward `merge_asof`, so a query never sees a future price. A query before the first tick returns null rather than the first price.
+The header is written once per file. An exact repeated
+`(received_at_ms, price, bid, ask)` fingerprint inside a run is skipped and
+counted; a changed price at the same millisecond is kept.
 
 ---
 
-## Load Statistics
+## Reading It
 
-| Statistic | Meaning |
-|-----------|---------|
-| `total_rows` | Rows read from the source |
-| `duplicates_dropped` | Always zero; retained for compatibility in build summaries |
-| `duplicate_rows` | Exact repeated `(timestamp, price)` rows observed |
-| `out_of_order` | Adjacent timestamp inversions before sorting |
-
-`diagnose` prints these, and `build` includes them in its summary. They are the first signal of a broken capture.
+- `tools history_data status` prints per-asset file and row counts next to the
+  broker candle inventory.
+- `engines/signal/event_driven/replay.py::read_capture_csv` accepts this schema
+  (`received_at_ms`, `bid`, `ask`, optional `sequence`) as well as the older
+  nanosecond capture format.
+- `run.json` records `tick_store: {root, written, skipped}` for the run.
 
 ---
 
-## Versioning
+## Rules
 
-The store does not currently carry a version column. The tick contract itself is unversioned. When the capture format changes — for example if a second price field is promoted — add a version and migrate rather than guessing which rows follow which rule.
+1. **Only normalized live ticks.** `provenance=live` is written by this store;
+   `candle_derived` rows must never be appended.
+2. **One writer per asset per day.** Files are opened in append mode; two live
+   lanes cannot run at once because the bridge is single-tenant.
+3. **No silent repair.** A tick with a non-positive price or missing receipt
+   time is skipped and counted, not rewritten.
+4. **No backfill.** Ticks cannot be recovered after the fact; history stays bars.
 
 ---
 
@@ -129,11 +87,10 @@ The store does not currently carry a version column. The tick contract itself is
 
 | Gap | Consequence |
 |-----|-------------|
-| Batch and stream stores are separate | `build` does not load the stream directory directly |
-| No session table | Reconnects and gaps have no explicit session identity |
-| No duplicate filtering | Repeated frames may inflate tick counts; this requires real-feed study |
-| No per-instrument partitioning | Multi-instrument is filtered, not stored separately |
-| Batch `TickStore` is file based | Streaming ingestion uses the separate `engine.stream` package |
+| No session table | Reconnects and gaps have no explicit session identity; only `sequence` ordering inside a run |
+| No volume | The payload `volume` field is not verified traded volume and is not stored |
+| UTC-day split | A run crossing midnight UTC opens a second file |
+| Single instrument | Each lane writes the configured asset only |
 
 See [Limitations and backlog](../system/10_LIMITATIONS_AND_BACKLOG.md).
 
@@ -142,10 +99,10 @@ See [Limitations and backlog](../system/10_LIMITATIONS_AND_BACKLOG.md).
 ## Related Documentation
 
 - [Tick stream contract](01_TICK_STREAM.md)
-- [Snapshots and continuity](08_SNAPSHOTS_AND_CONTINUITY.md)
-- [1-minute candle aggregation](03_CANDLE_AGGREGATION.md)
-- [Runtime and entry point](../system/11_RUNTIME_AND_ENTRYPOINT.md)
+- [Dataset Store](11_DATASET_STORE.md)
+- [Labels, payouts, and EV](06_LABELS_PAYOUTS_AND_EV.md)
+- [Signal engines](../system/21_SIGNAL_ENGINES.md)
 
 ---
 
-*Last updated: 2026-11-21*
+*Last updated: 2026-12-14*
