@@ -91,6 +91,22 @@ function relayCommand(text) {
   if (command?.source !== "IQ_COMMAND") {
     return;
   }
+  if (command.action === "reload_tab") {
+    chrome.runtime.sendMessage(
+      { source: "IQ_CONTENT", action: "reload_tab" },
+      (response) => {
+        captureForwarder.send(
+          JSON.stringify({
+            source: "IQ_ACK",
+            action: "reload_tab",
+            ok: Boolean(response && response.ok),
+            id: command.id,
+          })
+        );
+      }
+    );
+    return;
+  }
   window.postMessage(
     {
       source: "IQ_COMMAND",
@@ -141,6 +157,19 @@ window.addEventListener("message", (event) => {
         action: data.action,
         ok: data.ok,
         id: data.id,
+      })
+    );
+    return;
+  }
+
+  if (data?.source === "IQ_STATUS") {
+    captureForwarder.send(
+      JSON.stringify({
+        source: "IQ_STATUS",
+        t: data.t,
+        socket: data.socket,
+        last_message_age_ms: data.last_message_age_ms,
+        visibility: data.visibility,
       })
     );
   }

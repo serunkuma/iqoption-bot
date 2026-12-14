@@ -325,6 +325,19 @@ class IQClient:
     def last_price(self, active_id: int, *, max_age: Optional[float] = None) -> Optional[float]:
         return self.bridge.last_price(active_id, max_age=max_age)
 
+    async def request_page_reload(self, *, active_id: Optional[int] = None) -> bool:
+        """Ask the owning extension tab to reload its IQ Option page."""
+
+        from .transport import COMMAND_SOURCE
+
+        message = {
+            "source": COMMAND_SOURCE,
+            "action": "reload_tab",
+            "id": self._next_request_id(),
+        }
+        sent = await self.bridge.send_one(message, active_id=active_id)
+        return bool(sent)
+
     def subscribe(
         self,
         target: int | str,

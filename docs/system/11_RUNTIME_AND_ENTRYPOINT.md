@@ -114,9 +114,15 @@ the runner waits for every open trade (bounded by the contract plus
 reason, report paths, trades, win rate, net PnL, runtime, and the day ledger.
 A second signal forces exit.
 
-A feed with no ticks for 90s is logged as `feed_stalled`; 180s with an open
-trade or 300s flat stops the run with that reason. Completed broker settlements
-are drained by the heartbeat, so counters and cooldown do not wait for a tick.
+A feed with no ticks for 90s is logged as `feed_stalled` and moves the lane to
+`feed_waiting`; it does not stop the run. During open market, a flat lane that
+stays silent for 120s asks the owning extension tab to reload the page (with
+a 300s retry cooldown, up to three attempts, then manual-recovery waiting). Open
+trades are never interrupted by a reload. On tick resume the lane resets its
+market history/physics and requires warm-up again. Scheduled closures use the
+same wait semantics without reloads. Completed broker settlements are drained
+by the heartbeat, so counters and cooldown do not wait for a tick; only
+Ctrl+C/SIGTERM or fatal errors end the run.
 
 ---
 

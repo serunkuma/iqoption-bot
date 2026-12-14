@@ -118,17 +118,35 @@ class BlitzExecutionEngine:
                 f"{self._balance.amount:g}, below the {self.execution.stake:g} "
                 "stake; refusing to start"
             )
+        schedule = getattr(self.settings.asset, "schedule", None)
+        market_open = schedule is None or schedule.is_open(time.time())
         payout = await self.client.payout(self.active_id)
-        if payout is None:
-            raise IQOptionError(
-                f"the broker quoted no payout for active_id {self.active_id}"
-            )
-        if int(payout) < int(self.min_payout):
-            raise PayoutBelowFloor(
-                f"quoted payout {int(payout)}% is below the floor "
-                f"{int(self.min_payout)}%; refusing to start"
-            )
-        self._set_payout(payout)
+        if not market_open:
+            if payout is not None and int(payout) >= int(self.min_payout):
+                self._set_payout(payout)
+            else:
+                # Startup outside market hours waits for the scheduled open.
+                # The refresh task retries and no order can pass the guard
+                # until a fresh quote at or above the floor exists.
+                payout = None
+                self._payout_percent = None
+                self._payout_seen_at = None
+                self._event(
+                    "payout_deferred",
+                    active_id=self.active_id,
+                    reason="market_closed",
+                )
+        else:
+            if payout is None:
+                raise IQOptionError(
+                    f"the broker quoted no payout for active_id {self.active_id}"
+                )
+            if int(payout) < int(self.min_payout):
+                raise PayoutBelowFloor(
+                    f"quoted payout {int(payout)}% is below the floor "
+                    f"{int(self.min_payout)}%; refusing to start"
+                )
+            self._set_payout(payout)
         self._event(
             "broker_ready",
             balance=self._balance.amount,

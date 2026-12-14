@@ -339,6 +339,13 @@ class ReentryPolicy:
             self.shadow_wins = 0
             self.shadow_required = 0
 
+    def reset_shadow_progress(self) -> None:
+        """Discard a partial shadow-confirmation run after a market gap."""
+
+        if not self.enabled:
+            return
+        self.shadow_wins = 0
+
     def record_shadow(self, win: bool) -> bool:
         """Record one shadow outcome; return True when confirmation completes."""
 

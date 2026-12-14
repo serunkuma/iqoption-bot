@@ -24,6 +24,7 @@ LOGGER = logging.getLogger("iqoption_api.transport")
 CAPTURE_SOURCE = "IQ_CAPTURE"
 COMMAND_SOURCE = "IQ_COMMAND"
 ACK_SOURCE = "IQ_ACK"
+STATUS_SOURCE = "IQ_STATUS"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8766
@@ -69,6 +70,9 @@ class ExtensionBridge:
     sinks: list = field(default_factory=list, repr=False)
     #: Stable id per connected extension client (one per open IQ tab).
     client_ids: dict = field(default_factory=dict, repr=False)
+    #: Last frame/status time per connected client, for stale-client recovery.
+    client_last_frame: dict = field(default_factory=dict, repr=False)
+    client_status: dict = field(default_factory=dict, repr=False)
     #: ``active_id`` -> the client id whose chart last streamed that asset.
     #: A tab only pushes ``candle-generated`` for the chart it has open, so this
     #: is also the tab that can quote and place an order for that asset.
@@ -95,6 +99,7 @@ class ExtensionBridge:
             client_id = self._client_seq
             self.clients.add(websocket)
             self.client_ids[websocket] = client_id
+            self.client_last_frame[client_id] = time.time()
             LOGGER.info("extension connected (client=%d, %d total)", client_id, len(self.clients))
             try:
                 async for raw in websocket:
@@ -104,6 +109,8 @@ class ExtensionBridge:
             finally:
                 self.clients.discard(websocket)
                 self.client_ids.pop(websocket, None)
+                self.client_last_frame.pop(client_id, None)
+                self.client_status.pop(client_id, None)
                 for active_id, owner in list(self.owner_of.items()):
                     if owner == client_id:
                         self.owner_of.pop(active_id, None)
@@ -136,9 +143,20 @@ class ExtensionBridge:
             return
 
         source = envelope.get("source")
+        if client_id is not None:
+            self.client_last_frame[client_id] = time.time()
         if source == ACK_SOURCE:
             self.acks += 1
             LOGGER.info("ack: %s ok=%s", envelope.get("action"), envelope.get("ok"))
+            return
+        if source == STATUS_SOURCE:
+            if client_id is not None:
+                self.client_status[client_id] = {
+                    "socket": str(envelope.get("socket", "unknown")),
+                    "last_message_age_ms": envelope.get("last_message_age_ms"),
+                    "visibility": str(envelope.get("visibility", "unknown")),
+                    "received_at": time.time(),
+                }
             return
         if source != CAPTURE_SOURCE:
             return

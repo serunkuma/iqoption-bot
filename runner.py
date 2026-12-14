@@ -58,8 +58,13 @@ from engines.contracts import Signal
 ROOT = Path(__file__).resolve().parent
 LOGGER = logging.getLogger("iqoption_bot")
 
-#: A feed that stops delivering ticks is a live-session hazard, not a pause.
+#: Feed health. A silent feed is never fatal: the runner waits, and when the
+#: market is open and flat it asks the extension to reload the owning page.
 FEED_WARN_SECONDS = 90.0
+FEED_RELOAD_SECONDS = 120.0
+FEED_RELOAD_COOLDOWN_SECONDS = 300.0
+FEED_MAX_RELOADS = 3
+# Kept as legacy threshold aliases for callers/tests that reference them.
 FEED_ACTIVE_STOP_SECONDS = 180.0
 FEED_STOP_SECONDS = 300.0
 
@@ -200,6 +205,10 @@ class _Lane:
     #: Set by the heartbeat when this lane's feed has gone quiet. The lane simply
     #: cannot signal; it never stops the other lanes.
     stalled: bool = False
+    feed_waiting: bool = False
+    reload_attempts: int = 0
+    last_reload_at: Optional[float] = None
+    needs_manual_recovery: bool = False
 
 
 async def _open_lane(
@@ -286,6 +295,7 @@ async def _lane_worker(
             tick_store=lane.tick_store,
             bar_size=lane.bar_size,
             stop=stop,
+            lane=lane,
         )
     except asyncio.CancelledError:
         # A cancelled task is a shutdown, not a lane event. A feed that ends by
@@ -410,11 +420,28 @@ def _heartbeat_payload(
         "payout": getattr(lanes[0].runtime.state, "payout_rate", None) if lanes else None,
         "updated_at": iso_now(),
     }
+    now = time.time()
     payload["lanes"] = [
         {
             "symbol": lane.plan.symbol,
             "failed": lane.failed,
             "stalled": bool(getattr(lane, "stalled", False)),
+            "feed_state": (
+                "needs_manual_recovery"
+                if bool(getattr(lane, "needs_manual_recovery", False))
+                else "waiting_for_feed"
+                if bool(getattr(lane, "feed_waiting", False))
+                else "running"
+            ),
+            "reload_attempts": int(getattr(lane, "reload_attempts", 0)),
+            "needs_manual_recovery": bool(
+                getattr(lane, "needs_manual_recovery", False)
+            ),
+            "market_open": (
+                _lane_schedule(lane).is_open(now)
+                if _lane_schedule(lane) is not None
+                else True
+            ),
             "ticks": lane.counters.get("ticks", 0),
             "signals": lane.counters.get("signals", 0),
             "trades": lane.counters.get("trades", 0),
@@ -422,8 +449,19 @@ def _heartbeat_payload(
             "stale_ticks": lane.runtime.stale_tick_count,
             "active_trade": bool(getattr(lane.execution, "active_trade", None)),
             "tick_age_seconds": (
-                round(time.time() - lane.runtime.last_tick_time, 1)
-                if lane.runtime.last_tick_time is not None
+                round(
+                    now
+                    - (
+                        getattr(lane.runtime, "last_tick_wall_time", None)
+                        or lane.runtime.last_tick_time
+                    ),
+                    1,
+                )
+                if (
+                    getattr(lane.runtime, "last_tick_wall_time", None)
+                    is not None
+                    or lane.runtime.last_tick_time is not None
+                )
                 else None
             ),
             "payout": getattr(lane.runtime.state, "payout_rate", None),
@@ -445,6 +483,75 @@ def _heartbeat_payload(
     return payload
 
 
+async def _maybe_request_page_reload(
+    client: Any,
+    lane: Any,
+    *,
+    now: float,
+    age: float,
+    status: StatusReporter,
+) -> None:
+    """Ask the owning extension tab to reload after a silent page feed."""
+
+    if age < FEED_RELOAD_SECONDS:
+        return
+    if bool(getattr(lane, "needs_manual_recovery", False)):
+        return
+    attempts = int(getattr(lane, "reload_attempts", 0))
+    symbol = getattr(getattr(lane, "plan", None), "symbol", "?")
+    if attempts >= FEED_MAX_RELOADS:
+        lane.needs_manual_recovery = True
+        status.event(
+            "recovery_exhausted",
+            asset=symbol,
+            attempts=attempts,
+            seconds=round(age, 1),
+        )
+        LOGGER.error(
+            "[RECOVERY] %s still has no ticks after %d page reload(s); keep waiting",
+            symbol,
+            attempts,
+        )
+        return
+    last_reload = getattr(lane, "last_reload_at", None)
+    if last_reload is not None and now - float(last_reload) < FEED_RELOAD_COOLDOWN_SECONDS:
+        return
+    bridge = getattr(client, "bridge", None)
+    clients = getattr(bridge, "clients", None)
+    if not clients:
+        # Extension disconnected: content.js reconnects on its own; do not
+        # reload a page while no command channel is available.
+        return
+    requester = getattr(client, "request_page_reload", None)
+    if not callable(requester):
+        return
+    settings = getattr(getattr(lane, "plan", None), "settings", None)
+    asset = getattr(settings, "asset", None)
+    active_id = getattr(asset, "active_id", None)
+    try:
+        sent = await requester(active_id=active_id)
+    except Exception:
+        LOGGER.exception("page reload request failed for %s", symbol)
+        return
+    if not sent:
+        return
+    lane.reload_attempts = attempts + 1
+    lane.last_reload_at = now
+    status.event(
+        "page_reload_requested",
+        asset=symbol,
+        attempt=lane.reload_attempts,
+        seconds=round(age, 1),
+    )
+    LOGGER.warning(
+        "[RECOVERY] %s feed silent %.0fs; requested page reload (attempt %d/%d)",
+        symbol,
+        age,
+        lane.reload_attempts,
+        FEED_MAX_RELOADS,
+    )
+
+
 async def _heartbeat_loop(
     settings: Settings,
     lanes: list,
@@ -453,6 +560,7 @@ async def _heartbeat_loop(
     run_id: str,
     portfolio: Optional[Any] = None,
     stop: Optional[StopController] = None,
+    client: Optional[Any] = None,
 ) -> None:
     warned: set[str] = set()
     started = time.time()
@@ -473,32 +581,34 @@ async def _heartbeat_loop(
                     if callable(hook):
                         hook(settlement)
                     _record_settlement(settlement, lane.counters, status)
-        if stop is not None and not stop.event.is_set():
-            open_ages = []
-            for lane in lanes:
-                schedule = _lane_schedule(lane)
-                if schedule is not None and not schedule.is_open(now):
-                    # A scheduled market break is not a dead feed. Idle the lane
-                    # without warning or stopping; warm-up restarts after reopen.
-                    lane.stalled = False
-                    warned.discard(lane.plan.symbol)
-                    continue
-                last = getattr(
-                    lane.runtime,
-                    "last_tick_wall_time",
-                    getattr(lane.runtime, "last_tick_time", None),
-                )
-                age = now - (last if last is not None else started)
-                if schedule is not None:
-                    since_open = schedule.seconds_since_open(now)
-                    if since_open is not None:
-                        age = min(age, since_open)
-                open_ages.append(age)
-                open_trade = bool(getattr(lane.execution, "active_trade", None))
-                lane.stalled = age >= (
-                    FEED_ACTIVE_STOP_SECONDS if open_trade else FEED_STOP_SECONDS
-                )
-                if age >= FEED_WARN_SECONDS and lane.plan.symbol not in warned:
+        for lane in lanes:
+            schedule = _lane_schedule(lane)
+            if schedule is not None and not schedule.is_open(now):
+                # A scheduled market break is not a dead feed. Idle the lane
+                # without warning or stopping; warm-up restarts after reopen.
+                lane.stalled = False
+                lane.feed_waiting = False
+                lane.reload_attempts = 0
+                lane.last_reload_at = None
+                lane.needs_manual_recovery = False
+                warned.discard(lane.plan.symbol)
+                continue
+            last = getattr(
+                lane.runtime,
+                "last_tick_wall_time",
+                getattr(lane.runtime, "last_tick_time", None),
+            )
+            age = now - (last if last is not None else started)
+            if schedule is not None:
+                since_open = schedule.seconds_since_open(now)
+                if since_open is not None:
+                    age = min(age, since_open)
+            age = max(0.0, age)
+            open_trade = bool(getattr(lane.execution, "active_trade", None))
+            if age >= FEED_WARN_SECONDS:
+                lane.feed_waiting = True
+                lane.stalled = True
+                if lane.plan.symbol not in warned:
                     warned.add(lane.plan.symbol)
                     status.event(
                         "feed_stalled",
@@ -506,12 +616,18 @@ async def _heartbeat_loop(
                         seconds=round(age, 1),
                         open_trade=open_trade,
                     )
-            # One closed chart is that asset idling, not a session failure: its
-            # lane simply cannot signal, and a broker settlement still arrives on
-            # the heartbeat. Only lanes whose market is open are watchdogged; the
-            # run stops only when every open lane's feed has gone silent.
-            if open_ages and all(age >= FEED_STOP_SECONDS for age in open_ages):
-                stop.request("feed_stalled")
+                if not open_trade:
+                    await _maybe_request_page_reload(
+                        client,
+                        lane,
+                        now=now,
+                        age=age,
+                        status=status,
+                    )
+            else:
+                lane.feed_waiting = False
+                lane.stalled = False
+                warned.discard(lane.plan.symbol)
         status.heartbeat(
             _heartbeat_payload(
                 settings,
@@ -578,6 +694,7 @@ async def _consume(
     tick_store: Optional[TickStore] = None,
     bar_size: Optional[int] = None,
     stop: Optional[StopController] = None,
+    lane: Optional[Any] = None,
 ) -> None:
     consecutive_errors = 0
     aggregator = BarAggregator(bar_size) if bar_size else None
@@ -592,6 +709,23 @@ async def _consume(
         if settlement is not None:
             runtime.on_settlement(settlement)
         _record_settlement(settlement, counters, status)
+        if lane is not None and bool(getattr(lane, "feed_waiting", False)):
+            reset = getattr(runtime, "reset_market_state", None)
+            if callable(reset):
+                reset()
+            lane.feed_waiting = False
+            lane.stalled = False
+            lane.reload_attempts = 0
+            lane.last_reload_at = None
+            lane.needs_manual_recovery = False
+            status.event(
+                "feed_recovered",
+                asset=getattr(getattr(lane, "plan", None), "symbol", getattr(runtime, "asset", "")),
+            )
+            LOGGER.info(
+                "[RECOVERY] %s feed recovered; market state reset, warm-up required",
+                getattr(getattr(lane, "plan", None), "symbol", ""),
+            )
         if schedule is not None and not schedule.entry_allowed(tick_time):
             runtime.state.last_trade_block_reason = (
                 "market_closed"
@@ -832,18 +966,6 @@ async def _run_paper_async(
                 f"kill switch present at {kill_switch}; refusing to start the "
                 "live lane"
             )
-        schedules = [
-            (lane.symbol, getattr(lane.asset, "schedule", None))
-            for lane in settings.lanes
-        ]
-        if schedules and all(
-            schedule is not None and not schedule.is_open(time.time())
-            for _, schedule in schedules
-        ):
-            raise SettingsError(
-                "market is closed for every live lane; start during market hours "
-                "(the 60s entry buffer also blocks entries just before a close)"
-            )
     plans = _build_plans(settings)
     primary = plans[0]
     session = RunSession.open(
@@ -963,6 +1085,7 @@ async def _run_paper_async(
                 run_id=run_id,
                 portfolio=portfolio,
                 stop=stop,
+                client=client,
             )
         )
         worker_tasks = [

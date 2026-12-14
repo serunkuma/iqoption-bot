@@ -100,6 +100,17 @@ class TriggerEngine:
             self._bump(state, "shadow:confirmed")
         return None
 
+    def reset_runtime_state(self) -> None:
+        """Forget pre-gap market state after a feed stall/reload."""
+
+        self.detector = EventDetector(self.calibration.detector)
+        self.feature_builder = EventFeatureBuilder()
+        self._filter_builder = FilterFeatureBuilder()
+        self._recent.clear()
+        self._shadow_position = None
+        if self._reentry_policy.enabled:
+            self._reentry_policy.reset_shadow_progress()
+
     def on_trade_settled(self, trade: Any) -> None:
         """Update the re-entry chain from one settled real trade."""
 

@@ -2,6 +2,7 @@
   const NativeWebSocket = window.WebSocket;
   const ORIGIN = window.location.origin;
   let activeSocket = null;
+  let lastMessageAt = 0;
 
   const post = (message) => {
     try {
@@ -10,6 +11,35 @@
       // Ignore postMessage failures; capture must never break the page.
     }
   };
+
+  const socketState = () => {
+    if (!activeSocket) {
+      return "none";
+    }
+    switch (activeSocket.readyState) {
+      case 0:
+        return "CONNECTING";
+      case 1:
+        return "OPEN";
+      case 2:
+        return "CLOSING";
+      case 3:
+        return "CLOSED";
+      default:
+        return "UNKNOWN";
+    }
+  };
+
+  const postStatus = () => {
+    post({
+      source: "IQ_STATUS",
+      t: Date.now(),
+      socket: socketState(),
+      last_message_age_ms: lastMessageAt ? Date.now() - lastMessageAt : null,
+      visibility: document.visibilityState,
+    });
+  };
+  setInterval(postStatus, 15000);
 
   // -- chart panning ------------------------------------------------------
   // Synthetic input is not trusted. Some chart implementations ignore it; the
@@ -127,10 +157,22 @@
       super(...args);
       activeSocket = this;
 
+      this.addEventListener("open", () => {
+        lastMessageAt = Date.now();
+        postStatus();
+      });
+
+      this.addEventListener("close", () => {
+        if (activeSocket === this) {
+          postStatus();
+        }
+      });
+
       this.addEventListener("message", (event) => {
         if (typeof event.data !== "string") {
           return;
         }
+        lastMessageAt = Date.now();
 
         // Reverse-engineering capture: every inbound frame. Tick subscriptions
         // are built from this stream; there is no second socket.
@@ -141,6 +183,7 @@
           payload: event.data,
         });
       });
+      postStatus();
     }
 
     send(data) {

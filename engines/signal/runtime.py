@@ -129,6 +129,31 @@ class SignalRuntime:
             return None
         return signal
 
+    def reset_market_state(self) -> None:
+        """Start a fresh market-data window after a feed stall or page reload.
+
+        Account state, the active position, journals, the ledger and the
+        re-entry policy's realized-loss state are preserved. Only pre-gap
+        market features/history are discarded so stale microstructure cannot
+        reach the signal engine.
+        """
+
+        self.data_engine = DataEngine(
+            asset=self.asset,
+            event_bus=None,
+            event_min_tick_size=tick_size(self.calibration, self.asset),
+        )
+        self.data_engine.on_candle_closed = self._on_candle_closed
+        self.state.data_feature_snapshot = None
+        self.state.candle_buffer.clear()
+        self.state.tick_history.clear()
+        self.state.last_trade_block_reason = None
+        reset = getattr(self.trigger, "reset_runtime_state", None)
+        if not callable(reset):
+            reset = getattr(self.trigger, "reset", None)
+        if callable(reset):
+            reset()
+
     def on_settlement(self, settlement: Any) -> None:
         """Forward a settled trade to the trigger's sequence state."""
 

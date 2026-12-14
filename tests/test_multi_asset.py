@@ -607,7 +607,7 @@ class LaneWatchdogTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, len(stalled))
         self.assertEqual("XAUUSD_op", stalled[0]["asset"])
 
-    async def test_every_lane_silent_still_stops_the_run(self) -> None:
+    async def test_every_lane_silent_waits_instead_of_stopping(self) -> None:
         from tests.test_shutdown import FakeStatus, fake_lane
 
         age = runner.FEED_STOP_SECONDS + 10
@@ -624,8 +624,8 @@ class LaneWatchdogTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await task
 
-        self.assertTrue(stop.event.is_set(), "a dead bridge must end the run")
-        self.assertEqual("feed_stalled", stop.reason)
+        self.assertFalse(stop.event.is_set(), "silent feeds must not end the run")
+        self.assertTrue(all(lane.feed_waiting for lane in lanes))
 
 
 class LiveLedgerByAssetTest(unittest.TestCase):

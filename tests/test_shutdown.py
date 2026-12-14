@@ -165,7 +165,7 @@ class ShutdownSummaryTest(unittest.TestCase):
 
 
 class HeartbeatWatchdogTest(unittest.IsolatedAsyncioTestCase):
-    async def test_all_lanes_stalled_requests_stop(self) -> None:
+    async def test_all_lanes_stalled_waits_for_recovery(self) -> None:
         settings = SimpleNamespace(
             telemetry=SimpleNamespace(heartbeat_seconds=0.01),
             mode="live",
@@ -182,8 +182,9 @@ class HeartbeatWatchdogTest(unittest.IsolatedAsyncioTestCase):
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
-        self.assertTrue(stop.event.is_set())
-        self.assertEqual("feed_stalled", stop.reason)
+        self.assertFalse(stop.event.is_set(), "a silent feed must not stop the run")
+        self.assertTrue(lanes[0].feed_waiting)
+        self.assertTrue(lanes[0].stalled)
         self.assertTrue(any(kind == "feed_stalled" for kind, _ in status.events))
 
     async def test_heartbeat_drains_a_settlement_without_ticks(self) -> None:

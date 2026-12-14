@@ -43,17 +43,26 @@ What the lane refuses:
 - a kill switch present at `data/trade/KILL`
 - a balance id that is missing, demo, or holds less than one stake
 - a package whose manifest is not `promotion_scope: live`
-- a payout quote below `execution.min_payout`
-- a live start when every lane's configured market schedule is closed
+- a payout quote below `execution.min_payout` while the market is open
 
 Asset schedules are optional `asset.schedule` blocks in the settings document:
 `timezone_offset_hours`, `entry_buffer_seconds`, and a `weekly` map of local
-`[start, end]` windows. While a scheduled market break is active the watchdog
-does not report `feed_stalled` and stops no orders; entries are also blocked
-inside `entry_buffer_seconds` before a close so a 60-second contract never
-spans the break. Data-engine history is gap-aware and warms up again after the
-market reopens. `runner.py check` prints the schedule and current
+`[start, end]` windows. A scheduled closure is a wait state, not a failure:
+the lane stays alive with no `feed_stalled` warning or order, entries are
+blocked inside `entry_buffer_seconds` before a close, and the payout quote is
+deferred if the process starts outside market hours. The run warms up again
+after the market reopens. `runner.py check` prints the schedule and current
 open/closed/entry status per lane.
+
+Feed silence during open market is also non-fatal. The watchdog warns at 90s
+and sets the lane to `feed_waiting`. If the extension is connected, the lane is
+flat, and the silence reaches 120s, the runner asks the owning IQ Option tab
+(extension v1.1+) to reload its page. Retries are rate-limited (300s cooldown,
+up to 3 reloads); after that the process stays alive in manual recovery. An
+open trade is never interrupted by a page reload. On tick resume, market
+history and physics are reset and warm-up is required before signals. Only
+Ctrl+C/SIGTERM or a fatal error ends the run; `feed_stalled` is a warning
+event, not a shutdown reason.
 
 While running: `data/runs/{run_id}/run.json` records `mode: live`, the account id, the stake, and the day-ledger snapshot. Every settlement is folded into `data/trade/live-ledger/{UTC-day}.json`; a restart reads the same file, so the day's record is never reset. There is **no daily-loss cap**: create `data/trade/KILL` to stop new orders.
 
@@ -74,12 +83,14 @@ What the stop reason means:
 | Reason | Meaning |
 |---|---|
 | `ctrl_c` / `sigterm` | A signal asked the run to stop |
-| `feed_stalled` | No ticks for 90s warned; 180s with an open trade or 300s flat stopped the run |
 | `lane_failed` | One lane failed; the others kept trading until the stop |
 | `error` | Startup or a fatal lane error |
 | `finished` | The lane set ended on its own |
 
-If the console shows `feed_stalled`, check that the asset's chart is still open and streaming; the extension cannot revive a dead page socket.
+If the console shows `feed_stalled`, the lane is waiting for ticks; it does
+not stop. With the updated extension the runner asks the owning tab to reload
+and resumes after warm-up. If the extension is disconnected, reload the page
+or extension manually.
 
 ---
 
@@ -90,7 +101,7 @@ History is collected on demand: open the chart, scroll, run one command, press C
 ### 1. Prepare
 
 - IQ Option Traderoom open and logged in.
-- The **IQ Option Tick Bridge** extension loaded (reload it in `chrome://extensions` after any extension change, then reload the page).
+- The **IQ Option Tick Bridge** extension loaded (version 1.1+ includes the recovery background worker; reload it in `chrome://extensions` after any extension change, then reload the page).
 - The chart set to the timeframe you want (5s for detail, 1m for depth).
 
 ### 2. Harvest
@@ -308,8 +319,8 @@ If nothing arrives:
 | `stale` counter rising | The extension replayed old frames; the 5-second guard dropped them |
 | `asset_mismatch` in feed stats | The registry maps that id to a different instrument |
 | Ticks arrive only for some assets | Each lane needs its own open chart; the page streams only what it shows |
-| A lane shows `ticks=0` while others tick | That chart is closed, the `-op`/`:N` session has not opened, or the tab is throttled. The lane is marked `stalled` in `status.json`; the run keeps going |
-| `shutdown_reason: feed_stalled` | **Every** lane went silent: the page socket is dead. Reload the Traderoom |
+| A lane shows `ticks=0` while others tick | That chart is closed, the `-op`/`:N` session has not opened, or the tab is throttled. The lane shows `feed_waiting`/`stalled`; the run keeps going and requests a page reload when allowed |
+| `feed_stalled` warning or `page_reload_requested` | The page socket went silent; the extension is asked to reload the owning tab. If reloads are exhausted (`needs_manual_recovery`), reload/check the Traderoom manually |
 | `the broker quoted no payout for active_id ...` at startup | One lane is not tradable right now; the run fails closed. Drop that lane or use its `-OTC` twin |
 | `execution.payout ... is below the ... payout floor` | A lane's paper payout is below the calibration floor; set it at or above the floor |
 

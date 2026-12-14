@@ -1,9 +1,12 @@
 {
   "manifest_version": 3,
   "name": "IQ Option Tick Bridge",
-  "version": "1.0",
-  "permissions": [],
-  "host_permissions": ["http://localhost/*"],
+  "version": "1.1",
+  "permissions": ["tabs"],
+  "host_permissions": ["http://localhost/*", "*://*.iqoption.com/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
     {
       "matches": ["*://*.iqoption.com/*"],
