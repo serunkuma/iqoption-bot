@@ -14,7 +14,7 @@ Consequences:
 
 - No donor artifacts are imported or transferred.
 - The training corpus is IQ-collected ticks, not broker candles.
-- IQ owns labels, splits, calibration, artifacts, and promotion. Feature extraction is **reused** from the vendored engine and pinned by version — it is not reimplemented.
+- IQ owns labels, splits, calibration, artifacts, and promotion. Feature extraction is computed by the absorbed engines under a pinned schema — it is not reimplemented.
 
 See [IQ Model Ownership](20_IQ_MODEL_OWNERSHIP.md).
 
@@ -22,7 +22,7 @@ See [IQ Model Ownership](20_IQ_MODEL_OWNERSHIP.md).
 
 ## What the Model Does
 
-Blitz fixes the expiry at the next minute boundary, so there is no horizon to select. The learning problem is a **binary event filter**:
+Blitz fixes the expiry at `created + expiration_size`, so there is no horizon to select. The learning problem is a **binary event filter**:
 
 ```text
 input : candidate event + context (pinned feature vector)
@@ -51,7 +51,7 @@ This replaces the removed design of four horizon classifiers plus an EV router.
 
 ## Features
 
-Features are computed by the vendored engine, not reimplemented in IQ. The artifact pins the vendored `feature_schema` version, so a schema change invalidates the artifact.
+Features are computed by the absorbed engines under `engines/`. The artifact pins the `feature_schema` version, so a schema change invalidates the artifact.
 
 IQ must not reimplement a feature to "match" inference. Two implementations of one feature is the classic train/serve skew.
 
@@ -103,7 +103,7 @@ AUC and accuracy are diagnostics, never evidence of profitability.
 
 ## Baseline To Beat
 
-The vendored chain memory already tracks adaptive counts (`live_n`, `live_wins`) with shrinkage. A model that cannot beat that simple baseline is not worth shipping.
+The absorbed chain memory already tracks adaptive counts (`live_n`, `live_wins`) with shrinkage. A model that cannot beat that simple baseline is not worth shipping.
 
 ---
 

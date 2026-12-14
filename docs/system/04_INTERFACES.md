@@ -2,30 +2,35 @@
 
 Status: Current
 
-> The contracts that cross a boundary: the browser-to-receiver envelope, the normalized tick, the vendored engine surface, the execution protocol, and the planned broker API.
+> The contracts that cross a boundary: the browser-to-bridge envelope, the tick subscription, the normalized tick, the engine surface, the execution protocol, and the broker API.
 
 ---
 
-## 1. Browser → Receiver
+## 1. Browser → Bridge
 
-`content.js` opens `ws://localhost:8765` and sends **the raw broker frame as a JSON string**. There is no wrapper envelope today.
+`content.js` opens `ws://localhost:8766` — the only endpoint — and forwards **every** broker frame in both directions inside a capture envelope:
 
-The receiver accepts a frame only when all of these hold:
+```json
+{ "source": "IQ_CAPTURE", "direction": "in", "t": 1797103874123, "payload": "<raw broker frame>" }
+```
+
+`iqoption_api/transport.py::ExtensionBridge` unwraps it, remembers the last 20,000 frames, and calls every attached sink. `iqoption_api/ticks.py` accepts a frame as a tick only when all of these hold:
 
 | Check | Rule |
 |---|---|
-| JSON | parses to an object |
+| Direction | `direction == "in"` |
+| JSON | `payload` parses to an object |
 | Type | `name == "candle-generated"` |
 | Payload | `msg` is an object |
 | Identity | `msg.active_id` is present |
+| Price | `msg.close` is finite and `> 0` |
+| Freshness | `now - msg.at/1e9 <= 5` seconds |
 
-On acceptance it copies `msg`, adds `received_at` (local ISO timestamp with offset), appends to a bounded per-`active_id` buffer (`HISTORY_LIMIT = 500`), and calls the installed tick sink with `(active_id, tick_data)`.
-
-Any other frame type is ignored. Widening this allowlist is part of the planned API work and must not change the paper lane's behaviour.
+On acceptance it stamps `received_at` from the local clock and delivers a `TickEvent` to every matching subscription. Any other frame type is ignored. Widening this allowlist must not change the paper lane's behaviour.
 
 ---
 
-## 2. Receiver → TickData
+## 2. Subscription → TickData
 
 `engines/market/ticks.py::normalize_tick` resolves the asset and rejects a frame with a reason code:
 
@@ -37,7 +42,7 @@ Any other frame type is ignored. Widening this allowlist is part of the planned 
 | `invalid_price` | `close` is missing, non-numeric, non-finite, or `<= 0` |
 | `missing_received_at` / `invalid_received_at` | the local stamp is absent or unparsable |
 
-The registry wins over a stale `asset.active_id`, so a wrong pin cannot silently attribute another instrument's ticks.
+The registry wins over a stale `asset.active_id`, so a wrong pin cannot silently attribute another instrument's ticks. Because the subscription already filters by `active_id`, these rejections are a second guard rather than the primary filter.
 
 Accepted ticks become:
 
@@ -52,17 +57,17 @@ TickData(
 )
 ```
 
-The broker `at` field is preserved in the raw record but never used as the event time.
+The broker `at` field is kept as `TickEvent.broker_at` for staleness and never used as the event time.
 
 ---
 
 ## 3. Feed
 
-`ReceiverFeed` installs the sink, enqueues a bounded copy, and emits normalized ticks. Rejected frames increment a counter and return `None`; they do not raise. A full queue drops the oldest entry and counts a drop.
+`engines/market/feed.py::BridgeFeed` subscribes to the configured symbol, normalizes each event, and emits ticks. Rejections increment a counter and are skipped; they do not reach the runtime. A closed subscription raises `FeedClosed`.
 
 ---
 
-## 4. Vendored Engine Surface
+## 4. Engine Surface
 
 `engines/signal/runtime.py` uses:
 
@@ -74,7 +79,7 @@ The broker `at` field is preserved in the raw record but never used as the event
 | `TriggerEngine.update_from_context(...)` | Feed the trigger |
 | `TriggerEngine.generate_signal(...)` | Produce a signal or nothing |
 
-The runtime calls the trigger directly. It does not add the donor's `ModelRunner`, arbiter, or a second signal path.
+The runtime calls the trigger directly. It does not add the donor's `ModelRunner`, arbiter, or a second signal path. See [Donor Absorption Record](../reference/DONOR_ABSORPTION.md).
 
 ---
 
@@ -83,19 +88,22 @@ The runtime calls the trigger directly. It does not add the donor's `ModelRunner
 ```python
 class ExecutionEngine(Protocol):
     @property
-    def active_trade(self) -> Optional[PaperTrade]: ...
-    def on_tick(self, tick_time: float, price: float) -> Optional[Settlement]: ...
-    def on_signal(self, signal: Signal, tick_time: float, price: float) -> Optional[PaperTrade]: ...
-    def close(self, tick_time: Optional[float] = None) -> Optional[Settlement]: ...
+    def active_trade(self) -> Optional[TradeRecord]: ...
+    async def start(self) -> None: ...
+    async def on_tick(self, tick_time: float, price: float) -> Optional[Settlement]: ...
+    async def on_signal(self, signal: Signal, tick_time: float, price: float) -> Optional[TradeRecord]: ...
+    async def close(self, tick_time: Optional[float] = None) -> Optional[Settlement]: ...
 ```
 
-Paper implementation: one open trade, fixed stake, expiry at `entry + duration`, settlement at the first valid tick at/after expiry, draw on equal prices.
-
-A broker adapter will settle from broker events and add a settlement channel; `on_tick` will not be the source of truth.
+`PaperExecutionEngine` settles from local ticks. `BlitzExecutionEngine` places
+one demo order through `IQClient`, confirms from the `option` frame, and settles
+from the broker's `position-changed`; `on_tick` only drains the completed
+settlement. Both are selected by `settings.mode` and write the same
+`TradeRecord` row.
 
 ---
 
-## 6. Planned: Broker API Transport
+## 6. Broker API Transport
 
 ```python
 class Transport(Protocol):
@@ -104,13 +112,13 @@ class Transport(Protocol):
     async def frames(self) -> AsyncIterator[dict]: ...
 ```
 
-Implementations: `extension` (default), `direct` (`websockets` + `ssid`), `cdp` (fallback). See [IQ Option API](19_IQ_OPTION_API.md).
+The implemented transport is the extension bridge. `iqoption_api/transport.py` also exposes `add_sink`, `send_frame`, `wait_for`, `last_price`, and `cursor`. See [IQ Option API](19_IQ_OPTION_API.md).
 
 ---
 
 ## 7. Representation Rules
 
-1. Times crossing a boundary are epoch milliseconds, except `received_at`, which is an ISO string at the receiver edge.
+1. Times crossing a boundary are epoch milliseconds, except `received_at`, which is epoch seconds at the subscription edge and `timestamp_ms` once normalized.
 2. Prices are floats; never strings.
 3. Direction is `CALL` / `PUT` in data, `call` / `put` in protocol.
 4. Provenance crosses every dataset boundary as `live` or `broker_seed`.
@@ -127,4 +135,4 @@ Implementations: `extension` (default), `direct` (`websockets` + `ssid`), `cdp` 
 
 ---
 
-*Last updated: 2026-12-12*
+*Last updated: 2026-12-14*

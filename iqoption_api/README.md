@@ -29,7 +29,8 @@ async with client:
 
 | Module | Responsibility |
 |---|---|
-| `transport.py` | Local bridge on `ws://127.0.0.1:8766`: receive frames, send frames, wait for a predicate |
+| `transport.py` | Local bridge on `ws://127.0.0.1:8766`: receive frames, send frames, fan out to sinks, wait for a predicate |
+| `ticks.py` | Per-asset tick subscriptions over that one stream: `received_at`, staleness guard, bounded queues |
 | `protocol.py` | Frame builders and parsers, one per captured shape |
 | `session.py` | Balance discovery and demo/real selection |
 | `orders.py` | Hard limits checked immediately before a send |
@@ -41,6 +42,37 @@ async with client:
 
 `tools/history_data` imports `transport.py` too, so capture and trading share one
 socket and cannot fight over the port.
+
+---
+
+## Tick subscriptions
+
+The bridge sees every frame, so a subscription is a filter and a queue over one
+shared stream — not a request the broker answers. If the chart for an asset is
+closed, nothing arrives for it.
+
+```python
+from iqoption_api import IQClient
+
+client = IQClient(assets=registry)      # registry: anything with id_for(name)
+await client.connect()                  # waits for the extension, drains replay
+subscription = client.subscribe("BCHUSD_otc")   # or an active_id
+event = await subscription.next(timeout=2.0)
+event.active_id, event.price, event.received_at, event.broker_at, event.sequence
+```
+
+| Rule | Value |
+|---|---|
+| Accepted frame | inbound, `name == "candle-generated"`, finite positive `close` |
+| Event timestamp | `received_at`, local epoch seconds |
+| Broker `at` | kept as `broker_at`; used only to reject replayed frames |
+| Staleness | frames older than `STALE_AFTER_SECONDS = 5` are dropped and counted |
+| Queue | `DEFAULT_QUEUE = 4096`; overflow drops the oldest tick |
+| Many readers | any number of subscriptions per feed, plus `subscribe_all()` |
+| Counters | `received`, `stale`, `malformed`, `delivered`, `dropped` |
+
+`candles-generated` is deliberately **not** accepted as a tick: widening the
+allowlist would change what the paper lane consumes and needs its own decision.
 
 ---
 
@@ -172,7 +204,13 @@ The broker fills at its own price, so the reply's `value` is what matters.
 | No retry | a timeout halts; a buy is never resent |
 | Stale price | a reference older than 5 s is refused |
 | Kill switch | `data/trade/KILL` blocks every send |
+| Payout floor | `buy(min_payout=…)` refuses a quoted or corrected rate below it before sending |
 | Lost reply | asks for open positions before failing, and names any it finds |
+
+A confirmed `Order` carries `request_id`, `option_id`, `created`, `expiry`,
+`open_price`, and `payout_percent`. A `Position` carries `option_id` when the
+reply exposes `external_id` or the nested raw event, which lets the bot adopt a
+position left open by an earlier run.
 
 ---
 

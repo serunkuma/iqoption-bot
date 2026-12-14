@@ -132,24 +132,14 @@
           return;
         }
 
-        // Reverse-engineering capture: every inbound frame.
+        // Reverse-engineering capture: every inbound frame. Tick subscriptions
+        // are built from this stream; there is no second socket.
         post({
           source: "IQ_CAPTURE",
           direction: "in",
           t: Date.now(),
           payload: event.data,
         });
-
-        // Existing tick bridge: candle frames only.
-        try {
-          const payload = JSON.parse(event.data);
-          if (payload?.name !== "candle-generated") {
-            return;
-          }
-          post({ source: "IQ_TICK_BRIDGE", payload: event.data });
-        } catch {
-          // Ignore non-JSON WebSocket messages.
-        }
       });
     }
 

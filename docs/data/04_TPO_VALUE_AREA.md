@@ -2,7 +2,7 @@
 
 Status: Current
 
-> This document specifies how tick density becomes a rolling Time-Price Opportunity (TPO) profile and how the Point of Control (POC), Value Area High (VAH), and Value Area Low (VAL) are computed. The implementation is the vendored Data Engine in `pocket_core/`; IQ does not maintain a second profile implementation.
+> This document specifies how tick density becomes a rolling Time-Price Opportunity (TPO) profile and how the Point of Control (POC), Value Area High (VAH), and Value Area Low (VAL) are computed. The implementation is the Data Engine in `engines/data/`; IQ does not maintain a second profile implementation.
 
 ---
 
@@ -22,7 +22,7 @@ A TPO profile answers:
 
 | Term | Definition |
 |------|------------|
-| Tick event | One accepted price update from the receiver |
+| Tick event | One accepted price update from the tick subscription |
 | Tick price | The `close` value of the tick event |
 | Price bin | A fixed-width price interval |
 | Bin index | `floor(price / bin_size)` |

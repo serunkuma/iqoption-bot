@@ -8,20 +8,23 @@ Status: Planning
 
 ## Blitz Expiry
 
-A Blitz round expires on the **wall-clock minute boundary**, not `entry + 60`.
+A Blitz round expires at `created + expiration_size`, where `created` is the
+broker's own timestamp when it accepts the order. The `expired` value sent in
+the request is advisory; two live orders returned `exp − created = 60` regardless
+of the value sent.
 
-| Entry | Expiry | Exposure |
-|---|---|---|
-| `12:30:05` | `12:31:00` | 55 s |
-| `12:30:45` | `12:31:00` | 15 s |
-| `12:30:59` | `12:31:00` | 1 s |
+| Order | `created` | `expiry` | `expiration_size` |
+|---|---|---|---|
+| 60 s | broker accept time | `created + 60` | 60 |
+| 30 s | broker accept time | `created + 30` | 30 |
 
-Two consequences:
+Consequences:
 
-1. `expiry = ceil(entry_time, 60)`, derived from the quote, never from a duration argument.
-2. Late entries are short exposure and high execution risk. Gate entries to land several seconds before the boundary.
-
-The current paper lane computes `entry + 60`, which is a known mismatch to fix before broker parity is measured.
+1. The broker's `expiry` is the label cut-off; a local `entry + duration` is an
+   approximation used only by the paper lane.
+2. The minimum Blitz expiry is 30 seconds; a one-second contract does not exist.
+3. Paper labels and broker labels can differ by the fill latency; record both
+   times and never treat a local estimate as broker truth.
 
 ---
 

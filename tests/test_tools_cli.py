@@ -28,6 +28,12 @@ class ToolsHubTest(unittest.TestCase):
     def test_history_data_is_registered(self) -> None:
         self.assertIn("history_data", hub.COMMANDS)
 
+    def test_signal_is_registered(self) -> None:
+        self.assertIn("signal", hub.COMMANDS)
+
+    def test_report_is_registered(self) -> None:
+        self.assertIn("report", hub.COMMANDS)
+
     def test_usage_lists_commands(self) -> None:
         text = hub.usage()
         for name in hub.COMMANDS:
@@ -69,17 +75,26 @@ class HistoryCliTest(unittest.TestCase):
         self.settings_path.write_text(
             json.dumps(
                 {
-                    "schema_version": 1,
+                    "schema_version": 3,
                     "mode": "paper",
                     "asset": {"active_id": 2148, "symbol": "BCHUSD_otc"},
-                    "signal": {"calibration_path": "config/event_driven.btcusd.paper.json"},
-                    "receiver": {"host": "127.0.0.1", "port": 8765},
+                    "signal": {
+                        "engine": "cycle_driven",
+                        "calibration_path": "config/cycle_driven.bch.rule.json",
+                    },
+                    "bridge": {"host": "127.0.0.1", "port": 8766},
                     "execution": {
                         "stake": 1.0,
                         "payout": 0.9,
                         "max_open_trades": 1,
                         "settlement_grace_seconds": 5.0,
                         "cooldown_seconds": 0.0,
+                        "settlement_timeout_seconds": 180.0,
+                        "shutdown_settle_seconds": 180.0,
+                        "min_payout": 85,
+                        "demo_only": True,
+                        "kill_switch_path": str(self.root / "data" / "trade" / "KILL"),
+                        "payout_refresh_seconds": 0.0,
                     },
                     "storage": {
                         "data_root": str(self.root / "data"),
@@ -92,6 +107,7 @@ class HistoryCliTest(unittest.TestCase):
                         "datasets_root": str(self.root / "datasets"),
                     },
                     "telemetry": {"heartbeat_seconds": 5.0},
+                    "reporting": {"enabled": False},
                 }
             ),
             encoding="utf-8",

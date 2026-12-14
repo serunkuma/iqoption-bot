@@ -27,11 +27,14 @@ class AssetSettings:
 
 @dataclass(frozen=True)
 class SignalSettings:
+    engine: str
     calibration_path: Path
 
 
 @dataclass(frozen=True)
-class ReceiverSettings:
+class BridgeSettings:
+    """Where the extension bridge listens."""
+
     host: str
     port: int
 
@@ -43,6 +46,12 @@ class ExecutionSettings:
     max_open_trades: int
     settlement_grace_seconds: float
     cooldown_seconds: float
+    settlement_timeout_seconds: float
+    shutdown_settle_seconds: float
+    min_payout: int
+    demo_only: bool
+    kill_switch_path: Path
+    payout_refresh_seconds: float
 
 
 @dataclass(frozen=True)
@@ -63,15 +72,23 @@ class TelemetrySettings:
 
 
 @dataclass(frozen=True)
+class ReportingSettings:
+    enabled: bool
+    markdown: bool
+    html: bool
+
+
+@dataclass(frozen=True)
 class Settings:
     schema_version: int
     mode: str
     asset: AssetSettings
     signal: SignalSettings
-    receiver: ReceiverSettings
+    bridge: BridgeSettings
     execution: ExecutionSettings
     storage: StorageSettings
     telemetry: TelemetrySettings
+    reporting: ReportingSettings
     repo_root: Path
     source_path: Path
 
@@ -79,17 +96,30 @@ class Settings:
         path = Path(value)
         return path if path.is_absolute() else self.repo_root / path
 
-    def validate_for_paper(self) -> None:
+    def validate_for_mode(self) -> None:
         if not self.asset.symbol:
             raise SettingsError("asset.symbol is required")
-        if self.execution.payout is None:
+        if self.mode == "paper" and self.execution.payout is None:
             raise SettingsError(
                 "execution.payout is required for paper settlement; set the "
                 f"current {self.asset.symbol} payout in settings.json"
             )
+        if self.mode == "demo":
+            if not self.execution.demo_only:
+                raise SettingsError(
+                    "execution.demo_only must be true; real-money trading is "
+                    "not supported"
+                )
+            if self.execution.min_payout < 1:
+                raise SettingsError("execution.min_payout must be a percent")
         calibration = self.resolve(self.signal.calibration_path)
         if not calibration.is_file():
             raise SettingsError(f"signal.calibration_path is missing: {calibration}")
+
+    def validate_for_paper(self) -> None:
+        """Backwards-compatible alias; validates the configured mode."""
+
+        self.validate_for_mode()
 
     def settings_hash(self) -> str:
         digest = hashlib.sha256()
@@ -105,6 +135,9 @@ class Settings:
         payload["source_path"] = str(self.source_path)
         for key in ("calibration_path",):
             payload["signal"][key] = str(payload["signal"][key])
+        payload["execution"]["kill_switch_path"] = str(
+            payload["execution"]["kill_switch_path"]
+        )
         for key, value in payload["storage"].items():
             payload["storage"][key] = str(value)
         return payload
@@ -143,11 +176,14 @@ def load_settings(
     payload = _mapping(raw, "settings")
 
     schema_version = payload.get("schema_version")
-    if schema_version != 1:
-        raise SettingsError("settings.schema_version must be 1")
+    if schema_version != 3:
+        raise SettingsError("settings.schema_version must be 3")
     mode = str(payload.get("mode", "")).strip()
-    if mode != "paper":
-        raise SettingsError("settings.mode must be 'paper' in this slice")
+    if mode not in ("paper", "demo"):
+        raise SettingsError(
+            "settings.mode must be 'paper' or 'demo'; real-money trading is "
+            "not supported"
+        )
 
     asset_raw = _mapping(payload.get("asset"), "asset")
     symbol = str(
@@ -160,20 +196,25 @@ def load_settings(
         raise SettingsError("asset.active_id must be a string, integer, or null")
 
     signal_raw = _mapping(payload.get("signal"), "signal")
+    engine = str(signal_raw.get("engine", "cycle_driven")).strip()
+    if engine not in ("event_driven", "cycle_driven"):
+        raise SettingsError(
+            "signal.engine must be 'event_driven' or 'cycle_driven'"
+        )
     calibration_path = str(signal_raw.get("calibration_path", "")).strip()
     if not calibration_path:
         raise SettingsError("signal.calibration_path is required")
 
-    receiver_raw = _mapping(payload.get("receiver"), "receiver")
-    host = str(receiver_raw.get("host", "")).strip()
+    bridge_raw = _mapping(payload.get("bridge"), "bridge")
+    host = str(bridge_raw.get("host", "")).strip()
     if not host:
-        raise SettingsError("receiver.host is required")
+        raise SettingsError("bridge.host is required")
     try:
-        port = int(receiver_raw.get("port", 0))
+        port = int(bridge_raw.get("port", 0))
     except (TypeError, ValueError) as exc:
-        raise SettingsError("receiver.port must be an integer") from exc
+        raise SettingsError("bridge.port must be an integer") from exc
     if not 1 <= port <= 65535:
-        raise SettingsError("receiver.port must be between 1 and 65535")
+        raise SettingsError("bridge.port must be between 1 and 65535")
 
     execution_raw = _mapping(payload.get("execution"), "execution")
     stake = _positive_float(execution_raw.get("stake"), "execution.stake")
@@ -201,6 +242,33 @@ def load_settings(
         "execution.cooldown_seconds",
         allow_zero=True,
     )
+    settlement_timeout = _positive_float(
+        execution_raw.get("settlement_timeout_seconds", 180.0),
+        "execution.settlement_timeout_seconds",
+    )
+    shutdown_settle = _positive_float(
+        execution_raw.get("shutdown_settle_seconds", 180.0),
+        "execution.shutdown_settle_seconds",
+    )
+    try:
+        min_payout = int(execution_raw.get("min_payout", 85))
+    except (TypeError, ValueError) as exc:
+        raise SettingsError("execution.min_payout must be an integer percent") from exc
+    if not 1 <= min_payout < 100:
+        raise SettingsError("execution.min_payout must be between 1 and 99")
+    demo_only = execution_raw.get("demo_only", True)
+    if not isinstance(demo_only, bool):
+        raise SettingsError("execution.demo_only must be a boolean")
+    kill_switch_value = str(
+        execution_raw.get("kill_switch_path", "data/trade/KILL")
+    ).strip()
+    if not kill_switch_value:
+        raise SettingsError("execution.kill_switch_path is required")
+    payout_refresh = _positive_float(
+        execution_raw.get("payout_refresh_seconds", 30.0),
+        "execution.payout_refresh_seconds",
+        allow_zero=True,
+    )
 
     storage_raw = _mapping(payload.get("storage"), "storage")
     def storage_path(key: str, default: str = "") -> Path:
@@ -216,8 +284,24 @@ def load_settings(
         "telemetry.heartbeat_seconds",
     )
 
+    reporting_raw = payload.get("reporting")
+    if reporting_raw is None:
+        reporting_raw = {}
+    if not isinstance(reporting_raw, Mapping):
+        raise SettingsError("reporting must be an object")
+    enabled = reporting_raw.get("enabled", True)
+    markdown = reporting_raw.get("markdown", True)
+    html = reporting_raw.get("html", True)
+    for label, value in (
+        ("reporting.enabled", enabled),
+        ("reporting.markdown", markdown),
+        ("reporting.html", html),
+    ):
+        if not isinstance(value, bool):
+            raise SettingsError(f"{label} must be a boolean")
+
     return Settings(
-        schema_version=1,
+        schema_version=3,
         mode=mode,
         asset=AssetSettings(
             active_id=active_id,
@@ -225,15 +309,22 @@ def load_settings(
             display_name=str(asset_raw.get("display_name", "")),
         ),
         signal=SignalSettings(
+            engine=engine,
             calibration_path=storage_path_like(calibration_path, root),
         ),
-        receiver=ReceiverSettings(host=host, port=port),
+        bridge=BridgeSettings(host=host, port=port),
         execution=ExecutionSettings(
             stake=stake,
             payout=payout,
             max_open_trades=max_open_trades,
             settlement_grace_seconds=grace,
             cooldown_seconds=cooldown,
+            settlement_timeout_seconds=settlement_timeout,
+            shutdown_settle_seconds=shutdown_settle,
+            min_payout=min_payout,
+            demo_only=demo_only,
+            kill_switch_path=storage_path_like(kill_switch_value, root),
+            payout_refresh_seconds=payout_refresh,
         ),
         storage=StorageSettings(
             data_root=storage_path("data_root"),
@@ -246,6 +337,11 @@ def load_settings(
             datasets_root=storage_path("datasets_root", "data/event_datasets"),
         ),
         telemetry=TelemetrySettings(heartbeat_seconds=heartbeat),
+        reporting=ReportingSettings(
+            enabled=bool(enabled),
+            markdown=bool(markdown),
+            html=bool(html),
+        ),
         repo_root=root,
         source_path=source_path,
     )

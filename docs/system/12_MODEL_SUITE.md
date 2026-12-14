@@ -8,7 +8,7 @@ Status: Planning
 
 ## Why One Model
 
-The removed design trained four per-horizon classifiers because payouts and noise differed by expiry. Blitz removes that problem: every round expires at the next minute boundary. Horizon selection disappears, so one binary model and one payout are enough.
+The removed design trained four per-horizon classifiers because payouts and noise differed by expiry. Blitz removes that problem: every round expires at `created + expiration_size`. Horizon selection disappears, so one binary model and one payout are enough.
 
 ---
 
@@ -42,10 +42,10 @@ data/signal_models/BTCUSD_otc/{version}/
   "format": "iq-artifact-v1",
   "asset": "BTCUSD_otc",
   "label_version": "iq-labels-v1",
-  "feature_schema": "5.0.0",
-  "filter_schema": "1.0.0",
-  "vendored_engine_commit": "<sha>",
-  "trained_at": "2026-12-12T00:00:00Z",
+  "feature_schema": "2.0.0",
+  "engine": "cycle_driven",
+  "engine_source": "absorbed:2026-12-14",
+  "trained_at": "2026-12-14T00:00:00Z",
   "rows": 0,
   "features": ["..."],
   "split": {"policy": "purged_walk_forward", "purge_seconds": 180, "embargo_seconds": 0},
@@ -55,7 +55,7 @@ data/signal_models/BTCUSD_otc/{version}/
 }
 ```
 
-Load rules: format, asset, schema, and commit must match; `promotion_scope` must be at least `paper`. A mismatch fails closed.
+Load rules: format, asset, engine, and schema must match; `promotion_scope` must be at least `paper`. A mismatch fails closed.
 
 ---
 
@@ -82,9 +82,9 @@ Training writes a new versioned directory. The configured runtime path is a deli
 1. Changing the feature set changes `feature_schema` and invalidates old artifacts.
 2. Changing the label definition changes `label_version`.
 3. Changing the manifest shape changes `format`.
-4. Refreshing `pocket_core/` changes `vendored_engine_commit` and invalidates old artifacts.
+4. Changing an engine's decision rule or feature builder changes `engine_source` and invalidates old artifacts.
 
-That last rule is intentional: a silently refreshed engine with an old model is worse than no model.
+That last rule is intentional: a silently changed engine with an old model is worse than no model.
 
 ---
 

@@ -12,10 +12,10 @@ This category answers **"how does the system work?"**.
 
 | Type | Example in this project |
 |---|---|
-| Architecture overview | Extension → receiver → Data Engine → Signal Engine → execution |
+| Architecture overview | Extension → bridge → subscription → Data Engine → Signal Engine → execution |
 | Component specs | Receiver, feed, event runtime, paper execution |
 | Configuration reference | `settings.json` schema and validation |
-| Interface docs | Browser-to-receiver socket, internal contracts, the planned broker API |
+| Interface docs | Browser-to-bridge socket, tick subscription contracts, the broker API |
 | Testing strategy | What the runnable suite covers and what it does not |
 | Validation gate | When a model may touch demo or live |
 
@@ -42,10 +42,11 @@ system/
 ├── 14_EXECUTION_AND_RESOLUTION.md ← Paper now, broker settlement next
 ├── 15_REPORTS_AND_DIAGNOSTICS.md  ← Historical: removed report bundle
 ├── 16_STREAMING_RUNTIME_AND_STORE.md ← Historical: removed streaming store
-├── 17_POCKET_CORE_SYNC.md         ← Vendored engine sync and pinning
 ├── 18_PAPER_RUNTIME_AND_ENGINES.md ← The runnable lane end to end
-├── 19_IQ_OPTION_API.md            ← Broker history + Blitz execution (Planning)
-└── 20_IQ_MODEL_OWNERSHIP.md       ← IQ data, labels, artifacts (Planning)
+├── 19_IQ_OPTION_API.md            ← Broker bridge, tick subscriptions, Blitz orders
+├── 20_IQ_MODEL_OWNERSHIP.md       ← IQ data, labels, artifacts (Planning)
+├── 21_SIGNAL_ENGINES.md           ← The two exclusive engines and the lane switch
+└── 22_LOGGING_AND_REPORTING.md    ← Events, run log, report, reconciliation
 ```
 
 A doc that describes removed code is `Historical`, never `Current`.

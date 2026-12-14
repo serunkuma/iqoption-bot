@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from engines.execution.paper import PaperExecutionEngine
-from pocket_core.contracts import RuntimeState
+from engines.contracts import RuntimeState
 from tests.paper_helpers import make_signal, write_settings
 
 
@@ -19,7 +19,7 @@ class FakeJournal:
         self.rows.append(dict(row))
 
 
-class PaperExecutionTest(unittest.TestCase):
+class PaperExecutionTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
@@ -41,14 +41,15 @@ class PaperExecutionTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_call_win_and_one_open_trade(self) -> None:
+    async def test_call_win_and_one_open_trade(self) -> None:
         signal = make_signal(signal_expires_at=100.0)
-        trade = self.engine.on_signal(signal, 50.0, 100.0)
+        trade = await self.engine.on_signal(signal, 50.0, 100.0)
         self.assertIsNotNone(trade)
+        self.assertEqual("paper", trade.mode)
         self.assertIsNotNone(self.state.active_trade)
-        self.assertIsNone(self.engine.on_signal(signal, 51.0, 100.0))
+        self.assertIsNone(await self.engine.on_signal(signal, 51.0, 100.0))
 
-        settlement = self.engine.on_tick(110.0, 101.0)
+        settlement = await self.engine.on_tick(110.0, 101.0)
         self.assertIsNotNone(settlement)
         self.assertTrue(settlement.settled)
         self.assertEqual("win", settlement.trade.outcome)
@@ -58,39 +59,39 @@ class PaperExecutionTest(unittest.TestCase):
         self.assertIsNone(self.state.active_trade)
         self.assertEqual(2, len(self.journal.rows))
 
-    def test_put_loss(self) -> None:
+    async def test_put_loss(self) -> None:
         signal = make_signal(direction="PUT", signal_expires_at=100.0)
-        self.engine.on_signal(signal, 50.0, 100.0)
-        settlement = self.engine.on_tick(110.0, 101.0)
+        await self.engine.on_signal(signal, 50.0, 100.0)
+        settlement = await self.engine.on_tick(110.0, 101.0)
         self.assertEqual("loss", settlement.trade.outcome)
         self.assertAlmostEqual(-1.0, settlement.trade.profit)
 
-    def test_draw(self) -> None:
+    async def test_draw(self) -> None:
         signal = make_signal(signal_expires_at=100.0)
-        self.engine.on_signal(signal, 50.0, 100.0)
-        settlement = self.engine.on_tick(110.0, 100.0)
+        await self.engine.on_signal(signal, 50.0, 100.0)
+        settlement = await self.engine.on_tick(110.0, 100.0)
         self.assertEqual("draw", settlement.trade.outcome)
         self.assertEqual(0.0, settlement.trade.profit)
 
-    def test_late_estimate(self) -> None:
+    async def test_late_estimate(self) -> None:
         signal = make_signal(signal_expires_at=100.0)
-        self.engine.on_signal(signal, 50.0, 100.0)
-        settlement = self.engine.on_tick(116.0, 101.0)
+        await self.engine.on_signal(signal, 50.0, 100.0)
+        settlement = await self.engine.on_tick(116.0, 101.0)
         self.assertEqual("late_estimate", settlement.trade.status)
         self.assertEqual("paper_tick_late", settlement.trade.settlement_source)
         self.assertAlmostEqual(6.0, settlement.trade.late_seconds)
 
-    def test_unresolved_on_close(self) -> None:
+    async def test_unresolved_on_close(self) -> None:
         signal = make_signal(signal_expires_at=100.0)
-        self.engine.on_signal(signal, 50.0, 100.0)
-        settlement = self.engine.close(200.0)
+        await self.engine.on_signal(signal, 50.0, 100.0)
+        settlement = await self.engine.close(200.0)
         self.assertFalse(settlement.settled)
         self.assertEqual("unresolved", settlement.trade.status)
         self.assertIsNone(self.state.active_trade)
 
-    def test_expired_signal_is_ignored(self) -> None:
+    async def test_expired_signal_is_ignored(self) -> None:
         signal = make_signal(signal_expires_at=49.0)
-        self.assertIsNone(self.engine.on_signal(signal, 50.0, 100.0))
+        self.assertIsNone(await self.engine.on_signal(signal, 50.0, 100.0))
 
 
 if __name__ == "__main__":

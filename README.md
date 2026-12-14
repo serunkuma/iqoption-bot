@@ -10,9 +10,9 @@ Four layers:
 
 | Layer | What it does | Owner |
 |---|---|---|
-| **Tick ingress** | Chrome extension → `components/receiver.py` → `runner.py` | unique to this repository |
-| **Data Engine** | Ticks → candles, tick profiles, market snapshot | concept borrowed, code vendored in `pocket_core/` |
-| **Signal Engine** | Snapshot → candidate events | concept borrowed, code vendored in `pocket_core/` |
+| **Tick ingress** | Chrome extension → `iqoption_api/transport.py` → per-asset tick subscriptions | unique to this repository |
+| **Data Engine** | Ticks → candles, tick profiles, market snapshot | concept borrowed, absorbed into `engines/` |
+| **Signal Engine** | Snapshot → candidate events | concept borrowed, absorbed into `engines/` |
 | **Execution Engine** | Demo Blitz orders through `iqoption_api/`; paper settlement alongside | unique to this repository |
 
 IQ trains **its own models on its own data**. No Pocket-trained artifact is imported.
@@ -66,20 +66,36 @@ Verified on demo: 30- and 60-second calls and puts, confirmed and settled. The p
 
 See [IQ Option API](docs/system/19_IQ_OPTION_API.md).
 
-## Paper Lane (On Hold)
+## Execution Lane
+
+`settings.mode` selects the adapter: `paper` simulates locally; `demo` places
+Blitz orders on the demo balance and settles from the broker.
 
 ```powershell
-# Validate settings, calibration, and the event package
+# Validate settings, calibration, executor, and package
 .\.venv\Scripts\python.exe runner.py check
 
-# Deterministic replay, no browser
-.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\btcusd_ticks.jsonl --data-root .tmp\paper-replay
+# Deterministic replay, no browser (always paper)
+.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\bchusd_otc_derived_60s.jsonl --data-root .tmp\paper-replay
 
-# Live paper lane (extension + receiver)
+# Live lane; mode=paper or mode=demo in settings.json
 .\.venv\Scripts\python.exe runner.py paper
+
+# Bars-only cycle rule report (no browser, no artifact)
+.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.85
+
+# Run report and broker reconciliation
+.\.venv\Scripts\python.exe -m tools report --run latest
 ```
 
-Paper mode uses one open trade, a fixed stake, local-tick settlement, and no martingale. It never places a broker order. See [Paper Runtime and Engines](docs/system/18_PAPER_RUNTIME_AND_ENGINES.md).
+Both modes use one open trade, a fixed stake, and no martingale. Demo mode adds
+a live payout floor, a kill switch, adopt-on-start, and broker settlement. The
+lane runs either signal engine; the cycle rule lane needs no artifact, and the
+event trained lane fails closed without one. See
+[Execution and Resolution](docs/system/14_EXECUTION_AND_RESOLUTION.md),
+[Paper Runtime and Engines](docs/system/18_PAPER_RUNTIME_AND_ENGINES.md),
+[Logging and Reporting](docs/system/22_LOGGING_AND_REPORTING.md), and
+[Signal Engines](docs/system/21_SIGNAL_ENGINES.md).
 
 ## Setup
 
@@ -92,11 +108,11 @@ py -m pip install -r requirements.txt
 
 The hook installer points `core.hooksPath` at `.githooks/`, so the documentation checker runs before each commit.
 
-Load the extension: open `chrome://extensions`, enable Developer mode, **Load unpacked**, select `chrome-extension/`, then reload an IQ Option page. The forwarder reconnects every two seconds and queues up to 500 messages while disconnected.
+Load the extension: open `chrome://extensions`, enable Developer mode, **Load unpacked**, select `chrome-extension/`, then reload an IQ Option page. The forwarder reconnects every two seconds and queues up to 2000 frames while disconnected.
 
 ## Verify Ticks
 
-Watch the receiver console:
+Watch the bridge console / tick subscription:
 
 ```text
 asset=... active_id=... close=... open=... min=... max=... volume=... at=...
@@ -110,10 +126,12 @@ If the prices match the platform, capture is working. `volume` is not verified t
 IQ Option Traderoom
   -> chrome-extension/inject.js       observe page WebSocket (MAIN world)
   -> chrome-extension/content.js      validated forwarder, reconnect + queue
-  -> components/receiver.py           validate, stamp received_at, buffer, sink
-  -> engines/market/     normalize to TickData, filter active_id
-  -> engines/signal/     pocket_core Data Engine + TriggerEngine
-  -> engines/execution/  paper settlement
+  -> ws://localhost:8766              the only endpoint
+  -> iqoption_api/transport.py        bridge: envelope, frame memory, sinks
+  -> iqoption_api/ticks.py            per-asset subscription, received_at, stale guard
+  -> engines/market/                  normalize to TickData for the configured asset
+  -> engines/signal/                  Data Engine + the selected signal engine
+  -> engines/execution/               paper settlement
   -> journals + telemetry + run store
 ```
 
@@ -129,13 +147,11 @@ signal         -> broker order (demo)   -> Blitz, verified end to end
 ```text
 iqoption-bot/
 ├── runner.py               # paper | check | asset-discover | replay
-├── settings.json           # Asset, signal, receiver, execution, storage
-├── config/                 # Event calibration overlay
-├── pocket_core/            # Vendored Data + Signal engine (generated; do not edit)
-├── iqoption_api/           # Blitz orders, protocol shapes, frame inspector
-├── engines/                # Market, signal, execution, risk, storage, telemetry
-├── components/receiver.py  # Tick-feed boundary
-├── chrome-extension/       # MV3 capture extension
+├── settings.json           # Asset, signal, bridge, execution, storage
+├── config/                 # Signal calibration overlays (cycle rule, event manual)
+├── iqoption_api/           # Bridge, tick subscriptions, protocol shapes, Blitz orders
+├── engines/                # Contracts, data, events, market, signal, execution, risk, storage, telemetry
+├── chrome-extension/       # MV3 capture extension (single endpoint: 8766)
 ├── tools/                  # history_data, trade, repo maintenance
 ├── data/                   # Local artifacts (gitignored)
 ├── tests/                  # Focused unittest coverage
@@ -145,8 +161,8 @@ iqoption-bot/
 ## What It Does Not Do Yet
 
 - No real-money order path; the demo account is the boundary.
-- No signal-to-order automation: `trade buy` is a manual command.
-- No complete risk manager beyond fixed stake, one open position, and a kill switch.
+- Demo orders are automated from an admitted signal, but there is no real-money promotion path.
+- No complete risk manager beyond fixed stake, one open position, payout floor, and a kill switch; no session or daily-loss caps yet.
 - No IQ-trained model artifact yet.
 - No dataset export or training pipeline yet.
 - Single instrument at a time.
@@ -176,4 +192,4 @@ iqoption-bot/
 
 ---
 
-*Last updated: 2026-12-13*
+*Last updated: 2026-12-14*

@@ -9,9 +9,10 @@ import unittest
 from pathlib import Path
 
 from iqoption_api import protocol
-from iqoption_api.errors import CapExceeded, KillSwitch, NotDemo
+from iqoption_api.client import IQClient
+from iqoption_api.errors import CapExceeded, KillSwitch, NotDemo, PayoutBelowFloor
 from iqoption_api.journal import OrderJournal
-from iqoption_api.models import Balance, Settlement
+from iqoption_api.models import Balance, Position, Settlement
 from iqoption_api.orders import OrderLimits, check_limits
 from iqoption_api.session import merge_balances, select_balance
 
@@ -548,6 +549,96 @@ class JournalTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             journal = OrderJournal(Path(tmp) / "orders.jsonl")
             self.assertIsNone(journal.last_event("intent"))
+
+
+class PayoutFloorTest(unittest.IsolatedAsyncioTestCase):
+    async def test_below_floor_raises_before_send(self) -> None:
+        client = IQClient()
+
+        async def fake_balance(*, demo: bool = True) -> Balance:
+            return Balance(id=1, amount=10.0, currency="USD", type=4)
+
+        client.balance = fake_balance
+        client.last_price = lambda active_id, max_age=None: 100.0
+        with self.assertRaises(PayoutBelowFloor):
+            await client.buy(
+                active_id=1,
+                direction="call",
+                stake=1.0,
+                expiration_size=60,
+                payout=70,
+                min_payout=85,
+            )
+
+    async def test_above_floor_stops_before_the_bridge(self) -> None:
+        client = IQClient()
+
+        async def fake_balance(*, demo: bool = True) -> Balance:
+            return Balance(id=1, amount=10.0, currency="USD", type=4)
+
+        client.balance = fake_balance
+        client.last_price = lambda active_id, max_age=None: 100.0
+        # Reaching the send path without a connected extension raises; the
+        # floor check must not be the reason.
+        from iqoption_api.errors import NotConnected
+
+        with self.assertRaises(NotConnected):
+            await client.buy(
+                active_id=1,
+                direction="call",
+                stake=1.0,
+                expiration_size=60,
+                payout=85,
+                min_payout=85,
+            )
+
+
+class PositionParseTest(unittest.TestCase):
+    def test_external_id_is_the_option_id(self) -> None:
+        frame = {
+            "name": "positions",
+            "msg": {
+                "positions": [
+                    {
+                        "id": "hash-1",
+                        "external_id": 14538729267,
+                        "active_id": 2148,
+                        "direction": "put",
+                        "open_price": 180.0,
+                        "current_price": 179.9,
+                        "pnl": 0.1,
+                        "expected_profit": 0.85,
+                    }
+                ]
+            },
+        }
+        positions = protocol.parse_positions_frame(frame)
+        self.assertEqual(1, len(positions))
+        self.assertEqual(14538729267, positions[0].option_id)
+
+    def test_nested_raw_event_is_parsed(self) -> None:
+        frame = {
+            "name": "positions",
+            "msg": {
+                "positions": [
+                    {
+                        "id": "hash-2",
+                        "active_id": 2148,
+                        "raw_event": {
+                            "binary_options_option_changed1": {
+                                "option_id": 777,
+                                "direction": "call",
+                                "value": 50.5,
+                            }
+                        },
+                    }
+                ]
+            },
+        }
+        positions = protocol.parse_positions_frame(frame)
+        self.assertEqual(1, len(positions))
+        self.assertEqual(777, positions[0].option_id)
+        self.assertAlmostEqual(50.5, positions[0].open_price)
 
 
 if __name__ == "__main__":

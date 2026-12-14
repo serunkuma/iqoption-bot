@@ -2,7 +2,7 @@
 
 Status: Current
 
-> This document specifies clock-aligned 1-minute OHLC candles built from accepted price-update events. Payload `volume` is not aggregated or treated as traded volume. The vendored Data Engine in `pocket_core/` builds candles from the live tick stream.
+> This document specifies clock-aligned 1-minute OHLC candles built from accepted price-update events. Payload `volume` is not aggregated or treated as traded volume. The Data Engine in `engines/data/` builds candles from the live tick stream.
 
 ---
 
@@ -23,7 +23,7 @@ The profile and activity features use ticks contained in completed candles. Cand
 
 | Term | Definition |
 |------|------------|
-| Tick event | One accepted price update from the receiver |
+| Tick event | One accepted price update from the tick subscription |
 | Bucket | A half-open 60-second interval `[start, start + 60s)` |
 | Bucket start | Whole-minute boundary in absolute time |
 | Tick price | The `close` value of the tick event |

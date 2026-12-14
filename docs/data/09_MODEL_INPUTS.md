@@ -2,7 +2,7 @@
 
 Status: Planning
 
-> The feature vector an IQ model will consume is the one the vendored engine already computes at inference. IQ pins its version; it does not reimplement it.
+> The feature vector an IQ model consumes is the one its engine computes at inference. The engine is owned; the schema is versioned and pinned.
 
 ---
 
@@ -12,7 +12,7 @@ The removed design used a 16-input hand-built vector (`core16-v2`) plus a diagno
 
 The replacement rule is stronger:
 
-> The only valid training features are the ones the vendored engine computes at inference, at the same version.
+> The only valid training features are the ones the active engine computes at inference, at the same schema version.
 
 Training on a reimplementation guarantees train/serve skew: two functions that agree today diverge after any edit.
 
@@ -26,7 +26,12 @@ Training on a reimplementation guarantees train/serve skew: two functions that a
 | Signal Engine | Event detection and candidate context |
 | Feature builder | The vector attached to a candidate event |
 
-All live in `pocket_core/` and are imported, never edited. IQ calls them through the runtime adapter.
+All live in `engines/` and are owned code. A change is a reviewed repository change, and a schema change invalidates artifacts.
+
+| Engine | Feature module | Schema |
+|---|---|---|
+| `event_driven` | `engines/signal/event_driven/feature_schema.py` | `5.0.0` |
+| `cycle_driven` | `engines/signal/cycle_driven/features.py` | `2.0.0` |
 
 ---
 
@@ -36,9 +41,9 @@ An artifact records:
 
 | Field | Meaning |
 |---|---|
-| `feature_schema` | Vendored feature schema version (currently `5.0.0`) |
-| `filter_schema` | Vendored filter schema version (currently `1.0.0`) |
-| `vendored_engine_commit` | The synced snapshot commit |
+| `feature_schema` | Engine feature schema version |
+| `filter_schema` | Event filter schema version (event engine only) |
+| `engine_source` | Absorption record and date the engine was trained against |
 
 A mismatch invalidates the artifact and the lane fails closed.
 
@@ -88,8 +93,8 @@ Changing the feature set means changing `feature_schema`. That invalidates every
 - [Event Model Artifact](../system/12_MODEL_SUITE.md)
 - [IQ Model Ownership](../system/20_IQ_MODEL_OWNERSHIP.md)
 - [ML Pipeline](../system/08_ML_PIPELINE.md)
-- [Vendored Engine Sync](../system/17_POCKET_CORE_SYNC.md)
+- [Donor Absorption Record](../reference/DONOR_ABSORPTION.md)
 
 ---
 
-*Last updated: 2026-12-12*
+*Last updated: 2026-12-14*

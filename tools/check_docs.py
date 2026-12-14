@@ -12,10 +12,9 @@ Rule 4 exists because the previous documentation set labelled documents
 ``Current`` while they described the deleted ``engine/`` package, so readers
 and agents were sent to code that no longer existed.
 
-Run it directly or through the entry point::
+Run it directly or through the installed Git hook::
 
     .\\.venv\\Scripts\\python.exe tools\\check_docs.py
-    .\\.venv\\Scripts\\python.exe runner.py docs-check
 
 The checker only reads files and only imports the standard library, so it runs
 in a bare environment and cannot be affected by the Windows LightGBM import
@@ -81,6 +80,18 @@ STALE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(r"\bupstream source for\s+`?pocket_core`?", re.IGNORECASE),
         "describes the donor project as an upstream",
+    ),
+    (
+        re.compile(r"\bpocket_core\b"),
+        "references the removed vendored snapshot",
+    ),
+    (
+        re.compile(r"\bsync_pocket\b|\btools/pocket_sync\.json\b"),
+        "references the removed sync tooling",
+    ),
+    (
+        re.compile(r"\bVendored engine\b", re.IGNORECASE),
+        "describes absorbed engine code as vendored",
     ),
 )
 

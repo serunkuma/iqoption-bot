@@ -2,114 +2,134 @@
 
 Status: Current
 
-> This document defines what the project means by a **tick event**, what the receiver currently accepts, and what must be validated before the stream is used for candles, AMT features, or models.
+> This document defines what the project means by a **tick event**, what the bridge accepts, how a subscription consumes it, and what must be validated before the stream is used for candles, AMT features, or models.
 
 ---
 
 ## Definition
 
-In this project, a **tick event** is one live price update forwarded by the Chrome extension and accepted by `components/receiver.py`.
+In this project, a **tick event** is one live price update forwarded by the Chrome extension, accepted by `iqoption_api/ticks.py`, and delivered to a subscription.
 
 A tick event is **not** an exchange trade print. It is a broker-originated price update observed through the browser's WebSocket connection. The payload does not contain true traded volume or Level 2 depth.
 
-The IQ Option message envelope currently uses the name `candle-generated`. That name is an implementation detail of the feed and must not be confused with the project's own 1-minute candle layer. The project's candles are built later from tick events.
+The IQ Option message envelope uses the name `candle-generated`. That name is an implementation detail of the feed and must not be confused with the project's own 1-minute candle layer. The project's candles are built later from tick events.
 
 ---
 
 ## Current Envelope
 
-The extension forwards the original JSON string. `components/receiver.py` parses it and expects:
+The extension wraps every broker frame in a capture envelope and forwards the original JSON string as `payload`:
+
+```json
+{
+  "source": "IQ_CAPTURE",
+  "direction": "in",
+  "t": 1797103874123,
+  "payload": "{\"name\":\"candle-generated\",\"msg\":{...}}"
+}
+```
+
+`iqoption_api/transport.py` unwraps the envelope. `iqoption_api/ticks.py` then requires:
 
 ```json
 {
   "name": "candle-generated",
   "msg": {
-    "active_id": 42,
-    "close": 1.25,
-    "open": 1.2,
-    "min": 1.1,
-    "max": 1.3,
-    "volume": 7,
-    "at": 123,
-    "interval": 60,
-    "symbol": "EURUSD"
+    "active_id": 2148,
+    "size": 60,
+    "at": 1797103874000000000,
+    "open": 161.962955,
+    "close": 162.047955,
+    "min": 161.836395,
+    "max": 162.083155,
+    "volume": 0
   }
 }
 ```
 
 ### Outer Fields
 
-| Field | Type | Required by receiver | Notes |
-|-------|------|----------------------|-------|
-| `name` | string | Yes | Must currently equal `"candle-generated"` |
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `name` | string | Yes | Must equal `"candle-generated"` |
 | `msg` | object | Yes | Payload must be a JSON object |
+
+Only **inbound** frames (`direction == "in"`) are ticks. Outbound frames are the page's own requests and are ignored.
 
 ### Payload Fields
 
-| Field | Type | Required by receiver | Trusted? | Notes |
-|-------|------|----------------------|----------|-------|
+| Field | Type | Required | Trusted? | Notes |
+|-------|------|----------|----------|-------|
 | `active_id` | string or number | Yes | Yes | Primary instrument key |
-| `close` | number | No | Treat as price | Last price in the update |
-| `open` | number | No | Treat as price | Opening price of the feed's update window |
+| `close` | number | Yes | Treat as price | The current price of the update |
+| `open` | number | No | Treat as price | Opening price of the update window |
 | `min` | number | No | Treat as price | Low of the update window |
 | `max` | number | No | Treat as price | High of the update window |
-| `volume` | number | No | **No** | Not treated as traded volume |
-| `at` | number | No | **Unverified** | Timestamp semantics need confirmation |
-| `interval` | number | No | Yes | Feed interval, if present |
-| `symbol` | string | No | Informational | May be absent |
-| `ticker` | string | No | Informational | May be absent |
-| `asset` / `asset_name` | string | No | Informational | May be absent |
-| `active_name` | string | No | Informational | May be absent |
-| `instrument` / `instrument_name` | string | No | Informational | May be absent |
-| `underlying` | string | No | Informational | May be absent |
-| `name` | string | No | Informational | Payload-level name, if present |
+| `volume` | number | No | **No** | Always `0`; not traded volume |
+| `at` | number | No | **Staleness only** | Nanoseconds since the epoch; never promoted to an event timestamp |
+| `size` | number | No | Yes | Feed bar width in seconds, if present |
+| `id` | number | No | Yes | Broker bar id, if present |
+| `symbol` / `ticker` / `asset` / `asset_name` / `active_name` / `instrument` / `instrument_name` / `underlying` / `name` | string | No | Informational | Used for log labels only |
 
-The receiver recognises the identity fields above when formatting logs. They are not required for processing.
+`IDENTITY_FIELDS` in `iqoption_api/ticks.py` lists the identity fields used for log labels. They are not the asset identity; the registry is.
 
 ---
 
-## Receiver Behaviour
+## Subscription Behaviour
 
-`components/receiver.py` currently performs these steps:
+`iqoption_api/ticks.py` performs these steps for every inbound frame:
 
-1. Parse the raw frame as JSON. Malformed JSON is logged and ignored.
-2. Require a JSON object with `name == "candle-generated"`.
-3. Require `msg` to be an object.
-4. Require `msg.active_id` to be present.
-5. Copy `msg` into a dictionary and stamp `received_at` if absent.
-6. Append the dictionary to `history_by_active_id[active_id]`.
-7. Call `process_tick`, which logs OHLCV values and the current buffer length.
-8. Call the optional tick sink, which `runner.py paper` wires to the feed.
+1. Unwrap the envelope and parse the payload as JSON. A malformed payload is counted as `malformed` and ignored.
+2. Require `name == "candle-generated"`.
+3. Require `msg` to be an object with `active_id` and a finite, positive `close`.
+4. Convert `msg.at` (nanoseconds) to seconds as `broker_at`.
+5. Drop the tick as `stale` when `now - broker_at > 5` seconds (`STALE_AFTER_SECONDS`), because the extension replays its queue on reconnect.
+6. Stamp `received_at` from the local clock.
+7. Fan the tick out to every subscription whose `active_id` matches, or that subscribed to all assets.
 
-### Buffer Semantics
+### Subscription Semantics
 
-`history_by_active_id` is a `defaultdict` of `deque(maxlen=500)`.
+A subscription is a **filter and a queue over one shared stream**. It is not a request the broker answers: subscribing to an asset does not make the page stream it. If that asset's chart is closed, nothing arrives.
 
-- The buffer stores **raw message dictionaries**, not generated candles.
-- The 500-entry limit is per `active_id`.
-- Entries are dropped silently when the deque is full.
-- The buffer is in memory only. A receiver restart loses all data.
+```python
+client = IQClient(assets=registry)
+await client.connect()
+subscription = client.subscribe("BCHUSD_otc")   # or an active_id
+async for tick in subscription:
+    ...                                          # tick.received_at, tick.price, tick.payload
+```
+
+| Property | Meaning |
+|---|---|
+| Depth | `DEFAULT_QUEUE` (4096) ticks per subscription |
+| Overflow | The oldest tick is dropped and counted as `dropped` |
+| History | Optional `history=n` keeps the last `n` events in memory |
+| Close | `close()` ends the iterator; `stop()` on the feed closes every subscription |
+| Counters | `received`, `dropped`, `queued` per subscription; `received`, `stale`, `malformed`, `delivered`, `dropped` on the feed |
+
+Many subscriptions may run at once. The paper lane uses one; `runner.py asset-discover` uses the wildcard subscription (`subscribe_all()`) to report every `active_id` the page is pushing.
 
 ---
 
 ## Timestamp Semantics
 
-The project uses **one timestamp**: the receiver's local receipt time.
+The project uses **one timestamp**: the local receipt time.
 
 | Time | Source | Status |
 |------|--------|--------|
-| Receipt time | Receiver clock, captured when the frame is accepted | Implemented: stamped as `received_at` |
-| Payload `at` | `msg.at` | Stored inside the raw payload; never promoted |
+| Receipt time | Local clock, captured when the frame is accepted (`TickEvent.received_at`, epoch seconds) | Implemented |
+| Payload `at` | `msg.at` | Kept as `broker_at`; used only to reject replayed frames |
 
-`msg.at` is not used for ordering, bucketing, or labels. Its semantics remain unverified and it may be a candle start, a partial-candle marker, or a broker-specific value.
+`msg.at` is not used for ordering, bucketing, or labels.
 
 ### Decided Timestamp Rules
 
 - Record `received_at` for every accepted frame.
-- Store it as an ISO 8601 string with an explicit UTC offset, for example `2026-11-18T13:42:36.123+01:00`.
 - Bucket candles by absolute minute, which matches the local minute for every real UTC offset and keeps repeated local minutes distinct across a daylight-saving change.
 - Order ticks by `received_at`.
-- Use only one instrument at a time. Multi-instrument capture is a future item.
+- Use one instrument at a time in the paper lane. The API supports several subscriptions, but the page only streams what it is displaying.
+
+The staleness guard assumes the local clock and the broker clock are roughly aligned. A large skew shows up as a rising `stale` counter rather than as silently wrong data.
 
 ---
 
@@ -117,24 +137,19 @@ The project uses **one timestamp**: the receiver's local receipt time.
 
 ### Implemented Today
 
-- Frame must be valid JSON.
-- Frame must be a JSON object.
+- The envelope must be valid JSON with a string `payload`.
+- The payload must be a JSON object.
 - Outer `name` must equal `"candle-generated"`.
-- `msg` must be an object.
-- `active_id` must be present.
-- Every accepted frame is stamped with `received_at`.
-- Accepted ticks are assigned a stream sequence and persisted in hourly-partitioned Parquet event files by `StreamStore`.
-- The stream store preserves repeated prices and equal-timestamp events; it rejects late events after candle finalization and counts them.
-- Batch `TickStore` loading preserves duplicates and uses stable timestamp/sequence ordering.
-- Asset-name files must map string keys to non-empty string values.
-- The tick store rejects naive timestamps, non-numeric prices, non-positive prices, and `active_id` mismatches.
-- Batch input timestamp inversions are counted and rows are stably sorted by timestamp and sequence.
+- `msg` must be an object carrying `active_id` and a finite, positive `close`.
+- Only inbound frames are ticks.
+- Every accepted tick is stamped with `received_at`.
+- Duplicate prices and repeated frames are preserved; each accepted tick gets a stream `sequence`.
+- A frame older than `STALE_AFTER_SECONDS` is rejected as `stale`.
 
 ### Not Implemented
 
 | Rule | Purpose |
 |------|---------|
-| Reject non-numeric `close` at the receiver | Fail earlier than the build |
 | Detect gaps and reconnects | Mark periods with missing data explicitly |
 | Track message rate per `active_id` | Detect stale or stalled instruments |
 | Flag unknown/renamed message types | Detect feed schema drift |
@@ -142,57 +157,48 @@ The project uses **one timestamp**: the receiver's local receipt time.
 
 ### Invalid-Frame Policy
 
-Invalid frames must be counted and sampled in logs, not silently discarded. The planned metrics are:
-
-- `frames_received`
-- `frames_accepted`
-- `frames_rejected`
-- `frames_malformed`
-- `frames_stale`
-- `frames_duplicate`
-
-The current stream store exposes event, candle-close, gap-minute, late-reject, invalid, instrument-reject, flush, and write-failure counters. It does not expose all of the receiver-level counters above.
+Invalid frames are counted, not silently discarded. The feed exposes `received`, `stale`, `malformed`, `delivered`, and `dropped`, and the paper run record carries them in `feed`.
 
 ---
 
 ## Persistence
 
-The receiver itself does not persist. It validates, stamps `received_at`, buffers up to `HISTORY_LIMIT` raw messages per `active_id`, and calls the installed tick sink.
+The bridge and the subscription do not persist. They validate, stamp, buffer, and deliver.
 
 Persistence belongs to the consumer:
 
 - `runner.py paper` journals ticks, signals, and trades per run under `data/runs/{run_id}/`.
-- A dataset store (planned) writes an append-only Parquet corpus under `data/dataset/`.
+- `tools history_data harvest` writes broker candles under `data/history/assets/{asset}/`.
 
-The payload `at` value is retained as a field and is never promoted to a timestamp column. Exact run-journal schemas are documented in [Paper Runtime and Engines](../system/18_PAPER_RUNTIME_AND_ENGINES.md).
+The payload `at` value is retained inside `TickEvent.payload` and never becomes a timestamp column. Run-journal schemas are documented in [Paper Runtime and Engines](../system/18_PAPER_RUNTIME_AND_ENGINES.md).
 
 Run journals are session-scoped, not training data. See [Dataset Store](11_DATASET_STORE.md).
 
 ### Duplicate Policy
 
-Accepted stream events are never deduplicated. Identical timestamps and prices remain distinct observations and receive distinct sequence numbers. Batch ingestion follows the same duplicate-preservation policy. The `diagnose` command reports exact duplicate `(timestamp, price)` counts so their effect on tick density can be inspected.
+Accepted ticks are never deduplicated. Identical timestamps and prices remain distinct observations and receive distinct sequence numbers.
 
 ---
 
 ## Open Questions
 
-- Is the intercepted frame a raw tick, a partial-candle update, or a completed-candle event?
+- Does the page stream `candle-generated` for assets other than the one on the visible chart?
 - Does the feed send repeated identical frames, and what do those repeats mean for tick density?
 - Are there other message types that carry price updates and should be captured?
 - What is the expected message rate per `active_id` during an active session?
-- How should multi-instrument capture partition storage and features if it is added later?
 
 ---
 
 ## Related Documentation
 
 - [System overview](../system/01_OVERVIEW.md)
-- [Tick store](07_TICK_STORE.md)
+- [Interfaces](../system/04_INTERFACES.md)
 - [1-minute candle aggregation](03_CANDLE_AGGREGATION.md)
 - [Asset identities](02_ASSET_IDENTITIES.md)
+- [IQ Option API](../system/19_IQ_OPTION_API.md)
 - [Limitations and improvement backlog](../system/10_LIMITATIONS_AND_BACKLOG.md)
 - [Data pipeline](../system/07_DATA_PIPELINE.md)
 
 ---
 
-*Last updated: 2026-11-19*
+*Last updated: 2026-12-14*

@@ -8,9 +8,9 @@ Status: Planning
 
 ## The Gate in One Sentence
 
-> An artifact may drive demo orders only when it validates against its manifest, its paper parity is measured over a meaningful sample, and the execution layer has a kill switch, caps, and reconcile-on-start.
+> An artifact may drive demo orders only when it validates against its manifest, its paper parity is measured over a meaningful sample, and the execution layer has fixed stake, one open position, a payout floor, a kill switch, and reconcile-on-start.
 
-None of these controls exist yet.
+The demo execution controls now exist; the artifact and parity gates do not.
 
 ---
 
@@ -18,9 +18,9 @@ None of these controls exist yet.
 
 | Stage | Who submits | Requirement | Status |
 |---|---|---|---|
-| Valid artifact | training | manifest pins match the vendored commit and feature schema | planned |
+| Valid artifact | training | manifest pins match the engine and feature schema | planned |
 | Paper parity | paper lane | ≥50 paper trades with recorded outcomes | planned |
-| Demo eligible | review | parity report, kill switch, caps, reconcile | not built |
+| Demo eligible | review | parity report, fixed stake, one open, payout floor, kill switch, reconcile | execution built; artifact/parity pending |
 | Live eligible | review | demo evidence + risk layer + audit trail | not built |
 
 A configured runtime path is a deliberate pin, never an automatic promotion.
@@ -33,8 +33,8 @@ All must hold or the lane fails closed:
 
 1. Manifest parses and matches `iq-artifact-v1`.
 2. `asset` matches the configured label.
-3. `feature_schema` matches the vendored engine's schema.
-4. `vendored_engine_commit` matches the synced snapshot.
+3. `feature_schema` matches the engine's schema.
+4. `engine_source` matches the engine build the artifact was trained against.
 5. `promotion_scope` is at least `paper`.
 6. The model loads and scores a reference row.
 

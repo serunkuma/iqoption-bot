@@ -1,0 +1,30 @@
+"""Single source of truth for the event-driven contract horizon.
+
+The event-driven model predicts one contract horizon: 60 seconds. Manual and
+trained modes both serve that same horizon, so runtime expiry selection, forward
+labels and trained artifacts all read the value from here.
+"""
+
+from __future__ import annotations
+
+from typing import Tuple
+
+EVENT_EXPIRY_SECONDS: int = 60
+
+# Bumped when the event artifact contract changes shape. Schema 2 artifacts
+# carry one directional model; schema 3 packages carry the directional model and
+# the regime filter. Schema 4 adds location geometry and a two-reading filter.
+TRAINED_ARTIFACT_SCHEMA_VERSION: int = 2
+TRAINED_PACKAGE_SCHEMA_VERSION: int = 4
+
+# Training labels keep the tuple shape used by the dataset, ledger and replay
+# code. It contains exactly the one supported event horizon.
+EVENT_LABEL_EXPIRIES: Tuple[int, ...] = (EVENT_EXPIRY_SECONDS,)
+
+
+__all__ = [
+    "EVENT_EXPIRY_SECONDS",
+    "EVENT_LABEL_EXPIRIES",
+    "TRAINED_ARTIFACT_SCHEMA_VERSION",
+    "TRAINED_PACKAGE_SCHEMA_VERSION",
+]

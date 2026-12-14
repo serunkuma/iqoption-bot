@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -261,6 +262,9 @@ class InspectorTest(unittest.TestCase):
         trade = self.root / "trade" / "frames-20261213T170000.jsonl"
         trade.parent.mkdir(parents=True)
         self.write([trade_frame("in", OPTION)], trade)
+        # Filesystem timestamps can share a clock tick; make the order explicit.
+        older = trade.stat().st_mtime - 60
+        os.utime(capture, (older, older))
         self.assertEqual(trade, inspect.latest_log(self.root))
 
     def test_latest_log_on_an_empty_tree(self) -> None:

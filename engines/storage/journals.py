@@ -28,6 +28,7 @@ class JsonlJournal:
 class RunJournals:
     def __init__(self, run_dir: Path, *, include_ticks: bool = True) -> None:
         run_dir = Path(run_dir)
+        self.events = JsonlJournal(run_dir / "events.jsonl")
         self.signals = JsonlJournal(run_dir / "signals.jsonl")
         self.trades = JsonlJournal(run_dir / "trades.jsonl")
         self.ticks: Optional[JsonlJournal] = (
@@ -35,6 +36,6 @@ class RunJournals:
         )
 
     def close(self) -> None:
-        for journal in (self.signals, self.trades, self.ticks):
+        for journal in (self.events, self.signals, self.trades, self.ticks):
             if journal is not None:
                 journal.close()

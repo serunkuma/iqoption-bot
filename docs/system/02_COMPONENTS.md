@@ -10,42 +10,50 @@ Status: Current
 
 | Component | Responsibility | Location |
 |---|---|---|
-| WebSocket intercept | Wrap the page socket, forward candle frames | `chrome-extension/inject.js` |
-| Local forwarder | Validate the sender, forward to the receiver, reconnect and queue | `chrome-extension/content.js` |
-| Receiver | Validate the envelope, stamp `received_at`, buffer per `active_id`, call the sink | `components/receiver.py` |
+| WebSocket intercept | Wrap the page socket, forward every frame in both directions | `chrome-extension/inject.js` |
+| Local forwarder | Validate the sender, forward to the bridge, reconnect and queue | `chrome-extension/content.js` |
+| Bridge | One local socket: receive frames, send frames, remember recent frames, fan out to sinks | `iqoption_api/transport.py` |
+| Tick subscriptions | Filter the shared stream per asset, stamp `received_at`, queue ticks | `iqoption_api/ticks.py` |
 | Asset registry | Resolve `active_id` ↔ name; never guess | `engines/market/assets.py`, `asset_names.json` |
 | Asset discovery | Print observed `active_id` identities | `runner.py asset-discover` |
 | Tick normalization | Payload → `TickData`; reject bad price, wrong id, missing time | `engines/market/ticks.py` |
-| Feed | Bounded async queue between the receiver sink and the consumer | `engines/market/feed.py` |
+| Feed | Subscribe for the configured asset, normalize events, count rejections | `engines/market/feed.py` |
 | Calibration | Load and validate the event calibration overlay | `engines/signal/calibration.py` |
 | Package preflight | Resolve and validate the configured event package | `engines/signal/packages.py` |
 | Event runtime | Data Engine update, candidate ledger, trigger evaluation, warmup flags | `engines/signal/runtime.py` |
-| Execution protocol | Contract shared by paper and future broker adapters | `engines/execution/base.py` |
-| Paper execution | Open, hold, and settle one fixed-stake trade | `engines/execution/paper.py` |
+| Execution protocol | Async contract shared by paper and demo-broker adapters | `engines/execution/base.py` |
+| Paper execution | Open, hold, and settle one fixed-stake trade locally | `engines/execution/paper.py` |
+| Demo execution | Place one Blitz demo order, confirm, and settle from the broker | `engines/execution/blitz.py` |
+| Execution guard | Payout floor, one open trade, kill switch, cooldown, halt | `engines/execution/guard.py` |
 | Fixed stake | Fixed-stake policy | `engines/risk/stake.py` |
 | Run store | Run metadata and directories | `engines/storage/runs.py` |
-| Journals | Signals, trades, ticks as JSONL | `engines/storage/journals.py` |
-| Candidate ledger | Candidate wiring to the vendored ledger | `engines/storage/candidates.py` |
-| Telemetry | Heartbeat and event lines | `engines/telemetry/status.py` |
+| Journals | Events, signals, trades, ticks as JSONL | `engines/storage/journals.py` |
+| Candidate ledger | Candidate wiring to the candidate ledger | `engines/storage/candidates.py` |
+| Telemetry | Heartbeat, event lines, run log | `engines/telemetry/` |
+| Reporting | Run summary, breakdowns, broker reconciliation | `engines/reporting/` |
 | Settings | Typed settings loader and validation | `settings.py` |
 
-Broker history and order placement are not implemented. History is collected by scrolling the chart through `tools history_data harvest`.
+History and demo order placement are implemented. Real-money placement is not.
 
 ---
 
 ## Boundaries
 
 1. `runner.py` may import every component; no component imports `runner`.
-2. `components/` is upstream of `engines/`. The engine never imports the receiver's internals; it installs a sink.
-3. `pocket_core/` is imported, never edited.
-4. `tools/history_data` may import `engines/`; it never edits `pocket_core/`.
+2. `iqoption_api/` owns the broker boundary: the bridge, the frame shapes, and tick subscriptions. `engines/` consumes subscriptions and never reaches into the socket.
+3. Broker protocol shapes live in `iqoption_api/protocol.py` and are only added from a capture.
+4. `tools/history_data` uses the same bridge; it never opens a second socket.
 5. Components exchange dataclasses (`TickData`, `Signal`, `PaperTrade`, `Settlement`), not private state.
 
 ---
 
 ## The Execution Contract
 
-`ExecutionEngine` is a protocol with `active_trade`, `on_tick`, `on_signal`, and `close`. The paper engine implements it today. A broker adapter will implement the same surface but settle from broker events rather than local ticks, and will add a settlement channel.
+`ExecutionEngine` is an async protocol with `start`, `active_trade`, `on_tick`,
+`on_signal`, and `close`. `PaperExecutionEngine` settles from local ticks;
+`BlitzExecutionEngine` places one order through `IQClient`, confirms from the
+`option` frame, and settles from the broker's `position-changed`. Both write the
+same `TradeRecord` row and are selected by `settings.mode`.
 
 ---
 
@@ -58,4 +66,4 @@ Broker history and order placement are not implemented. History is collected by 
 
 ---
 
-*Last updated: 2026-12-12*
+*Last updated: 2026-12-14*

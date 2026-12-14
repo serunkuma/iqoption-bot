@@ -8,24 +8,24 @@ Status: Current
 
 ## 1. What This Is
 
-A local research system that captures IQ Option ticks over a WebSocket, derives market context with a vendored event engine, and settles **paper** trades. It does not place broker orders yet.
+A local research system that captures IQ Option ticks over a WebSocket, derives market context with an event engine, and settles **paper** trades. It does not place broker orders yet.
 
 ```text
-IQ Option page -> extension -> receiver -> Data Engine -> Signal Engine -> paper settlement
+IQ Option page -> extension -> bridge -> subscription -> Data Engine -> Signal Engine -> execution (paper or demo) -> report
 ```
 
 Each arrow is a module with a documented contract and its own tests. `runner.py` wires them together.
 
-**What it is not:** an order-executing trading bot. There is no broker adapter, no complete risk manager, no kill switch, and no demonstrated edge on real data.
+**What it is not:** a real-money trading bot. Demo Blitz orders are wired, but there is no real-money path, no complete risk manager (no session or daily-loss caps), and no demonstrated edge on real data.
 
 ### IQ Option Bot is not Pocket Auto v3
 
-Pocket Auto v3 is a separate project for a different broker. It solved feature construction, signal generation, and model training. This repository borrows **concepts** from it and vendors the needed engine code into `pocket_core/` as a pinned snapshot.
+Pocket Auto v3 is a separate project for a different broker. It solved feature construction, signal generation, and model training. This repository borrows **concepts** from it and absorbed the needed engine code into `engines/` once, at a pinned commit; that absorption is recorded in the [Donor Absorption Record](reference/DONOR_ABSORPTION.md). There is no sync contract and no runtime import of the donor.
 
 What is unique here:
 
-1. **Tick ingress** — the WebSocket / receiver boundary.
-2. **The execution engine** — Blitz orders and broker settlement through `iqoption_api/`.
+1. **Tick ingress** - the bridge and the tick-subscription boundary.
+2. **The execution engine** - Blitz orders and broker settlement through `iqoption_api/`.
 
 IQ trains its own models on its own data. No Pocket-trained artifact is imported.
 
@@ -35,9 +35,9 @@ IQ trains its own models on its own data. No Pocket-trained artifact is imported
 
 | Layer | Responsibility | Code | Doc |
 |---|---|---|---|
-| Tick ingress | Observe the page socket, validate, stamp `received_at` | `chrome-extension/`, `components/receiver.py` | [Tick Stream](data/01_TICK_STREAM.md) |
-| Data Engine | Ticks → candles, tick profiles, market snapshot | `pocket_core/` via `engines/signal/runtime.py` | [Paper Runtime](system/18_PAPER_RUNTIME_AND_ENGINES.md) |
-| Signal Engine | Snapshot → candidate events | `pocket_core/` | [Paper Runtime](system/18_PAPER_RUNTIME_AND_ENGINES.md) |
+| Tick ingress | Observe the page socket, validate, stamp `received_at`, fan out per asset | `chrome-extension/`, `iqoption_api/transport.py`, `iqoption_api/ticks.py` | [Tick Stream](data/01_TICK_STREAM.md) |
+| Data Engine | Ticks → candles, tick profiles, market snapshot | `engines/data/` via `engines/signal/runtime.py` | [Paper Runtime](system/18_PAPER_RUNTIME_AND_ENGINES.md) |
+| Signal Engine | Snapshot → candidate events | `engines/signal/` | [Paper Runtime](system/18_PAPER_RUNTIME_AND_ENGINES.md) |
 | Execution Engine | Paper settlement now; Blitz orders next | `engines/execution/`, planned `iqoption_api/` | [Execution](system/14_EXECUTION_AND_RESOLUTION.md) |
 
 ---
@@ -48,14 +48,14 @@ They are deliberately separate.
 
 ```text
 Live:
-IQ Option page -> extension -> receiver -> TickData
-  -> pocket_core Data Engine -> snapshot
+IQ Option page -> extension -> bridge -> subscription -> TickData
+  -> Data Engine -> snapshot
   -> TriggerEngine -> candidate signal
   -> paper execution -> journals
 
 Planned research:
 broker history -> iqoption_api/ -> dataset store (broker_seed)
-live ticks   -> receiver     -> dataset store (live)
+live ticks   -> subscription -> dataset store (live)
   -> IQ feature extraction -> labels -> IQ-owned model -> paper, then demo
 ```
 
@@ -67,13 +67,14 @@ live ticks   -> receiver     -> dataset store (live)
 
 | Claim | Status |
 |---|---|
-| The extension forwards IQ Option frames to the receiver | Proven — console shows live prices |
+| The extension forwards IQ Option frames to the bridge | Proven - console shows live prices |
 | Frames arrive with usable prices | Proven |
+| A subscription delivers ticks for the configured asset only | Proven in tests; live multi-asset streaming unverified |
 | Frame semantics, tick cadence, feed completeness | **Unverified** |
 | AMT-style profile features carry information on OTC | **Hypothesis**, not validated |
 | A model can beat the payout breakeven | **Not demonstrated** |
 | Broker history is retrievable and complete | **Unknown** until probed |
-| Blitz rounds expire on the wall-clock minute | Observed on the platform; confirm via the history probe |
+| Blitz rounds expire at `created + expiration_size` | Verified from two live orders; the `expired` field sent is advisory |
 
 Nothing in this repository so far produces a result distinguishable from noise. Treat every reported metric as a smoke test, not evidence.
 
@@ -105,12 +106,10 @@ Nothing in this repository so far produces a result distinguishable from noise. 
 ```text
 runner.py                  entry point
 settings.json              configuration
-pocket_core/               vendored Data + Signal engine (generated; never edit)
-iqoption_api/              planned broker history + execution
-engines/      market, signal, execution, risk, storage, telemetry
-components/receiver.py     tick-feed boundary
-chrome-extension/          MV3 capture extension
-data/                      local artifacts (gitignored)
+engines/                  contracts, data, events, market, signal, execution, risk, storage, telemetry
+iqoption_api/             bridge, frame shapes, tick subscriptions, Blitz orders
+chrome-extension/         MV3 capture extension (single endpoint: ws://localhost:8766)
+data/                     local artifacts (gitignored)
 ```
 
 ---
@@ -124,4 +123,4 @@ data/                      local artifacts (gitignored)
 
 ---
 
-*Last updated: 2026-12-12*
+*Last updated: 2026-12-14*

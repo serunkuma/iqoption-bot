@@ -372,19 +372,38 @@ def parse_balances_frame(data: Mapping[str, Any]) -> list[Balance]:
 
 
 def _position(raw: Mapping[str, Any], expires_in: Any = None) -> Optional[Position]:
+    event = raw
+    nested = raw.get("raw_event")
+    if isinstance(nested, Mapping):
+        for value in nested.values():
+            if isinstance(value, Mapping):
+                event = value
+                break
+
+    def pick(name: str, default: Any = None) -> Any:
+        if raw.get(name) is not None:
+            return raw.get(name)
+        if event.get(name) is not None:
+            return event.get(name)
+        return default
+
+    option_value = raw.get("external_id")
+    if option_value is None:
+        option_value = pick("option_id")
     try:
         return Position(
-            id=str(raw.get("id", "")),
+            id=str(pick("id", "")),
             active_id=(
-                int(raw["active_id"]) if raw.get("active_id") is not None else None
+                int(pick("active_id")) if pick("active_id") is not None else None
             ),
-            direction=str(raw.get("direction", "")),
-            open_price=float(raw.get("open_price", 0.0)),
-            current_price=float(raw.get("current_price", 0.0)),
-            pnl=float(raw.get("pnl", 0.0)),
-            expected_profit=float(raw.get("expected_profit", 0.0)),
+            direction=str(pick("direction", "")),
+            open_price=float(pick("open_price", pick("value", 0.0))),
+            current_price=float(pick("current_price", 0.0)),
+            pnl=float(pick("pnl", 0.0)),
+            expected_profit=float(pick("expected_profit", 0.0)),
             expires_in=int(expires_in) if isinstance(expires_in, int) else None,
-            instrument_type=str(raw.get("instrument_type", "")),
+            option_id=int(option_value) if option_value is not None else None,
+            instrument_type=str(pick("instrument_type", "")),
         )
     except (TypeError, ValueError):
         return None

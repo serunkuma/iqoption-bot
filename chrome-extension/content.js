@@ -1,7 +1,5 @@
-const TICK_URL = "ws://localhost:8765";
 const CAPTURE_URL = "ws://localhost:8766";
 const RECONNECT_DELAY_MS = 2000;
-const MAX_QUEUED_MESSAGES = 500;
 const MAX_QUEUED_CAPTURE = 2000;
 
 class Forwarder {
@@ -106,7 +104,6 @@ function relayCommand(text) {
   );
 }
 
-const tickForwarder = new Forwarder(TICK_URL, "tick bridge", MAX_QUEUED_MESSAGES);
 const captureForwarder = new Forwarder(
   CAPTURE_URL,
   "frame capture",
@@ -120,11 +117,6 @@ window.addEventListener("message", (event) => {
   }
 
   const data = event.data;
-
-  if (data?.source === "IQ_TICK_BRIDGE" && typeof data.payload === "string") {
-    tickForwarder.send(data.payload);
-    return;
-  }
 
   if (
     data?.source === "IQ_CAPTURE" &&

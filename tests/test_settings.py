@@ -51,7 +51,28 @@ class SettingsTest(unittest.TestCase):
         with self.assertRaises(SettingsError):
             write_settings(self.root, execution={"max_open_trades": 2})
         with self.assertRaises(SettingsError):
-            write_settings(self.root, receiver={"port": 0})
+            write_settings(self.root, bridge={"port": 0})
+        with self.assertRaises(SettingsError):
+            write_settings(self.root, execution={"min_payout": 0})
+
+    def test_demo_mode_needs_no_paper_payout(self) -> None:
+        calibration = self.root / "config" / "test_event.json"
+        calibration.parent.mkdir(parents=True)
+        calibration.write_text("{}\n", encoding="utf-8")
+        settings = write_settings(self.root, mode="demo", payout=None)
+        settings.validate_for_mode()
+        self.assertEqual("demo", settings.mode)
+        self.assertTrue(settings.execution.demo_only)
+
+    def test_demo_mode_requires_demo_only(self) -> None:
+        calibration = self.root / "config" / "test_event.json"
+        calibration.parent.mkdir(parents=True)
+        calibration.write_text("{}\n", encoding="utf-8")
+        settings = write_settings(
+            self.root, mode="demo", payout=None, execution={"demo_only": False}
+        )
+        with self.assertRaises(SettingsError):
+            settings.validate_for_mode()
 
     def test_missing_settings_file_fails(self) -> None:
         with self.assertRaises(SettingsError):
@@ -59,7 +80,7 @@ class SettingsTest(unittest.TestCase):
 
     def test_invalid_schema_fails(self) -> None:
         path = self.root / "bad.json"
-        path.write_text(json.dumps({"schema_version": 2}) + "\n", encoding="utf-8")
+        path.write_text(json.dumps({"schema_version": 1}) + "\n", encoding="utf-8")
         with self.assertRaises(SettingsError):
             load_settings(path, repo_root=self.root)
 

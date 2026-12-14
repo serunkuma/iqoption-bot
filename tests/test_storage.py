@@ -52,6 +52,7 @@ class StorageTest(unittest.TestCase):
             settings,
             run_id="run-1",
             settings_hash="hash",
+            feature_schema_version="5.0.0",
         )
         try:
             directory = settings.storage.ledger_root / "paper" / "run-1"

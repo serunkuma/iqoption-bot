@@ -1,0 +1,9 @@
+{
+  "mode": "manual",
+  "min_tick_sizes": {
+    "BCHUSD_otc": 1e-05
+  },
+  "pip_sizes": {
+    "BCHUSD_otc": 0.001
+  }
+}

@@ -1,20 +1,27 @@
-"""Resolve and preflight the trained event package."""
+"""Resolve and preflight an optional trained signal package.
+
+Rule and manual modes need no artifact. Trained modes resolve a pinned package
+and validate it before the lane starts; any mismatch fails closed.
+"""
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 
-from pocket_core.signal.event_driven.calibration import EventDrivenCalibration
-from pocket_core.signal.event_driven.package_inference import TrainedPackageEngine
+from engines.signal.cycle_driven.calibration import CycleDrivenCalibration
+from engines.signal.cycle_driven.package_inference import CycleModel
+from engines.signal.event_driven.calibration import EventDrivenCalibration
+from engines.signal.event_driven.package_inference import TrainedPackageEngine
 
 from settings import Settings, SettingsError
 
 
 @dataclass(frozen=True)
 class TrainedPackageInfo:
+    engine: str
     manifest_path: Path
     artifact_path: Path
     asset: str
@@ -25,29 +32,40 @@ class TrainedPackageInfo:
 
 def resolve_trained_package(
     settings: Settings,
+    calibration: Any,
+) -> Optional[TrainedPackageInfo]:
+    if isinstance(calibration, EventDrivenCalibration):
+        if calibration.mode != "trained":
+            return None
+        return _resolve_event(settings, calibration)
+    if isinstance(calibration, CycleDrivenCalibration):
+        if calibration.mode != "trained":
+            return None
+        return _resolve_cycle(settings, calibration)
+    raise SettingsError(f"unsupported calibration type: {type(calibration).__name__}")
+
+
+def _resolve_event(
+    settings: Settings,
     calibration: EventDrivenCalibration,
 ) -> TrainedPackageInfo:
     if not calibration.trained_manifest:
-        raise SettingsError("trained calibration has no manifest path")
+        raise SettingsError("trained event calibration has no manifest path")
     manifest_path = Path(calibration.trained_manifest)
     if not manifest_path.is_absolute():
         manifest_path = settings.repo_root / manifest_path
     if not manifest_path.is_file():
         raise SettingsError(
-            f"trained package manifest is missing: {manifest_path}; "
-            "run `python -m tools.sync_pocket --source <pocket> --models`"
+            f"trained event manifest is missing: {manifest_path}; "
+            "train or import an IQ artifact before running a trained lane"
         )
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise SettingsError(f"Cannot read trained manifest {manifest_path}: {exc}") from exc
-    if not isinstance(manifest, dict):
-        raise SettingsError("Trained manifest must be a JSON object")
+    manifest = _load_manifest(manifest_path)
     asset = str(manifest.get("asset", ""))
     expected_asset = settings.asset.symbol
     if asset != expected_asset:
         raise SettingsError(
-            f"Trained manifest asset {asset!r} does not match {expected_asset!r}"
+            f"trained event manifest asset {asset!r} does not match "
+            f"{expected_asset!r}"
         )
     scope = str(manifest.get("promotion_scope", ""))
     if scope != "paper":
@@ -57,19 +75,20 @@ def resolve_trained_package(
         )
     artifact_value = manifest.get("artifact_path")
     if not isinstance(artifact_value, str) or not artifact_value:
-        raise SettingsError("Trained manifest has no artifact_path")
+        raise SettingsError("trained event manifest has no artifact_path")
     artifact_path = Path(artifact_value)
     if not artifact_path.is_absolute():
         artifact_path = settings.repo_root / artifact_path
     if not artifact_path.is_dir():
-        raise SettingsError(f"Trained package directory is missing: {artifact_path}")
+        raise SettingsError(f"trained event package directory is missing: {artifact_path}")
     try:
         TrainedPackageEngine(artifact_path, expected_asset)
     except Exception as exc:  # package validation must fail closed
         raise SettingsError(
-            f"Trained package failed preflight at {artifact_path}: {exc}"
+            f"trained event package failed preflight at {artifact_path}: {exc}"
         ) from exc
     return TrainedPackageInfo(
+        engine="event_driven",
         manifest_path=manifest_path,
         artifact_path=artifact_path,
         asset=asset,
@@ -77,3 +96,48 @@ def resolve_trained_package(
         promotion_scope=scope,
         manifest=manifest,
     )
+
+
+def _resolve_cycle(
+    settings: Settings,
+    calibration: CycleDrivenCalibration,
+) -> TrainedPackageInfo:
+    if not calibration.model_path:
+        raise SettingsError("trained cycle calibration has no model_path")
+    package_path = settings.resolve(calibration.model_path)
+    if not package_path.is_dir():
+        raise SettingsError(f"trained cycle package directory is missing: {package_path}")
+    metadata_path = package_path / "metadata.json"
+    manifest = _load_manifest(metadata_path)
+    asset = str(manifest.get("asset", settings.asset.symbol))
+    expected_asset = settings.asset.symbol
+    if asset != expected_asset and not manifest.get("pooled_assets"):
+        raise SettingsError(
+            f"trained cycle package asset {asset!r} does not match "
+            f"{expected_asset!r}"
+        )
+    try:
+        CycleModel(package_path)
+    except Exception as exc:
+        raise SettingsError(
+            f"trained cycle package failed preflight at {package_path}: {exc}"
+        ) from exc
+    return TrainedPackageInfo(
+        engine="cycle_driven",
+        manifest_path=metadata_path,
+        artifact_path=package_path,
+        asset=asset,
+        version=str(manifest.get("version", "")),
+        promotion_scope=str(manifest.get("promotion_scope", "paper")),
+        manifest=manifest,
+    )
+
+
+def _load_manifest(path: Path) -> Mapping[str, Any]:
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SettingsError(f"Cannot read trained manifest {path}: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise SettingsError("Trained manifest must be a JSON object")
+    return manifest

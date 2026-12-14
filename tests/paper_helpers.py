@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from settings import Settings, load_settings
-from pocket_core.contracts import Signal
+from engines.contracts import Signal
 
 
 def write_settings(
@@ -15,25 +15,33 @@ def write_settings(
     *,
     active_id: Any = 1,
     payout: Any = 0.87,
+    mode: str = "paper",
+    engine: str = "cycle_driven",
     calibration_path: str = "config/test_event.json",
     **overrides: Any,
 ) -> Settings:
     payload = {
-        "schema_version": 1,
-        "mode": "paper",
+        "schema_version": 3,
+        "mode": mode,
         "asset": {
             "active_id": active_id,
             "symbol": "BTCUSD_otc",
             "display_name": "BTC/USD OTC",
         },
-        "signal": {"calibration_path": calibration_path},
-        "receiver": {"host": "127.0.0.1", "port": 8765},
+        "signal": {"engine": engine, "calibration_path": calibration_path},
+        "bridge": {"host": "127.0.0.1", "port": 8766},
         "execution": {
             "stake": 1.0,
             "payout": payout,
             "max_open_trades": 1,
             "settlement_grace_seconds": 5.0,
             "cooldown_seconds": 0.0,
+            "settlement_timeout_seconds": 180.0,
+            "shutdown_settle_seconds": 180.0,
+            "min_payout": 85,
+            "demo_only": True,
+            "kill_switch_path": str(root / "data" / "trade" / "KILL"),
+            "payout_refresh_seconds": 0.0,
         },
         "storage": {
             "data_root": "data",
@@ -44,6 +52,7 @@ def write_settings(
             "manifest_root": "data/models",
         },
         "telemetry": {"heartbeat_seconds": 5.0},
+        "reporting": {"enabled": False, "markdown": False, "html": False},
     }
     for key, value in overrides.items():
         if key in payload and isinstance(payload[key], dict) and isinstance(value, dict):

@@ -49,7 +49,7 @@ The legacy string form is still accepted, so a partially populated file keeps wo
 - A string value is the name.
 - An object value must carry a non-empty `name`; `display_name`, `type`, and `is_open` are optional.
 - The name is matched case-insensitively.
-- `components/receiver.py` uses it for log labels; the engine uses it to resolve identity.
+- `iqoption_api/ticks.py` uses it for log labels and `IQClient.subscribe()` uses it to resolve a symbol to an `active_id`; the engine uses it to resolve identity.
 
 ---
 
@@ -153,7 +153,7 @@ can identify the instrument.
 
 ## Identity Fields in the Payload
 
-The receiver still recognises these fields for log formatting only:
+The bridge still recognises these fields for log formatting only:
 
 `symbol`, `ticker`, `asset`, `asset_name`, `active_name`, `instrument`,
 `instrument_name`, `underlying`, `name`.
@@ -172,4 +172,4 @@ registry is.
 
 ---
 
-*Last updated: 2026-12-12*
+*Last updated: 2026-12-14*

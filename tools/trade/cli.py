@@ -45,22 +45,23 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    common = {"--settings": "settings.json", "--host": "127.0.0.1", "--port": 8766}
+    # Host and port default to settings.bridge when no override is passed.
+    common = {"--settings": "settings.json", "--host": None, "--port": None}
 
     balance = sub.add_parser("balance", help="show account balances")
     balance.add_argument("--settings", default=common["--settings"])
     balance.add_argument("--host", default=common["--host"])
-    balance.add_argument("--port", type=int, default=common["--port"])
+    balance.add_argument("--port", type=int, default=common["--port"], help="bridge port; defaults to settings.bridge.port")
 
     positions = sub.add_parser("positions", help="show open positions")
     positions.add_argument("--settings", default=common["--settings"])
     positions.add_argument("--host", default=common["--host"])
-    positions.add_argument("--port", type=int, default=common["--port"])
+    positions.add_argument("--port", type=int, default=common["--port"], help="bridge port; defaults to settings.bridge.port")
 
     buy = sub.add_parser("buy", help="place one Blitz order")
     buy.add_argument("--settings", default=common["--settings"])
     buy.add_argument("--host", default=common["--host"])
-    buy.add_argument("--port", type=int, default=common["--port"])
+    buy.add_argument("--port", type=int, default=common["--port"], help="bridge port; defaults to settings.bridge.port")
     buy.add_argument("--asset", required=True, help="symbol, e.g. BCHUSD_otc")
     buy.add_argument("--direction", choices=("call", "put"), required=True)
     buy.add_argument("--stake", type=float, default=DEFAULT_STAKE)
@@ -97,7 +98,7 @@ def _build_parser() -> argparse.ArgumentParser:
     watch = sub.add_parser("watch", help="wait for one order to settle")
     watch.add_argument("--settings", default=common["--settings"])
     watch.add_argument("--host", default=common["--host"])
-    watch.add_argument("--port", type=int, default=common["--port"])
+    watch.add_argument("--port", type=int, default=common["--port"], help="bridge port; defaults to settings.bridge.port")
     watch.add_argument("--option-id", type=int, required=True)
     watch.add_argument("--timeout", type=float, default=180.0)
 
@@ -147,7 +148,7 @@ async def _run(args, action):
     limits = OrderLimits(
         max_stake=getattr(args, "max_stake", DEFAULT_STAKE),
         demo_only=True,
-        kill_switch_path=settings.storage.data_root / "trade" / "KILL",
+        kill_switch_path=settings.execution.kill_switch_path,
     )
     frame_log = None
     if getattr(args, "log_frames", False):
@@ -155,8 +156,8 @@ async def _run(args, action):
         frame_log = settings.storage.data_root / "trade" / f"frames-{stamp}.jsonl"
         print(f"frames   : {frame_log}")
     client = IQClient(
-        host=args.host,
-        port=args.port,
+        host=args.host or settings.bridge.host,
+        port=args.port or settings.bridge.port,
         journal_path=_journal_path(settings),
         limits=limits,
         frame_log=frame_log,

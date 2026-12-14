@@ -7,9 +7,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from engines.signal.runtime import EventSignalRuntime
-from pocket_core.contracts import TickData
-from pocket_core.signal.event_driven.calibration import EventDrivenCalibration
+from engines.signal.runtime import SignalRuntime
+from engines.contracts import TickData
+from engines.signal.event_driven.calibration import EventDrivenCalibration
+from engines.signal.event_driven.trigger import TriggerEngine
 from tests.paper_helpers import make_signal, write_settings
 
 BASE_TIME = 1_700_000_000.0 - (1_700_000_000.0 % 60.0)
@@ -31,16 +32,19 @@ class EventRuntimeTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        self.settings = write_settings(self.root)
+        self.settings = write_settings(
+            self.root, signal={"engine": "event_driven"}
+        )
         calibration = EventDrivenCalibration.load()
         chain = dataclasses.replace(
             calibration.chain,
             seed_directory=str(self.root / "event_memory"),
         )
         self.calibration = dataclasses.replace(calibration, chain=chain)
-        self.runtime = EventSignalRuntime(
+        self.runtime = SignalRuntime(
             self.settings,
             self.calibration,
+            TriggerEngine(settings=self.settings, calibration=self.calibration),
             run_id="test-run",
         )
 

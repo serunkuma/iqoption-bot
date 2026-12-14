@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from pocket_core.contracts import RuntimeState, Signal
+from engines.contracts import RuntimeState, Signal
 
-from engines.execution.models import PaperTrade, Settlement
+from engines.execution.models import Settlement, TradeRecord
 from engines.risk.stake import FixedStakePolicy
 from settings import Settings
 
@@ -27,21 +27,24 @@ class PaperExecutionEngine:
         self.run_id = run_id
         self.journal = trade_journal
         self.stake_policy = FixedStakePolicy(settings.execution.stake)
-        self._active: Optional[PaperTrade] = None
+        self._active: Optional[TradeRecord] = None
         self._sequence = 0
         self.state.active_trade = None
         self.state.martingale_level = 1
 
     @property
-    def active_trade(self) -> Optional[PaperTrade]:
+    def active_trade(self) -> Optional[TradeRecord]:
         return self._active
 
-    def on_signal(
+    async def start(self) -> None:
+        return None
+
+    async def on_signal(
         self,
         signal: Signal,
         tick_time: float,
         price: float,
-    ) -> Optional[PaperTrade]:
+    ) -> Optional[TradeRecord]:
         if self._active is not None:
             return None
         direction = str(signal.direction).upper()
@@ -55,8 +58,9 @@ class PaperExecutionEngine:
         if payout <= 0:
             return None
         self._sequence += 1
-        trade = PaperTrade(
+        trade = TradeRecord(
             trade_id=f"{self.run_id}-paper-{self._sequence:04d}",
+            mode="paper",
             asset=signal.asset,
             direction=direction,
             signal_entry_price=float(signal.entry_price),
@@ -87,7 +91,9 @@ class PaperExecutionEngine:
         self._write(trade, event="open")
         return trade
 
-    def on_tick(self, tick_time: float, price: float) -> Optional[Settlement]:
+    async def on_tick(
+        self, tick_time: float, price: float
+    ) -> Optional[Settlement]:
         trade = self._active
         if trade is None:
             return None
@@ -118,7 +124,9 @@ class PaperExecutionEngine:
         self._clear()
         return Settlement(settled=True, trade=trade, reason=trade.settlement_source)
 
-    def close(self, tick_time: Optional[float] = None) -> Optional[Settlement]:
+    async def close(
+        self, tick_time: Optional[float] = None
+    ) -> Optional[Settlement]:
         trade = self._active
         if trade is None:
             return None
@@ -134,7 +142,7 @@ class PaperExecutionEngine:
         self.state.active_trade = None
         self.state.martingale_level = 1
 
-    def _write(self, trade: PaperTrade, *, event: str) -> None:
+    def _write(self, trade: TradeRecord, *, event: str) -> None:
         if self.journal is None:
             return
         row = trade.to_row()

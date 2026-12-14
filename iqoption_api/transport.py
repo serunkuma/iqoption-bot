@@ -34,6 +34,19 @@ FRAME_MEMORY = 20_000
 POLL_SECONDS = 0.05
 
 
+def payload_dict(envelope: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """The decoded broker frame inside one capture envelope, or ``None``."""
+
+    payload = envelope.get("payload")
+    if not isinstance(payload, str):
+        return None
+    try:
+        data = json.loads(payload)
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 @dataclass
 class ExtensionBridge:
     """Local server that talks to the extension."""
@@ -45,6 +58,23 @@ class ExtensionBridge:
     frames: deque = field(default_factory=lambda: deque(maxlen=FRAME_MEMORY), repr=False)
     acks: int = 0
     _seq: int = 0
+    #: Every frame consumer. The bridge has one stream and many readers: the
+    #: frame log, the history writer, and any number of tick subscriptions.
+    sinks: list = field(default_factory=list, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.sink is not None and self.sink not in self.sinks:
+            self.sinks.append(self.sink)
+
+    def add_sink(self, sink: Callable[[Mapping[str, Any]], None]) -> None:
+        """Attach one frame consumer; it is called for every captured frame."""
+
+        if sink not in self.sinks:
+            self.sinks.append(sink)
+
+    def remove_sink(self, sink: Callable[[Mapping[str, Any]], None]) -> None:
+        if sink in self.sinks:
+            self.sinks.remove(sink)
 
     async def serve(self, *, stop: Optional[asyncio.Event] = None) -> None:
         async def handler(websocket: Any) -> None:
@@ -89,20 +119,14 @@ class ExtensionBridge:
         if source != CAPTURE_SOURCE:
             return
 
-        if self.sink is not None:
+        for sink in tuple(self.sinks):
             try:
-                self.sink(envelope)
+                sink(envelope)
             except Exception:
                 LOGGER.exception("frame sink failed")
 
-        payload = envelope.get("payload")
-        if not isinstance(payload, str):
-            return
-        try:
-            data = json.loads(payload)
-        except json.JSONDecodeError:
-            return
-        if not isinstance(data, dict):
+        data = payload_dict(envelope)
+        if data is None:
             return
         self._seq += 1
         self.frames.append(

@@ -10,23 +10,19 @@ Status: Current
 
 | Limitation | Consequence |
 |---|---|
-| No broker order execution | The system cannot place a trade |
-| No kill switch or complete risk manager | A live path is unsafe by construction |
-| No IQ-trained artifact | The lane depends on a pre-existing trained-mode package |
-| No dataset store | Tick history is run-scoped and prunable |
-| Historical ticks cannot be backfilled | Training data starts when collection starts |
+| Real-money execution does not exist | Demo only; a live path still needs the validation gate |
+| No IQ-trained artifact | The event lane has no trained package; the cycle rule lane runs without one |
+| No dataset export/training pipeline | Training data collection and export are still the bottleneck |
+| Historical ticks cannot be backfilled | Tick-corpus features start when live collection starts |
 | Single instrument | No rotation or portfolio behaviour |
-| Frame semantics unverified | Tick cadence and completeness unknown |
-| No demonstrated edge | Every metric so far is a smoke test |
+| Frame semantics partly unverified | Tick cadence and completeness are approximate; the live `positions` shape with an open entry is not fully captured |
+| No demonstrated edge | Every metric so far is a baseline or a wiring check |
 
 ---
 
 ## Documentation Debt
 
-- 16 test modules still import the removed `engine/` package and fail at import. Scheduled for deletion in A0.
-- The orphaned root TOML configuration file is still present; nothing reads it.
-- `asset.pocket_asset` is a misleading key name; rename to `asset.symbol` is scheduled.
-- `docs/planning.md`, the phase plans, and the research notes are Historical and describe the removed design.
+- None currently blocking; the checker enforces status labels, links, reachability, and stale references.
 
 ---
 
@@ -34,17 +30,12 @@ Status: Current
 
 | Item | Priority | Blocked by |
 |---|---|---|
-| Dataset store (B1) | critical | nothing |
-| Manual-mode bridge (A0) | critical | nothing |
-| Extension send path (A2) | high | A0 |
-| History probe (A3) | high | A2 |
-| History client (A4) | high | A3 |
-| Assets and quotes (A5) | medium | A2 |
-| Blitz demo execution (A6) | medium | A5 |
-| Parity report (A7) | medium | A6 |
-| First IQ artifact (B4) | medium | B1–B3, enough ticks |
-| Kill switch + caps | high | before A6 |
-| Reconcile on start | high | before A6 |
+| Dataset store and export (B1/B2) | critical | nothing |
+| IQ-trained artifact (B4) | high | B1–B3, enough ticks |
+| Live demo parity report across many sessions | high | this execution pass |
+| Daily loss / session caps | medium | explicit risk decision |
+| Multi-asset rotation | low | single-instrument proof first |
+| Real-money path | blocked | validation gate, risk manager, explicit review |
 
 ---
 

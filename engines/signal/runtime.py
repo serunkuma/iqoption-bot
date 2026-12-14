@@ -1,15 +1,24 @@
-"""Event signal runtime: DataEngine + TriggerEngine for one paper asset."""
+"""Signal runtime: Data Engine plus exactly one signal engine.
+
+The runtime is engine-agnostic. It owns the tick stream, the candle history,
+the candidate ledger, and the stale-tick guard; the trigger is injected from
+``engines.signal.lane``. Both engines expose the same trigger surface:
+
+- ``update_from_context(tick, state)``
+- ``generate_signal(tick=..., state=...)``
+
+Chain memory is an event-engine capability only; it is flushed when present.
+"""
 
 from __future__ import annotations
 
 import logging
 from typing import Any, Optional
 
-from pocket_core.contracts import Candle, RuntimeState, Signal, TickData
-from pocket_core.data.engine import DataEngine
-from pocket_core.signal.event_driven.calibration import EventDrivenCalibration
-from pocket_core.signal.event_driven.trigger import TriggerEngine
-from pocket_core.utils.time_provider import update_broker_time
+from engines.contracts import Candle, RuntimeState, Signal, TickData
+from engines.data.engine import DataEngine
+from engines.signal.calibration import tick_size
+from engines.utils.time_provider import update_broker_time
 
 from settings import Settings
 
@@ -17,19 +26,21 @@ CANDLE_BUFFER_SIZE = 15
 LOGGER = logging.getLogger("iqoption_bot.signal")
 
 
-class EventSignalRuntime:
-    """Thin IQ adapter around the vendored event model."""
+class SignalRuntime:
+    """Thin IQ adapter around one owned signal engine."""
 
     def __init__(
         self,
         settings: Settings,
-        calibration: EventDrivenCalibration,
+        calibration: Any,
+        trigger: Any,
         *,
         candidate_ledger: Optional[Any] = None,
         run_id: str,
     ) -> None:
         self.settings = settings
         self.calibration = calibration
+        self.trigger = trigger
         self.asset = settings.asset.symbol
         self._candidate_ledger = candidate_ledger
         self._last_tick_time: Optional[float] = None
@@ -38,17 +49,17 @@ class EventSignalRuntime:
         self.data_engine = DataEngine(
             asset=self.asset,
             event_bus=None,
-            event_min_tick_size=calibration.min_tick_size(self.asset),
+            event_min_tick_size=tick_size(calibration, self.asset),
         )
         self.data_engine.on_candle_closed = self._on_candle_closed
-        self.trigger = TriggerEngine(settings=settings, calibration=calibration)
         self.state = RuntimeState(
             asset=self.asset,
             is_running=True,
             run_id=run_id,
-            run_source="paper",
+            run_source=settings.mode,
         )
         self.state.min_candles_required = 2
+        self.state.payout_rate = float(settings.execution.payout or 0.0)
         if candidate_ledger is not None:
             self.state.candidate_sink = candidate_ledger.record
 
@@ -70,6 +81,10 @@ class EventSignalRuntime:
     @property
     def last_tick_time(self) -> Optional[float]:
         return self._last_tick_time
+
+    def set_payout(self, payout: float) -> None:
+        """Update the payout the signal engines gate against."""
+        self.state.payout_rate = float(payout)
 
     def on_tick(self, tick: TickData) -> Optional[Signal]:
         if not isinstance(tick, TickData):
@@ -113,7 +128,7 @@ class EventSignalRuntime:
             self._flush_chain_safe(float(timestamp))
         except Exception:
             LOGGER.exception("Chain flush failed during shutdown")
-        if finalize:
+        if finalize and hasattr(self.trigger, "finalize_online_session"):
             try:
                 archive = self.trigger.finalize_online_session()
             except Exception:
@@ -126,18 +141,10 @@ class EventSignalRuntime:
         return archive
 
     def _flush_chain_safe(self, timestamp: float) -> None:
-        """Flush pending chain labels without the vendored key-unpacking bug.
-
-        The vendored ``TriggerEngine.flush_chain`` iterates
-        ``_chain_states`` whose keys are ``(asset, source)`` tuples but passes
-        the tuple as the asset. This adapter applies the intended behavior
-        without editing the generated snapshot.
-        """
-        chain_states = getattr(self.trigger, "_chain_states", {})
-        for (asset, _source), chain_state in chain_states.items():
-            for row in chain_state.labeler.flush(float(timestamp)):
-                if chain_state.settings.memory_append:
-                    chain_state.store.append(asset, row)
+        """Flush pending chain labels when the engine keeps chain memory."""
+        flush = getattr(self.trigger, "flush_chain", None)
+        if callable(flush):
+            flush(float(timestamp))
 
     def _on_candle_closed(self, candle: Any) -> None:
         self.state.candle_buffer.append(

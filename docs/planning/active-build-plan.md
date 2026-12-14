@@ -8,22 +8,23 @@ Status: Planning
 
 ## Direction
 
-1. **IQ Option Bot is not Pocket Auto v3.** Pocket Auto v3 is a concept donor. IQ reuses the vendored engine in `pocket_core/` and never rewrites or edits it.
+1. **IQ Option Bot is not Pocket Auto v3.** Pocket Auto v3 is a concept donor. The donor's Data Engine and both signal engines were absorbed once into `engines/` and are owned here; see [Donor Absorption Record](../reference/DONOR_ABSORPTION.md).
 2. **IQ owns what it needs to get things done:** its data, its labels, its artifacts, its training, its execution engine, and its broker API.
-3. **Paper trading is on hold** until an IQ-trained artifact exists. Tick collection comes first.
-4. **Blitz only, demo first.** One asset, one open trade, fixed stake, no martingale.
+3. **One exclusive signal engine per run**, selected by `signal.engine`: `event_driven` or `cycle_driven`. They switch; they never stack.
+4. **Both execution lanes are wired:** `paper` simulates locally; `demo` places Blitz demo orders and settles from the broker. Signal promotion is still on hold until an IQ-trained artifact exists.
+5. **Blitz only, demo first.** One asset, one open trade, fixed stake, no martingale.
 
-### What IQ owns versus reuses
+### What IQ owns versus borrows
 
-| IQ owns | IQ reuses |
+| IQ owns | Borrowed as a concept |
 |---|---|
-| `data/history` corpus (candles + derived ticks) | Data Engine concepts (candles, profiles, POC/VAH/VAL) |
-| Blitz labels and outcomes | Signal Engine concepts (detection, candidates) |
-| Training pipeline and `iq-artifact-v1` | The vendored feature builder and its schema |
-| Execution engine (paper, later broker) | `TickData`, `Signal`, `RuntimeState` contracts |
+| `data/history` corpus (candles + derived ticks) | Data Engine shape (candles, profiles, POC/VAH/VAL) |
+| Blitz labels and outcomes | Signal Engine shape (event detection, candidates) |
+| Training pipeline and `iq-artifact-v1` | Cycle phase and streak framing |
+| Execution engine (paper and demo broker) | The trigger surface (`update_from_context`, `generate_signal`) |
 | — | `CandidateLedger`, calibration, package inference |
 
-**Rule:** a concept may be reused; it is never reimplemented. `pocket_core/` is imported and left alone.
+**Rule:** a concept may be borrowed; the code that implements it is IQ's and is changed under review.
 
 ---
 
@@ -61,7 +62,7 @@ Status: Planning
 ## Phase 2 — Dataset export (next)
 
 ```text
-data/history  -> replay ticks through the vendored engines
+data/history  -> replay through the owned engines
               -> candidate rows: event, pinned feature vector, outcome
               -> data/event_datasets/
 ```
@@ -69,8 +70,9 @@ data/history  -> replay ticks through the vendored engines
 | Item | Acceptance |
 |---|---|
 | Candidate row format | one row per evaluated event, feature schema recorded per row |
-| Blitz label | outcome at the wall-clock minute boundary, with `draw` and `excluded` explicit |
-| Export command | `python -m tools signal export` writes a columnar frame |
+| Blitz label | outcome at `entry + duration` (the broker sets `created + expiration_size`), with `draw` and `excluded` explicit |
+| Baseline report | `python -m tools signal report` prints the bars-only cycle rule baseline and its Wilson interval |
+| Export command | `python -m tools signal export` writes a columnar frame (next) |
 | Parity | exported rows reconcile with the candidate ledger |
 
 ---
@@ -80,24 +82,29 @@ data/history  -> replay ticks through the vendored engines
 | Item | Acceptance |
 |---|---|
 | Purged walk-forward harness | split reproducible from the manifest |
-| `iq-artifact-v1` | manifest pins feature schema, label version, vendored commit, split, calibration |
+| `iq-artifact-v1` | manifest pins feature schema, engine source, label version, split, calibration |
 | Model fit | one binary event filter, not a horizon router |
 | Evaluation | held-out win rate against `1/(1+payout)`, reliability table |
-| Loader | the artifact loads through the vendored trained-mode path |
+| Loader | the artifact loads through the owned trained-mode path |
 
-**Open investigation before coding:** read `pocket_core/signal/event_driven/package_inference.py` and the existing `metadata.json` to enumerate exactly what the trained-mode loader requires. IQ artifacts are emitted in that shape — adapting to a contract is reuse, not a rewrite.
+**Open investigation before coding:** read `engines/signal/event_driven/package_inference.py` and `engines/signal/cycle_driven/package_inference.py` to enumerate exactly what each trained-mode loader requires. IQ artifacts are emitted in that shape.
 
 ---
 
-## Phase 4 — Paper returns (on hold)
+## Phase 4 — Demo execution (done) and paper returns
 
-Re-enable `runner.py paper` on an IQ artifact only.
+`runner.py paper` runs `settings.mode`: `paper` locally, `demo` through the
+broker. The demo lane places at most one Blitz order per signal and settles from
+`position-changed`.
 
 | Item | Acceptance |
 |---|---|
-| Artifact loads | `runner.py check` passes on the IQ artifact |
-| Blitz expiry | settlement uses the minute boundary, not `entry + 60` |
-| Parity | paper-vs-broker disagreement measured once a broker path exists |
+| Demo order | signal → intent journal → confirmed `option` → settlement |
+| One open trade | an open position is adopted and blocks new orders |
+| Payout floor | a live quote below `execution.min_payout` refuses to start or send |
+| Shutdown | Ctrl+C waits for the open broker trade; `unresolved_broker` otherwise |
+| Report | `report.json`/`.md`/`.html` and broker-journal reconciliation |
+| Paper returns | re-enable on an IQ artifact only |
 
 ---
 
@@ -111,7 +118,8 @@ Re-enable `runner.py paper` on an IQ artifact only.
 | History client | `data/history` rows with `broker_seed` provenance |
 | Assets and quotes | payout and round boundary available |
 | Blitz demo buy | at-most-once, journal-before-send, caps |
-| Parity report | paper-vs-broker disagreement measured |
+| Position identity | `Position.option_id` parsed from `external_id` or the nested raw event |
+| Parity report | paper-vs-broker disagreement measured over many demo sessions |
 
 See [IQ Option API](../system/19_IQ_OPTION_API.md).
 
@@ -121,8 +129,7 @@ See [IQ Option API](../system/19_IQ_OPTION_API.md).
 
 | Item | Reason |
 |---|---|
-| Manual-mode calibration bridge | Trained mode only |
-| IQ-owned contracts / engine reimplementation | Concepts are reused, not rewritten |
+| IQ-owned contracts / engine reimplementation | Was cancelled on 2026-12-12; superseded 2026-12-14 by the absorption, which made the engines IQ-owned |
 | Parallel stage engine ownership | Would rebuild the donor |
 | Importing new donor artifacts | IQ trains its own |
 
@@ -130,8 +137,7 @@ See [IQ Option API](../system/19_IQ_OPTION_API.md).
 
 ## Guardrails
 
-- `pocket_core/` is read-only.
-- One process owns receiver port `8765` at a time.
+- One process owns the bridge port `8766` at a time.
 - No broker order path before demo caps, kill switch, and journal-before-send.
 - A `Current` doc never references removed code.
 - Historical ticks cannot be backfilled; collection is the bottleneck.
@@ -148,4 +154,4 @@ See [IQ Option API](../system/19_IQ_OPTION_API.md).
 
 ---
 
-*Last updated: 2026-12-12*
+*Last updated: 2026-12-14*

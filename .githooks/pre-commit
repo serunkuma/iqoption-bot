@@ -7,9 +7,8 @@
 # Bypass once with:
 #   git commit --no-verify
 #
-# Runs tools/check_docs.py directly rather than runner.py docs-check, so the
-# hook needs only the standard library and still works when LightGBM or the
-# rest of the venv is broken.
+# Runs tools/check_docs.py directly, so the hook needs only the standard
+# library and still works when LightGBM or the rest of the venv is broken.
 #
 # Set IQBOT_PRECOMMIT_TESTS=1 to also run the unit test suite.
 

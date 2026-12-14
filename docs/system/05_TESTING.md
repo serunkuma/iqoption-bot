@@ -23,13 +23,20 @@ No test touches the network, a browser, or an account.
 | `test_docs.py` | Status labels, link resolution, index reachability, stale-reference lint |
 | `test_hooks.py` | Hook installer behaviour |
 | `test_settings.py` | Settings parsing, validation, failure modes |
-| `test_receiver.py` | Envelope validation, `received_at`, buffering, sink dispatch |
+| `test_ticks.py` | Bridge frame parsing, per-asset subscriptions, stale guard |
 | `test_tick_normalization.py` | Price/time/id rejection reasons, `TickData` mapping |
 | `test_feed.py` | Bounded queue, drop accounting, rejection counters |
-| `test_event_runtime.py` | Warmup flags, calibration wiring, candidate ledger |
+| `test_event_runtime.py` | Event warmup flags, calibration wiring, candidate ledger |
+| `test_cycle_driven.py` | Cycle calibration, streak, cycle shape, C8 and bar triggers |
+| `test_cycle_dataset.py` | Bars-only samples, one-minute grid, flat-is-a-loss |
+| `test_signal_lane.py` | Engine selection, payout-floor refusal, manual/rule modes |
+| `test_signal_runtime_cycle.py` | Cycle lane end to end through `SignalRuntime` |
+| `test_execution_blitz.py` | Demo order placement, guard refusals, adoption, shutdown wait |
+| `test_full_flow.py` | Ticks to signal to demo order to broker settlement |
+| `test_runner_demo.py` | Runner-level demo lane: order, settlement, counters, report |
+| `test_report.py` | Summary, rendering, and broker reconciliation issues |
 | `test_paper_execution.py` | Open/hold/settle, draw handling, late estimates, unresolved |
 | `test_storage.py` | Run store, journals, candidate ledger paths |
-| `test_sync_pocket.py` | Pinned hashes, import rewrite, idempotency, conflict handling |
 | `test_dataset.py` | CSV parts, header, rotation, atomic rename, dedupe, status, manifest |
 | `test_tools_cli.py` | Hub dispatch, usage, unknown command, `history_data status`, active-id resolution |
 
@@ -44,7 +51,7 @@ Historical modules that described the removed `engine/` package were deleted on 
 - No integration test against a live broker socket.
 - No fixture-driven test of the history protocol (arrives with the probe).
 - No test of broker order placement (arrives with the demo path, against a fake transport).
-- No long-running soak test of the receiver or the recorder.
+- No long-running soak test of the bridge or the recorder.
 
 ---
 

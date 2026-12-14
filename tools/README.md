@@ -317,9 +317,64 @@ settlement. `--names` lists frame counts, `--grep TEXT` searches any payload,
 
 Safety: demo balance only (type 4), one open position, stake cap, intent journaled and fsynced before send, no retry of a buy, stale price refused, kill switch at `data/trade/KILL`.
 
-`history_data` and `trade` both use port `8766` — run one at a time.
+`history_data`, `trade`, `signal` (when it needs settings), and `runner.py paper` all use the one bridge on port `8766` — run one at a time.
 
 See [IQ Option API](../docs/system/19_IQ_OPTION_API.md) and the [package reference](../iqoption_api/README.md).
+
+---
+
+## signal
+
+Bars-only signal research. It reads stored candles, needs no browser and no
+artifact, and applies the same rule the runtime uses.
+
+```powershell
+# cycle rule baseline with Wilson interval, EV, and per-day sessions
+.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.85
+
+# machine-readable
+.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --json
+```
+
+| Flag | Meaning |
+|---|---|
+| `--asset` | broker asset name, resolved to the history folder |
+| `--size` | candle size in seconds (default 60) |
+| `--payout` | payout used for break-even and EV (default 0.85) |
+| `--limit-segments` | use only the most recent N segments |
+| `--json` | print the report as JSON |
+
+Settlement is the `entry + 60s` candle close, a proxy — not a tick observation.
+A rule report is a baseline, not evidence of an edge. See
+[Signal Engines](../docs/system/21_SIGNAL_ENGINES.md).
+
+---
+
+## report
+
+Render a run from its journals and reconcile it with the broker order journal.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools report --run latest
+.\.venv\Scripts\python.exe -m tools report --run latest --json
+.\.venv\Scripts\python.exe -m tools report --run latest --write
+.\.venv\Scripts\python.exe -m tools report --list
+```
+
+| Flag | Meaning |
+|---|---|
+| `--run` | run id, or `latest` (default) |
+| `--list` | list runs with mode, trades, win rate, net |
+| `--json` | print the report as JSON |
+| `--html` | print the static HTML report |
+| `--write` | write `report.json`, `report.md`, `report.html` into the run directory |
+| `--broker-journal` | override `data/trade/orders.jsonl` |
+
+The report reads `run.json`, `events.jsonl`, `signals.jsonl`, `trades.jsonl`,
+and the broker journal. It never re-simulates a trade and never invents an
+outcome. Reconciliation issues are `missing_option_id`, `missing_confirmation`,
+`missing_settlement`, `outcome_mismatch`, and `profit_mismatch`.
+See [Logging and Reporting](../docs/system/22_LOGGING_AND_REPORTING.md).
 
 ---
 

@@ -2,7 +2,7 @@
 
 Status: Historical
 
-> **Superseded 2026-12-12.** This describes the removed `amt-v4` / `core16-v2` feature stack. IQ now uses the vendored event feature schema and pins its version; see [Model Inputs](09_MODEL_INPUTS.md) and [IQ Model Ownership](../system/20_IQ_MODEL_OWNERSHIP.md). Kept as a record.
+> **Superseded 2026-12-12.** This describes the removed `amt-v4` / `core16-v2` feature stack. IQ now uses the event feature schema and pins its version; see [Model Inputs](09_MODEL_INPUTS.md) and [IQ Model Ownership](../system/20_IQ_MODEL_OWNERSHIP.md). Kept as a record.
 
 > This document defines the exact AMT feature families and formulas. `engine/features.py` implements `amt-v4`: one row per validated candle-close snapshot, with a 16-feature `core16-v2` model vector and the remaining columns kept as diagnostics. Every feature is computable causally from completed candles.
 

@@ -1,0 +1,23 @@
+{
+  "mode": "rule",
+  "expiry_seconds": 60,
+  "signal_valid_for_seconds": 8,
+  "payout_floor": 0.87,
+  "min_probability": 0.5208,
+  "rule_probability": 0.55,
+  "streak": {
+    "min_length": 3,
+    "max_length": 7,
+    "body_threshold": 0.5,
+    "require_close_beyond": true
+  },
+  "cycle": {
+    "window": 7
+  },
+  "trigger": {
+    "offset_seconds": 15,
+    "hold_seconds": 5,
+    "probe_epsilon_atr": 0.05
+  },
+  "model_path": null
+}

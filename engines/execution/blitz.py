@@ -1,0 +1,548 @@
+"""Demo Blitz execution through the IQ Option bridge.
+
+The engine turns one admitted ``Signal`` into at most one broker order, then
+settles it from the broker's ``position-changed`` event. It never retries a
+``buy`` frame, never trades outside the demo balance, and blocks new orders
+while a position is open or adopted.
+
+The tick loop keeps running: settlement arrives on a background task and is
+handed back through ``on_tick`` so the runner stays tick-driven.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections import deque
+from typing import Any, Callable, Deque, Mapping, Optional
+
+from engines.contracts import RuntimeState, Signal
+from engines.execution.guard import ExecutionGuard, ExecutionGuardConfig
+from engines.execution.models import Settlement, TradeRecord
+from iqoption_api import (
+    CapExceeded,
+    IQClient,
+    IQOptionError,
+    KillSwitch,
+    NotConnected,
+    NotDemo,
+    PayoutBelowFloor,
+    Rejected,
+    Timeout,
+)
+from iqoption_api.models import Order
+from settings import Settings
+
+LOGGER = logging.getLogger("iqoption_bot.execution")
+
+MIN_BLITZ_EXPIRATION = 30
+
+
+class PositionUnmanaged(IQOptionError):
+    """A live position exists but its broker option id could not be resolved."""
+
+
+class BlitzExecutionEngine:
+    def __init__(
+        self,
+        settings: Settings,
+        client: IQClient,
+        state: RuntimeState,
+        *,
+        active_id: int,
+        run_id: str,
+        trade_journal: Optional[Any] = None,
+        event_sink: Optional[Callable[[str, Mapping[str, Any]], None]] = None,
+        min_payout: Optional[int] = None,
+    ) -> None:
+        self.settings = settings
+        self.client = client
+        self.state = state
+        self.active_id = int(active_id)
+        self.run_id = run_id
+        self.journal = trade_journal
+        self._event_sink = event_sink
+        self.execution = settings.execution
+        self.min_payout = int(
+            min_payout if min_payout is not None else settings.execution.min_payout
+        )
+        self._guard = ExecutionGuard(
+            ExecutionGuardConfig(
+                max_open_trades=settings.execution.max_open_trades,
+                demo_only=settings.execution.demo_only,
+                kill_switch_path=settings.execution.kill_switch_path,
+                cooldown_seconds=settings.execution.cooldown_seconds,
+                min_payout_percent=self.min_payout,
+            )
+        )
+        self._active: Optional[TradeRecord] = None
+        self._completed: Deque[Settlement] = deque()
+        self._settle_task: Optional[asyncio.Task] = None
+        self._payout_task: Optional[asyncio.Task] = None
+        self._payout_percent: Optional[int] = None
+        self._balance: Optional[Any] = None
+        self._sequence = 0
+        self.state.active_trade = None
+
+    # -- lifecycle ---------------------------------------------------------
+
+    async def start(self) -> None:
+        await self.client.sync_time()
+        self._balance = await self.client.balance(demo=True)
+        if not self._balance.is_demo and self.execution.demo_only:
+            raise NotDemo(
+                f"balance {self._balance.id} is not a demo balance; refusing to trade"
+            )
+        payout = await self.client.payout(self.active_id)
+        if payout is None:
+            raise IQOptionError(
+                f"the broker quoted no payout for active_id {self.active_id}"
+            )
+        if int(payout) < int(self.min_payout):
+            raise PayoutBelowFloor(
+                f"quoted payout {int(payout)}% is below the floor "
+                f"{int(self.min_payout)}%; refusing to start"
+            )
+        self._set_payout(payout)
+        self._event(
+            "broker_ready",
+            balance=self._balance.amount,
+            balance_id=self._balance.id,
+            payout=payout,
+        )
+        await self._adopt_open_position()
+        self._payout_task = asyncio.create_task(self._refresh_payout())
+
+    async def _adopt_open_position(self) -> None:
+        positions = [
+            position
+            for position in await self.client.positions(timeout=3.0)
+            if position.active_id == self.active_id
+        ]
+        if not positions:
+            return
+        position = positions[0]
+        if position.option_id is None:
+            self._halt("position_unmanaged")
+            self._event(
+                "position_unmanaged",
+                position_id=position.id,
+                direction=position.direction,
+                detail="open position has no resolvable option id; no new orders",
+            )
+            raise PositionUnmanaged(
+                "an open position exists but its option id could not be resolved; "
+                "settle it with `tools trade positions` before starting the lane"
+            )
+        now = time.time()
+        duration = (
+            float(position.expires_in)
+            if position.expires_in is not None
+            else 60.0
+        )
+        self._sequence += 1
+        trade = TradeRecord(
+            trade_id=f"{self.run_id}-demo-adopted-{position.option_id}",
+            mode="demo",
+            asset=self.settings.asset.symbol,
+            direction=str(position.direction).upper(),
+            signal_entry_price=float(position.open_price),
+            entry_price=float(position.open_price),
+            entry_time=now,
+            expiry_time=now + duration,
+            stake=float(self.execution.stake),
+            payout=float(self.state.payout_rate or 0.0),
+            status="adopted",
+            settlement_source="broker",
+            broker_option_id=int(position.option_id),
+            broker_created=int(now),
+            broker_expiry=int(now + duration),
+            payout_percent=self._payout_percent,
+            signal_context={"adopted": True, "position_id": position.id},
+        )
+        self._active = trade
+        self.state.active_trade = trade.to_row()
+        self._write(trade, event="adopted")
+        self._event(
+            "position_adopted",
+            option_id=position.option_id,
+            direction=trade.direction,
+            expiry=trade.expiry_time,
+        )
+        self._settle_task = asyncio.create_task(
+            self._settle(trade, timeout=duration + float(self.execution.settlement_timeout_seconds))
+        )
+
+    async def _refresh_payout(self) -> None:
+        interval = float(self.execution.payout_refresh_seconds)
+        if interval <= 0:
+            return
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                payout = await self.client.payout(self.active_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.exception("payout refresh failed")
+                continue
+            if payout is not None:
+                self._set_payout(payout)
+
+    def _set_payout(self, payout: int) -> None:
+        self._payout_percent = int(payout)
+        self.state.payout_rate = float(payout) / 100.0
+
+    # -- signal / settlement ----------------------------------------------
+
+    async def on_signal(
+        self,
+        signal: Signal,
+        tick_time: float,
+        price: float,
+    ) -> Optional[TradeRecord]:
+        if self._active is not None:
+            self._event("order_skipped", reason="open_trade")
+            return None
+        if self._guard.halted:
+            self._event("order_skipped", reason=f"halted:{self._guard.halt_reason}")
+            return None
+        expires_at = float(signal.signal_expires_at or 0.0)
+        if expires_at > 0 and float(tick_time) > expires_at:
+            self._event("order_skipped", reason="signal_expired")
+            return None
+        duration = int(signal.duration_seconds or 0)
+        if duration < MIN_BLITZ_EXPIRATION:
+            self._event(
+                "order_skipped",
+                reason="duration_below_floor",
+                duration=duration,
+                floor=MIN_BLITZ_EXPIRATION,
+            )
+            return None
+
+        payout_percent = self._payout_percent
+        if payout_percent is None:
+            payout_percent = await self.client.payout(self.active_id)
+            if payout_percent is not None:
+                self._set_payout(payout_percent)
+        decision = self._guard.check(
+            now=float(tick_time),
+            stake=float(self.execution.stake),
+            payout_percent=payout_percent,
+            has_open_trade=self._active is not None,
+            balance=self._balance.amount if self._balance is not None else None,
+            demo=bool(self._balance is not None and self._balance.is_demo),
+        )
+        if not decision.allowed:
+            self._event("order_skipped", reason=decision.reason)
+            if decision.reason in ("kill_switch", "not_demo"):
+                self._halt(decision.reason)
+            return None
+
+        direction = str(signal.direction).upper()
+        if direction not in ("CALL", "PUT"):
+            self._event("order_skipped", reason="invalid_direction")
+            return None
+        self._event(
+            "order_intent",
+            direction=direction,
+            stake=float(self.execution.stake),
+            payout=payout_percent,
+            duration=duration,
+            signal_entry=float(signal.entry_price),
+        )
+
+        try:
+            order = await self.client.buy(
+                active_id=self.active_id,
+                direction=direction.lower(),
+                stake=float(self.execution.stake),
+                expiration_size=duration,
+                payout=payout_percent,
+                demo=True,
+                min_payout=int(self.min_payout),
+            )
+        except (PayoutBelowFloor, Rejected, CapExceeded, KillSwitch) as exc:
+            self._event("order_rejected", reason=type(exc).__name__, detail=str(exc))
+            if isinstance(exc, KillSwitch):
+                self._halt("kill_switch")
+            return None
+        except (Timeout, NotConnected) as exc:
+            # The order may or may not be live. Never resend; stop the lane.
+            self._event("order_unconfirmed", reason=type(exc).__name__, detail=str(exc))
+            self._halt(type(exc).__name__.lower())
+            return None
+        except IQOptionError as exc:
+            self._event("order_rejected", reason=type(exc).__name__, detail=str(exc))
+            return None
+
+        self._sequence += 1
+        trade = TradeRecord(
+            trade_id=f"{self.run_id}-demo-{order.option_id}",
+            mode="demo",
+            asset=signal.asset,
+            direction=direction,
+            signal_entry_price=float(signal.entry_price),
+            entry_price=float(order.open_price),
+            entry_time=float(tick_time),
+            expiry_time=float(order.expiry),
+            stake=float(order.stake),
+            payout=float(payout_percent) / 100.0,
+            status="open",
+            settlement_source="broker",
+            broker_request_id=order.request_id,
+            broker_option_id=int(order.option_id),
+            broker_created=int(order.created),
+            broker_expiry=int(order.expiry),
+            payout_percent=int(payout_percent),
+            raw=dict(order.raw),
+            signal_context=_signal_context(signal, duration),
+        )
+        self._active = trade
+        self.state.active_trade = trade.to_row()
+        self._write(trade, event="open")
+        self._event(
+            "order_confirmed",
+            option_id=trade.broker_option_id,
+            request_id=trade.broker_request_id,
+            direction=trade.direction,
+            fill=trade.entry_price,
+            expiry=trade.broker_expiry,
+            payout=trade.payout_percent,
+        )
+        self._settle_task = asyncio.create_task(self._settle(trade))
+        return trade
+
+    async def _settle(self, trade: TradeRecord, *, timeout: Optional[float] = None) -> None:
+        option_id = trade.broker_option_id
+        if option_id is None:
+            self._finish_unresolved(trade, "missing_option_id")
+            return
+        if timeout is None:
+            if trade.broker_expiry is not None and trade.broker_created is not None:
+                contract = max(1.0, float(trade.broker_expiry - trade.broker_created))
+            else:
+                contract = max(1.0, float(trade.expiry_time) - float(trade.entry_time))
+            timeout = contract + float(self.execution.settlement_timeout_seconds)
+        try:
+            settlement = await self.client.wait_settlement(
+                option_id, timeout=float(timeout)
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGGER.exception("broker settlement failed")
+            self._event("settlement_error", option_id=option_id, detail=str(exc))
+            self._halt("settlement_error")
+            self._finish_unresolved(trade, "settlement_error")
+            return
+        if settlement is None:
+            self._event("settlement_timeout", option_id=option_id)
+            self._halt("settlement_timeout")
+            self._finish_unresolved(trade, "broker_settlement_timeout")
+            return
+
+        result = str(settlement.result).lower()
+        if result == "win":
+            outcome = "win"
+        elif result in ("loose", "lose", "lost"):
+            outcome = "loss"
+        elif result in ("draw", "equal", "tie"):
+            outcome = "draw"
+        else:
+            outcome = "unknown"
+
+        now = time.time()
+        trade.exit_price = settlement.expiration_value
+        trade.settlement_time = now
+        trade.outcome = outcome
+        trade.profit = float(settlement.net)
+        trade.status = "settled" if outcome != "unknown" else "settled_unknown"
+        trade.settlement_source = "broker"
+        trade.raw = dict(settlement.raw)
+        self._write(trade, event="settlement")
+        self._event(
+            "settlement",
+            option_id=option_id,
+            outcome=outcome,
+            profit=trade.profit,
+            exit_price=trade.exit_price,
+        )
+        self._guard.on_settlement(trade.profit or 0.0, at=now)
+        self._active = None
+        self.state.active_trade = None
+        self.state.martingale_level = 1
+        self._completed.append(
+            Settlement(settled=True, trade=trade, reason="broker")
+        )
+
+    def _finish_unresolved(self, trade: TradeRecord, reason: str) -> None:
+        if trade.status == "unresolved_broker":
+            return
+        trade.status = "unresolved_broker"
+        trade.settlement_source = "unresolved_broker"
+        trade.settlement_time = time.time()
+        self._write(trade, event="unresolved")
+        self._event(
+            "settlement_unresolved",
+            option_id=trade.broker_option_id,
+            reason=reason,
+            status=trade.status,
+        )
+        self._active = None
+        self.state.active_trade = None
+        self._completed.append(
+            Settlement(settled=False, trade=trade, reason=reason)
+        )
+
+    async def on_tick(
+        self, tick_time: float, price: float
+    ) -> Optional[Settlement]:
+        if self._completed:
+            return self._completed.popleft()
+        return None
+
+    async def close(
+        self, tick_time: Optional[float] = None
+    ) -> Optional[Settlement]:
+        if self._payout_task is not None:
+            self._payout_task.cancel()
+            try:
+                await self._payout_task
+            except (asyncio.CancelledError, Exception):
+                pass
+            self._payout_task = None
+
+        if self._completed:
+            return self._completed.popleft()
+
+        trade = self._active
+        if trade is None:
+            await self._drain_settle_task()
+            return None
+
+        # Block until the broker settles, bounded by the contract plus grace.
+        now = time.time()
+        try:
+            broker_now = float(self.client.server_now())
+        except Exception:
+            broker_now = now
+        remaining = max(
+            0.0,
+            float(trade.expiry_time) - broker_now
+            + float(self.execution.shutdown_settle_seconds),
+        )
+        self._event(
+            "shutdown_wait",
+            option_id=trade.broker_option_id,
+            remaining=remaining,
+        )
+        if self._settle_task is not None and not self._settle_task.done():
+            try:
+                await asyncio.wait_for(
+                    asyncio.shield(self._settle_task), timeout=remaining
+                )
+            except asyncio.TimeoutError:
+                self._event(
+                    "shutdown_unresolved",
+                    option_id=trade.broker_option_id,
+                )
+                self._settle_task.cancel()
+                self._finish_unresolved(trade, "shutdown_timeout")
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.exception("settlement wait failed during shutdown")
+                self._finish_unresolved(trade, "shutdown_settlement_error")
+        elif self._settle_task is not None and self._settle_task.done():
+            try:
+                self._settle_task.result()
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                LOGGER.exception("settlement task failed")
+
+        if self._completed:
+            return self._completed.popleft()
+        if self._active is not None:
+            self._finish_unresolved(self._active, "shutdown_unresolved")
+            return self._completed.popleft() if self._completed else None
+        return None
+
+    async def _drain_settle_task(self) -> None:
+        if self._settle_task is None or self._settle_task.done():
+            return
+        try:
+            await asyncio.wait_for(asyncio.shield(self._settle_task), timeout=1.0)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            pass
+
+    # -- helpers -----------------------------------------------------------
+
+    @property
+    def active_trade(self) -> Optional[TradeRecord]:
+        return self._active
+
+    @property
+    def payout_percent(self) -> Optional[int]:
+        return self._payout_percent
+
+    @property
+    def balance_amount(self) -> Optional[float]:
+        return self._balance.amount if self._balance is not None else None
+
+    @property
+    def guard(self) -> ExecutionGuard:
+        return self._guard
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "payout_percent": self._payout_percent,
+            "balance": self.balance_amount,
+            "open_trade": self._active is not None,
+            "guard": self._guard.to_dict(),
+        }
+
+    def _halt(self, reason: str) -> None:
+        self._guard.halt(reason)
+        self.state.trading_halted = True
+        self.state.halt_reason = reason
+        self._event("halt", reason=reason)
+
+    def _write(self, trade: TradeRecord, *, event: str) -> None:
+        if self.journal is None:
+            return
+        row = trade.to_row()
+        row["event"] = event
+        self.journal.write(row)
+
+    def _event(self, kind: str, **fields: Any) -> None:
+        if self._event_sink is None:
+            return
+        try:
+            self._event_sink(kind, fields)
+        except Exception:
+            LOGGER.exception("execution event sink failed")
+
+
+def _signal_context(signal: Signal, duration: int) -> dict[str, Any]:
+    return {
+        "signal_timestamp": float(signal.timestamp),
+        "signal_expires_at": float(signal.signal_expires_at or 0.0),
+        "duration_seconds": duration,
+        "setup_type": signal.setup_type,
+        "trigger_context": signal.trigger_context,
+        "trade_type": signal.trade_type,
+        "confidence": float(signal.confidence),
+        "probability": float(signal.probability),
+        "risk_score": float(signal.risk_score),
+        "risk_adjusted_edge": float(signal.risk_adjusted_edge),
+        "confidence_is_calibrated_probability": bool(
+            signal.confidence_is_calibrated_probability
+        ),
+    }
+
+
+__all__ = ["BlitzExecutionEngine", "PositionUnmanaged"]

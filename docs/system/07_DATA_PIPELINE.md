@@ -11,16 +11,17 @@ Status: Current
 ```text
 IQ Option page
   -> extension (inject.js observes, content.js forwards)
-  -> components/receiver.py        validate, stamp received_at, buffer, sink
+  -> iqoption_api/transport.py     one bridge: envelope, direction, 20k frame memory
+  -> iqoption_api/ticks.py         per-asset subscription, received_at, stale guard
   -> engines/market/ticks.py       payload -> TickData, or a rejection reason
-  -> engines/market/feed.py        bounded queue
+  -> engines/market/feed.py        BridgeFeed: configured asset -> normalized ticks
   -> engines/signal/runtime.py     Data Engine -> snapshot -> trigger
   -> engines/execution/paper.py    settle due trade, open at most one
   -> storage/journals.py           signals.jsonl, trades.jsonl, ticks.jsonl
   -> telemetry/status.py           heartbeat + event lines
 ```
 
-Rejection reasons are counted, not raised: `active_id_not_configured`, `other_active_id`, `invalid_price`, `missing_received_at`, `invalid_received_at`.
+Rejection reasons are counted, not raised: `asset_mismatch`, `asset_unresolved`, `other_active_id`, `invalid_price`, `missing_received_at`, `invalid_received_at`. The subscription filters by `active_id` first, so the latter are a second guard.
 
 ---
 
@@ -81,8 +82,8 @@ Every row carries provenance: `broker_seed` for bars, `candle_derived` for recon
 | `data/runs/{run_id}/signals.jsonl` | candidate signals | run |
 | `data/runs/{run_id}/trades.jsonl` | open/settle events | run |
 | `data/runs/{run_id}/ticks.jsonl` | per-tick journal | run |
-| `data/event_ledger/paper/{run_id}/` | vendored candidate ledger | run |
-| `data/event_memory/paper/{asset}/chains.jsonl` | vendored chain memory | asset |
+| `data/event_ledger/{mode}/{run_id}/` | candidate ledger (`paper` or `demo`) | run |
+| `data/event_memory/{mode}/{asset}/chains.jsonl` | chain memory | asset |
 | `data/capture/{session}/frames.jsonl` | raw browser frames | session |
 | `data/history/assets/{asset}/candles-{size}s.csv` | broker bars | asset (runnable) |
 | `data/history/assets/{asset}/derived-ticks.csv` | reconstructed ticks | asset (runnable) |

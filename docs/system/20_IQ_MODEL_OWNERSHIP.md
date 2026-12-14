@@ -10,7 +10,7 @@ Status: Planning
 
 Pocket Auto v3 trained on a different broker's data. IQ's tick stream has different cadence, different gaps, and a synthetic OTC instrument. A model trained elsewhere would be a model for a different market.
 
-So IQ owns the lifecycle it needs: **labels, splits, calibration, artifacts, and promotion.** Feature construction is a concept IQ reuses from the vendored engine; it is pinned by version, never reimplemented.
+So IQ owns the lifecycle it needs: **features, labels, splits, calibration, artifacts, and promotion.** The Data Engine and both signal engines were absorbed once from the donor and are ordinary IQ-owned code under `engines/`; see [Donor Absorption Record](../reference/DONOR_ABSORPTION.md).
 
 ---
 
@@ -18,32 +18,32 @@ So IQ owns the lifecycle it needs: **labels, splits, calibration, artifacts, and
 
 | Item | Version identifier | Notes |
 |---|---|---|
-| Feature extraction | pinned vendored `feature_schema` version | via a read-only adapter into `pocket_core` |
-| Label definition | `iq-labels-v1` | event outcome at Blitz expiry |
+| Feature extraction | `feature_schema` (owned) | `engines/data/` and `engines/signal/` |
+| Label definition | `iq-labels-v1` | outcome at Blitz expiry |
 | Split policy | recorded in manifest | purged walk-forward, embargo |
 | Calibration | recorded in manifest | isotonic or Platt |
 | Artifact format | `iq-artifact-v1` | joblib + JSON manifest |
 | Promotion gate | [Model Validation](09_MODEL_VALIDATION.md) | paper → demo |
 
-IQ does **not** own the vendored engine. Feature construction stays in `pocket_core/`, which is read-only; IQ calls it and pins its version.
+The absorbed engines are editable. A change to a feature builder or a decision rule is a repository change under review, not an external sync.
 
 ---
 
 ## The Anti-Skew Contract
 
-> An artifact manifest pins the vendored engine commit **and** the feature-schema version. If either changes, the artifact is invalid and the lane fails closed.
+> An artifact manifest pins the `feature_schema` version **and** the engine source it was trained against. If either changes, the artifact is invalid and the lane fails closed.
 
 This is the single most important rule here. A feature change that silently ships with an old model produces confident nonsense.
 
 ```json
 {
   "format": "iq-artifact-v1",
-  "asset": "BTCUSD_otc",
+  "asset": "BCHUSD_otc",
+  "engine": "cycle_driven",
   "label_version": "iq-labels-v1",
-  "feature_schema": "5.0.0",
-  "filter_schema": "1.0.0",
-  "vendored_engine_commit": "<sha>",
-  "trained_at": "2026-12-12T00:00:00Z",
+  "feature_schema": "2.0.0",
+  "engine_source": "absorbed:2026-12-14",
+  "trained_at": "2026-12-14T00:00:00Z",
   "data_window": {"start": "...", "end": "..."},
   "rows": 0,
   "split": {"policy": "purged_walk_forward", "purge_seconds": 180, "embargo_seconds": 0},
@@ -53,15 +53,17 @@ This is the single most important rule here. A feature change that silently ship
 }
 ```
 
+`engine_source` names the absorption record and date, not a live sync pin. The feature schema remains the hard gate.
+
 ---
 
 ## What the Model Predicts
 
-Blitz removes horizon selection: every round is the next minute boundary. So the model is a **binary event filter**, not a direction or horizon router.
+Blitz removes horizon selection: every round is a one-minute contract. So a model is a **binary event filter**, not a direction or horizon router.
 
 > Given this candidate event and its context, will a one-minute CALL/PUT at this payout win? Take it or skip it.
 
-This maps onto the vendored engine's existing outputs: `CandidateLedger` rows, `GhostTrade`, and the chain memory counters. The chain memory is the online baseline to beat.
+Both lanes expose the same contract. The event engine emits a `CandidateLedger` row per evaluated event; the cycle engine emits one row per streak/cycle candidate. In rule mode the decision rule decides; in trained mode a frozen package supplies the probability.
 
 ---
 
@@ -69,12 +71,14 @@ This maps onto the vendored engine's existing outputs: `CandidateLedger` rows, `
 
 | Source | Role |
 |---|---|
-| Live ticks (receiver) | **training corpus** |
-| Broker history (`broker_seed`) | context, backfill, chart verification, entry-timing checks |
+| Live ticks (bridge subscription) | **training corpus** |
+| Broker history (`broker_seed`) | context, backfill, chart verification, bar-close evaluation |
 
-A model that uses tick-profile features must be trained on ticks. Training on broker candles would either drop those features or force a degraded vector at inference. Since tick ingress is this repository's unique capability, discarding it defeats the purpose.
+A model that uses tick-profile features must be trained on ticks. Training on broker candles would either drop those features or force a degraded vector at inference.
 
 **Historical ticks cannot be backfilled.** Collection is the bottleneck; see the [Dataset Store](../data/11_DATASET_STORE.md).
+
+The cycle engine has a bars-only mode: 7-candle cycle and streak features need no ticks, and entry is at the next candle open. It is an evaluation mode, not the donor's measured-entry contract. See [Signal Engines](21_SIGNAL_ENGINES.md).
 
 ---
 
@@ -84,7 +88,7 @@ A model that uses tick-profile features must be trained on ticks. Training on br
 2. Purged walk-forward: `purge_seconds` ≥ the expiry window; embargo optional.
 3. Fit calibration on a slice disjoint from evaluation.
 4. Record every parameter and the schema pins in the manifest.
-5. Write the artifact under `data/signal_models/{asset}/{version}/`.
+5. Write the artifact under `data/signal_models/{asset}/{engine}/{version}/`.
 6. Evaluate on the held-out slice only.
 
 ---
@@ -105,8 +109,9 @@ No artifact is auto-promoted. A configured runtime path is a deliberate pin.
 
 - **Small n.** One asset, one-minute rounds, event triggers only — tens of rows per day. Purged walk-forward on a small sample is noisy.
 - **OTC synthetic behaviour.** A model may learn the generator rather than a market.
-- **Schema drift.** Any vendored-engine refresh invalidates artifacts; that is intentional.
+- **Schema drift.** Any feature change invalidates artifacts; that is intentional.
 - **Overfitting to a thin sample** is the default failure mode, not an unusual one.
+- **A rule that looks plausible is not evidence.** The cycle rule report is a baseline, not a result.
 
 ---
 
@@ -117,7 +122,8 @@ No artifact is auto-promoted. A configured runtime path is a deliberate pin.
 - [ML Pipeline](08_ML_PIPELINE.md)
 - [Dataset Store](../data/11_DATASET_STORE.md)
 - [Model Inputs](../data/09_MODEL_INPUTS.md)
+- [Signal Engines](21_SIGNAL_ENGINES.md)
 
 ---
 
-*Last updated: 2026-12-12*
+*Last updated: 2026-12-14*

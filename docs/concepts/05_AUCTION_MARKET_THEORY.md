@@ -63,7 +63,7 @@ AMT was developed for auction markets with observable volume and order-book dept
 
 The feed provides:
 
-- Price updates with one timestamp: the receiver's local receipt time.
+- Price updates with one timestamp: the subscription's local receipt time.
 - OHLCV-shaped payload fields.
 - No trusted traded volume.
 - No Level 2 depth.

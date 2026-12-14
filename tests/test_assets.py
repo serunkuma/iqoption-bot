@@ -7,7 +7,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from components.receiver import load_asset_names
 from engines.market.assets import AssetInfo, AssetRegistry, match_score, names_match
 from tools.history_data.catalogue import (
     catalogue_family,
@@ -184,7 +183,7 @@ class SelectionTest(unittest.TestCase):
         self.assertFalse(selection.found)
 
 
-class ReceiverRegistryTest(unittest.TestCase):
+class RegistryFileTest(unittest.TestCase):
     def test_accepts_object_entries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "asset_names.json"
@@ -192,7 +191,7 @@ class ReceiverRegistryTest(unittest.TestCase):
                 json.dumps({"2148": {"name": "BCHUSD-OTC"}, "1": "EURUSD-OTC"}),
                 encoding="utf-8",
             )
-            names = load_asset_names(path)
+            names = AssetRegistry.load(path).id_to_name()
         self.assertEqual("BCHUSD-OTC", names["2148"])
         self.assertEqual("EURUSD-OTC", names["1"])
 
@@ -201,7 +200,7 @@ class ReceiverRegistryTest(unittest.TestCase):
             path = Path(tmp) / "asset_names.json"
             path.write_text(json.dumps({"2148": {"display_name": "x"}}), encoding="utf-8")
             with self.assertRaises(ValueError):
-                load_asset_names(path)
+                AssetRegistry.load(path)
 
 
 if __name__ == "__main__":

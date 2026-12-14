@@ -31,7 +31,7 @@ Status: Current
 - [1-Minute Candle Aggregation](data/03_CANDLE_AGGREGATION.md) — Whole-minute bucketing and forming bars
 - [TPO and Value Area](data/04_TPO_VALUE_AREA.md) — POC/VAH/VAL rules and worked example
 - [Labels, Payouts, and EV](data/06_LABELS_PAYOUTS_AND_EV.md) — Blitz expiry labels, breakeven, payout arithmetic
-- [Model Inputs](data/09_MODEL_INPUTS.md) — The vendored event feature schema and its pin
+- [Model Inputs](data/09_MODEL_INPUTS.md) — The event feature schema and its pin
 - [Broker History](data/10_BROKER_HISTORY.md) - Scrolling the chart, request/response pairing, timeframe trade-offs, validation
 - [Dataset Store](data/11_DATASET_STORE.md) - Canonical candles, derived ticks, provenance, what history cannot support
 - [AMT Feature Specification](data/05_AMT_FEATURE_SPEC.md) — Historical: the removed AMT feature stack
@@ -48,7 +48,7 @@ Status: Current
 - [System Overview](system/01_OVERVIEW.md) — Current architecture and scope
 - [Components](system/02_COMPONENTS.md) — Component map and boundaries
 - [Configuration](system/03_CONFIGURATION.md) — `settings.json` schema and validation
-- [Interfaces](system/04_INTERFACES.md) — Receiver envelope, vendored contracts, the planned API
+- [Interfaces](system/04_INTERFACES.md) — Receiver envelope, IQ contracts, the planned API
 - [Testing Strategy](system/05_TESTING.md) — What the suite covers and what it does not
 - [Security and Safety](system/06_SECURITY.md) — Secrets, live-trading safety, legal notes
 - [Data Pipeline](system/07_DATA_PIPELINE.md) — Tick ingress to dataset
@@ -57,9 +57,10 @@ Status: Current
 - [Limitations and Backlog](system/10_LIMITATIONS_AND_BACKLOG.md) — Gaps and prioritised improvements
 - [Runtime and Entry Point](system/11_RUNTIME_AND_ENTRYPOINT.md) — Real commands and wiring
 - [Event Model Artifact](system/12_MODEL_SUITE.md) — Planned: one event model, manifest, schema pin
-- [Execution and Resolution](system/14_EXECUTION_AND_RESOLUTION.md) — Paper broker now, Blitz broker settlement next
-- [Vendored Engine Sync](system/17_POCKET_CORE_SYNC.md) — Pinned snapshot, allowlist, conflict policy, sync commands
+- [Execution and Resolution](system/14_EXECUTION_AND_RESOLUTION.md) — Paper local settlement and demo Blitz broker execution
 - [Paper Runtime and Engines](system/18_PAPER_RUNTIME_AND_ENGINES.md) — Paper lane end to end: warmup, settlement, storage
+- [Signal Engines](system/21_SIGNAL_ENGINES.md) — The event and cycle engines, the lane switch, and the bars-only report
+- [Logging and Reporting](system/22_LOGGING_AND_REPORTING.md) — Run events, run log, JSON/Markdown/HTML report, broker reconciliation
 - [IQ Option API](system/19_IQ_OPTION_API.md) - Blitz order placement through the extension bridge, with the captured frame shape and safety limits
 - [IQ Model Ownership](system/20_IQ_MODEL_OWNERSHIP.md) — Planned: schemas, labels, splits, calibration, manifests
 - [Signal Router](system/13_SIGNAL_ROUTER.md) — Historical: the removed EV router
@@ -87,6 +88,7 @@ Status: Current
 ## Research and Historical
 
 - [Research guide](research/README.md) — Convention for historical notes
+- [Donor Absorption Record](reference/DONOR_ABSORPTION.md) — The one-off absorption of the donor engine code into `engines/`
 - [AMT on OTC — Reality Check](research/AMT_ON_OTC.md) — Why AMT on OTC is a hypothesis and what to test
 - [PoC Validation — 2026-11-18](research/POC_VALIDATION_2026-11-18.md) — What the first live capture proved and did not prove
 - [AMT Reference Implementation Review — 2026-11-18](research/AMT_REFERENCE_IMPLEMENTATION_2026-11-18.md) — Review of an external reference implementation
@@ -136,6 +138,7 @@ A `Current` doc must not reference removed code. The checker enforces this.
 | Dataset layout and provenance | [data/11_DATASET_STORE.md](data/11_DATASET_STORE.md) |
 | The broker API boundary | [system/19_IQ_OPTION_API.md](system/19_IQ_OPTION_API.md) |
 | How a trade resolves | [system/14_EXECUTION_AND_RESOLUTION.md](system/14_EXECUTION_AND_RESOLUTION.md) |
+| Run report and reconciliation | [system/22_LOGGING_AND_REPORTING.md](system/22_LOGGING_AND_REPORTING.md) |
 | Validation gate | [system/09_MODEL_VALIDATION.md](system/09_MODEL_VALIDATION.md) |
 | What to improve first | [system/10_LIMITATIONS_AND_BACKLOG.md](system/10_LIMITATIONS_AND_BACKLOG.md) |
 | Operating the system | [../RUNBOOK.md](../RUNBOOK.md) |

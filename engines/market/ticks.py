@@ -1,4 +1,4 @@
-"""Normalize IQ receiver frames into ``pocket_core`` ticks.
+"""Normalize IQ tick events into ``engines`` ticks.
 
 Identity is the **asset name**. The broker's numeric ``active_id`` is resolved
 through the :class:`AssetRegistry`; a frame whose id does not resolve to the
@@ -11,13 +11,13 @@ import math
 from datetime import datetime
 from typing import Any, Mapping, Optional
 
-from pocket_core.contracts import TickData
+from engines.contracts import TickData
 
 from .assets import AssetRegistry
 
 
 class TickRejected(ValueError):
-    """A receiver frame that cannot become a canonical tick."""
+    """A tick event that cannot become a canonical tick."""
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
@@ -25,7 +25,7 @@ class TickRejected(ValueError):
 
 
 def parse_received_at(value: Any) -> float:
-    """Return epoch seconds from the receiver's ``received_at`` stamp."""
+    """Return epoch seconds from the subscription's ``received_at`` stamp."""
 
     if isinstance(value, bool):
         raise TickRejected("invalid_received_at")

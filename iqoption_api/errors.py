@@ -15,6 +15,10 @@ class NoPrice(IQOptionError):
     """No recent tick price is available for the asset."""
 
 
+class UnresolvedAsset(IQOptionError):
+    """The requested symbol is not in the asset catalogue."""
+
+
 class NoPayout(IQOptionError):
     """The broker did not quote a payout for the asset."""
 
@@ -29,6 +33,10 @@ class NotDemo(IQOptionError):
 
 class Rejected(IQOptionError):
     """The broker declined the order."""
+
+
+class PayoutBelowFloor(IQOptionError):
+    """The quoted payout is below the configured floor; no order was sent."""
 
 
 class Timeout(IQOptionError):

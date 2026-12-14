@@ -40,6 +40,7 @@ class Order:
     expiration_size: int
     payout_percent: Optional[int] = None
     option_type: str = ""
+    request_id: Optional[int] = None
     raw: Mapping[str, Any] = field(default_factory=dict)
 
     def describe(self) -> str:
@@ -104,12 +105,14 @@ class Position:
     pnl: float
     expected_profit: float
     expires_in: Optional[int]
+    option_id: Optional[int] = None
     instrument_type: str = ""
 
     def describe(self) -> str:
         remaining = f"{self.expires_in}s" if self.expires_in is not None else "?"
+        option = f"option={self.option_id}  " if self.option_id is not None else ""
         return (
-            f"{self.id[:12]}  {self.direction}  {self.active_id}  "
+            f"{option}{self.id[:12]}  {self.direction}  {self.active_id}  "
             f"open={self.open_price:g}  now={self.current_price:g}  "
             f"pnl={self.pnl:+g}  expires_in={remaining}"
         )

@@ -21,8 +21,8 @@ There are no environment-variable overrides. `Settings.settings_hash()` produces
 
 | Key | Values | Meaning |
 |---|---|---|
-| `schema_version` | `1` | Settings schema version |
-| `mode` | `paper` | Only `paper` is accepted in this slice |
+| `schema_version` | `3` | Settings schema version |
+| `mode` | `paper` or `demo` | `paper` is local simulation; `demo` places Blitz orders on the demo account. `live` is rejected. |
 
 ---
 
@@ -42,20 +42,23 @@ There are no environment-variable overrides. `Settings.settings_hash()` produces
 
 | Key | Meaning |
 |---|---|
-| `calibration_path` | Event calibration overlay, e.g. `config/event_driven.btcusd.paper.json` |
+| `engine` | `cycle_driven` or `event_driven`; exactly one runs |
+| `calibration_path` | That engine's overlay, e.g. `config/cycle_driven.bch.rule.json` |
 
-The overlay is intentionally small: the vendored default calibration supplies detector bands, weights, expiry, and chain-filter defaults.
+The overlay is intentionally small: the absorbed default calibration supplies detector bands, weights, expiry, and chain-filter defaults. Trained mode resolves a package; rule/manual mode needs none. See [Signal Engines](21_SIGNAL_ENGINES.md).
 
 ---
 
-## `receiver`
+## `bridge`
 
 | Key | Default | Meaning |
 |---|---|---|
-| `host` | `127.0.0.1` | Bind address |
-| `port` | `8765` | WebSocket port |
+| `host` | `127.0.0.1` | Bind address for the extension bridge |
+| `port` | `8766` | WebSocket port; the extension's only endpoint |
 
-Other receiver constants stay in `components/receiver.py`: `HISTORY_LIMIT` (500 raw messages per `active_id`) and `ASSET_NAMES_PATH`.
+The bridge is `iqoption_api/transport.py`. Other constants stay in `iqoption_api/ticks.py`: `STALE_AFTER_SECONDS` (5 s), `DEFAULT_QUEUE` (4096), and `CANDLE_FRAME`.
+
+Only one process can bind the bridge, so the paper lane, `tools trade`, and `tools history_data harvest` are mutually exclusive.
 
 ---
 
@@ -63,13 +66,31 @@ Other receiver constants stay in `components/receiver.py`: `HISTORY_LIMIT` (500 
 
 | Key | Default | Validation |
 |---|---|---|
-| `stake` | `1.0` | Positive |
-| `payout` | `null` | Required for paper mode; positive |
+| `stake` | `1.0` | Positive; fixed |
+| `payout` | `null` | Required for paper mode; positive, below 5.0 |
 | `max_open_trades` | `1` | Must be `1` in this slice |
 | `settlement_grace_seconds` | `5.0` | Non-negative |
-| `cooldown_seconds` | `0.0` | Non-negative |
+| `cooldown_seconds` | `0.0` | Non-negative; blocks a new order after a settlement |
+| `settlement_timeout_seconds` | `180.0` | Positive; broker settlement wait after the contract |
+| `shutdown_settle_seconds` | `180.0` | Positive; extra wait on shutdown |
+| `min_payout` | `85` | Percent, `1..99`; the live quote must meet it in demo |
+| `demo_only` | `true` | Must be `true`; real-money trading is unsupported |
+| `kill_switch_path` | `data/trade/KILL` | Required; presence blocks every demo send |
+| `payout_refresh_seconds` | `30.0` | Non-negative; `0` disables the refresh |
 
-Paper mode fails closed when `payout` is `null`, because profit and breakeven are undefined without it.
+Paper mode fails closed when `payout` is `null`, because profit and breakeven are
+undefined without it. Demo mode ignores `payout` and uses the broker quote; it
+fails closed when the quote is below `min_payout`.
+
+---
+
+## `reporting`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Write `report.json`, `.md`, `.html` at run end |
+| `markdown` | `true` | Write the Markdown report |
+| `html` | `true` | Write the static HTML report |
 
 ---
 
@@ -79,8 +100,8 @@ Paper mode fails closed when `payout` is `null`, because profit and breakeven ar
 |---|---|---|
 | `storage` | `data_root` | `data` | Base for local artifacts |
 | `storage` | `run_root` | `data/runs` | Per-run journals and metadata |
-| `storage` | `ledger_root` | `data/event_ledger` | Vendored candidate ledger |
-| `storage` | `chain_root` | `data/event_memory` | Vendored chain memory |
+| `storage` | `ledger_root` | `data/event_ledger` | candidate ledger |
+| `storage` | `chain_root` | `data/event_memory` | chain memory |
 | `storage` | `model_root` | `data/signal_models` | Imported or trained packages |
 | `storage` | `manifest_root` | `data/models` | Manifests |
 | `storage` | `history_root` | `data/history/assets` | Captured tick CSV and fetched ranges |
@@ -102,7 +123,6 @@ All paths are repository-relative unless absolute. `data/` is gitignored.
 
 | Section | Purpose | Milestone |
 |---|---|---|
-| `broker` | transport, ssid source, order journal path, caps | A2/A6 |
 | `dataset` | store root, flush thresholds | B1 |
 
 The dataset store gets its own root under `data/dataset/`; run journals stay run-scoped.
@@ -112,10 +132,11 @@ The dataset store gets its own root under `data/dataset/`; run journals stay run
 ## Validation Rules
 
 1. Unknown keys and wrong types fail.
-2. `mode` must be `paper`.
-3. `execution.payout` must be present and positive.
-4. `asset.active_id` may be `null`; it is resolved from `asset_names.json`, and ticks are rejected when neither the registry nor an override identifies the instrument.
-5. Paths resolve against the repository root.
+2. `mode` must be `paper` or `demo`; `live` is rejected.
+3. `execution.payout` must be present for paper; demo uses the live quote.
+4. `execution.demo_only` must be `true`; `min_payout` must be a percent.
+5. `asset.active_id` may be `null`; it is resolved from `asset_names.json`, and ticks are rejected when neither the registry nor an override identifies the instrument.
+6. Paths resolve against the repository root.
 
 ---
 
@@ -135,4 +156,4 @@ The dataset store gets its own root under `data/dataset/`; run journals stay run
 
 ---
 
-*Last updated: 2026-12-12*
+*Last updated: 2026-12-14*

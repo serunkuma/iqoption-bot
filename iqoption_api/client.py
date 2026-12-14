@@ -10,15 +10,26 @@ import contextlib
 import json
 import logging
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Optional
 
 from . import protocol
-from .errors import IQOptionError, NoPayout, NoPrice, NotConnected, Rejected, Timeout
+from .errors import (
+    IQOptionError,
+    NoPayout,
+    NoPrice,
+    NotConnected,
+    PayoutBelowFloor,
+    Rejected,
+    Timeout,
+    UnresolvedAsset,
+)
 from .journal import OrderJournal
 from .models import Balance, Order, Position, Settlement
 from .orders import OrderLimits, check_limits
 from .session import merge_balances, select_balance
+from .ticks import DEFAULT_QUEUE, AssetResolver, TickFeed, TickSubscription
 from .transport import POLL_SECONDS, ExtensionBridge
 
 LOGGER = logging.getLogger("iqoption_api.client")
@@ -47,6 +58,7 @@ class IQClient:
         journal_path: Path | str | None = None,
         limits: OrderLimits | None = None,
         frame_log: Path | str | None = None,
+        assets: AssetResolver | None = None,
     ) -> None:
         self._frame_log_path = Path(frame_log) if frame_log else None
         if self._frame_log_path is not None:
@@ -56,12 +68,20 @@ class IQClient:
             port=port,
             sink=self._write_frame if frame_log else None,
         )
+        self.assets = assets
+        self.ticks = TickFeed(self.bridge, names=self._known_names())
         self.journal = OrderJournal(journal_path) if journal_path else None
         self.limits = limits or OrderLimits()
         self._offset_ms = 0
         self._request_id = REQUEST_ID_BASE
         self._trades = 0
         self._server: Optional[asyncio.Task] = None
+
+    def _known_names(self) -> dict[str, str]:
+        """``active_id`` → name for log labels, when a resolver supplies one."""
+
+        lookup = getattr(self.assets, "id_to_name", None)
+        return dict(lookup()) if callable(lookup) else {}
 
     def _write_frame(self, envelope: Any) -> None:
         if self._frame_log_path is None:
@@ -90,8 +110,12 @@ class IQClient:
         # those frames so the clock and prices come from live traffic only.
         await asyncio.sleep(1.0)
         self.bridge.clear()
+        # Subscriptions start after the clear, so a replayed backlog never
+        # reaches a subscriber as a burst of old ticks.
+        self.ticks.start()
 
     async def close(self) -> None:
+        self.ticks.stop()
         if self._server is not None:
             self._server.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -266,6 +290,56 @@ class IQClient:
     def last_price(self, active_id: int, *, max_age: Optional[float] = None) -> Optional[float]:
         return self.bridge.last_price(active_id, max_age=max_age)
 
+    def subscribe(
+        self,
+        target: int | str,
+        *,
+        maxsize: int = DEFAULT_QUEUE,
+        history: int = 0,
+    ) -> TickSubscription:
+        """Stream ticks for one asset, by ``active_id`` or by symbol.
+
+        A symbol is resolved through the injected ``assets`` resolver; this
+        package never reads the repository's catalogue itself. Subscribing does
+        not ask the page to stream anything — it filters the shared stream.
+        """
+
+        active_id, symbol = self._resolve_asset(target)
+        return self.ticks.subscribe(
+            active_id, maxsize=maxsize, history=history, symbol=symbol
+        )
+
+    def subscribe_all(self, *, maxsize: int = DEFAULT_QUEUE) -> TickSubscription:
+        """Stream every asset the page is currently pushing."""
+
+        return self.ticks.subscribe_all(maxsize=maxsize)
+
+    def _resolve_asset(self, target: int | str) -> tuple[int, Optional[str]]:
+        if isinstance(target, bool):
+            raise UnresolvedAsset(f"{target!r} is not an asset identifier")
+        if isinstance(target, int):
+            return int(target), self._name_for(target)
+        if isinstance(target, str):
+            text = target.strip()
+            if not text:
+                raise UnresolvedAsset("an empty string is not an asset identifier")
+            if text.isdigit():
+                return int(text), self._name_for(int(text))
+            if self.assets is None:
+                raise UnresolvedAsset(
+                    f"{text!r} needs a symbol resolver: construct IQClient with "
+                    "assets=<AssetRegistry>, or subscribe by active_id"
+                )
+            resolved = self.assets.id_for(text)
+            if resolved is None:
+                raise UnresolvedAsset(f"{text!r} is not in the asset registry")
+            return int(resolved), self._name_for(int(resolved)) or text
+        raise UnresolvedAsset(f"{target!r} is not an asset identifier")
+
+    def _name_for(self, active_id: int) -> Optional[str]:
+        lookup = getattr(self.assets, "name_for", None)
+        return lookup(active_id) if callable(lookup) else None
+
     # -- trading -----------------------------------------------------------
 
     async def buy(
@@ -279,6 +353,7 @@ class IQClient:
         demo: bool = True,
         dry_run: bool = False,
         expired_in: Optional[int] = None,
+        min_payout: Optional[int] = None,
     ) -> Any:
         """Place one Blitz order, or return the frame a dry run would send."""
 
@@ -298,6 +373,12 @@ class IQClient:
                     f"the broker quoted no payout for active_id {active_id}; "
                     "pass --payout explicitly if you know it"
                 )
+
+        if min_payout is not None and int(payout) < int(min_payout):
+            raise PayoutBelowFloor(
+                f"quoted payout {int(payout)}% is below the floor "
+                f"{int(min_payout)}%; no order was sent"
+            )
 
         # One id per attempt, used for the frame, the journal, and the reply
         # matcher. Any later call allocates its own, so it can never shift it.
@@ -401,6 +482,7 @@ class IQClient:
             order = protocol.parse_option(data)
             if order is not None:
                 self._trades += 1
+                order = replace(order, request_id=request_id)
                 if self.journal is not None:
                     self.journal.record(
                         "confirmed",
@@ -428,6 +510,12 @@ class IQClient:
             if attempt == 1 and actual is not None:
                 corrected = 100 - actual[1]
                 if corrected != attempt_payout and corrected > 0:
+                    if min_payout is not None and corrected < int(min_payout):
+                        raise PayoutBelowFloor(
+                            f"the broker's corrected payout {corrected}% is below "
+                            f"the floor {int(min_payout)}%; the order was not "
+                            "resent"
+                        )
                     LOGGER.warning(
                         "broker quoted %d%% (commission %d%%), not %d%%; "
                         "sending once more at the quoted rate",

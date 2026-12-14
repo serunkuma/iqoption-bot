@@ -2,7 +2,7 @@
 
 Status: Current
 
-> The system has no broker order path today. This document covers what must stay true before one exists.
+> The system has a demo broker order path. This document covers what must stay true before a real-money path exists.
 
 ---
 
@@ -24,21 +24,24 @@ A leak checklist before any commit touching `data/`, fixtures, or docs:
 
 ## Trading Safety
 
-The current lane is paper. It records intent and outcome; it cannot move money.
+`settings.mode` selects the lane. `paper` cannot move money. `demo` sends Blitz
+orders to the **demo** balance only; real-money execution is rejected.
 
-Before a broker order path exists, all of the following are prerequisites:
+Demo controls in place:
 
-| Control | Requirement |
+| Control | Implementation |
 |---|---|
-| Kill switch | One flag, checked immediately before send and on every broker event |
-| Journal-before-send | Intent is fsync'd before the frame leaves |
-| At-most-once | No retry of a `buy` frame, ever |
-| Caps | Max amount, max open trades, trades per session, daily loss |
-| Reconcile on start | An unknown open position halts the lane |
-| Demo first | The first order path targets the demo account only |
-| Audit log | Every send, response, and settlement recorded |
+| Kill switch | `execution.kill_switch_path`, checked by the guard and the client |
+| Journal-before-send | `IQClient` fsyncs the intent before the frame leaves |
+| At-most-once | No retry of a `buy`; a timeout halts the lane |
+| Caps | Fixed stake, one open position, payout floor |
+| Reconcile on start | An open position is adopted; an unidentifiable one halts |
+| Demo first | Balance type 4 only; `demo_only` is required |
+| Audit log | Broker journal, run events, trades, report |
 
-No control above exists yet. Do not add a live order path without them.
+There is no daily-loss or session cap in the first demo lane; that is a
+deliberate default, not a gap to fill silently. Do not add a real-money path
+without the validation gate, a daily loss limit, and an explicit review.
 
 ---
 
@@ -56,7 +59,7 @@ Verify eligibility and platform rules before any real-money use.
 ## Data Safety
 
 - `data/` is local and gitignored.
-- `pocket_core/` and its manifest are tracked provenance; do not put account data there.
+- `asset_names.json` and the captured frame logs are tracked provenance; do not put account data in either.
 - A dataset store keeps training data for a long time; review it before sharing or exporting.
 
 ---

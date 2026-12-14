@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 3,
   "mode": "paper",
   "asset": {
     "active_id": 2148,
@@ -7,18 +7,25 @@
     "display_name": "Bitcoin Cash OTC"
   },
   "signal": {
-    "calibration_path": "config/event_driven.btcusd.paper.json"
+    "engine": "cycle_driven",
+    "calibration_path": "config/cycle_driven.bch.rule.json"
   },
-  "receiver": {
+  "bridge": {
     "host": "127.0.0.1",
-    "port": 8765
+    "port": 8766
   },
   "execution": {
     "stake": 1.0,
-    "payout": null,
+    "payout": 0.85,
     "max_open_trades": 1,
     "settlement_grace_seconds": 5.0,
-    "cooldown_seconds": 0.0
+    "cooldown_seconds": 0.0,
+    "settlement_timeout_seconds": 180.0,
+    "shutdown_settle_seconds": 180.0,
+    "min_payout": 85,
+    "demo_only": true,
+    "kill_switch_path": "data/trade/KILL",
+    "payout_refresh_seconds": 30.0
   },
   "storage": {
     "data_root": "data",
@@ -32,5 +39,10 @@
   },
   "telemetry": {
     "heartbeat_seconds": 5.0
+  },
+  "reporting": {
+    "enabled": true,
+    "markdown": true,
+    "html": true
   }
 }

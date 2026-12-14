@@ -10,21 +10,23 @@ Status: Current
 
 This repository trades **IQ Option**, not Pocket Option. The previous root `runner.py` and the singular `engine/` package have been intentionally removed from the working tree. Do not restore them or rely on their old commands, `config/default.toml`, `core16-v2`, or `amt-v4`.
 
-The current runnable path is **paper only**:
+The current runnable path is **paper or demo**, selected by `settings.mode`:
 
-- Ticks arrive from IQ Option through the Chrome extension and `components/receiver.py`.
-- `runner.py paper` consumes them, runs the vendored event engine in `pocket_core/`, and settles paper trades on local ticks.
+- Ticks arrive from IQ Option through the Chrome extension and `iqoption_api/ticks.py`, which turns the bridge's frame stream into per-asset subscriptions.
+- `runner.py paper` consumes a subscription, runs the selected signal engine in `engines/`, and either settles locally (`paper`) or places and settles a Blitz order on the demo account (`demo`).
 - `runner.py` exposes `paper`, `check`, `asset-discover`, and `replay`.
 
-The active build target is the **history pipeline**: scroll the chart, harvest candles, derive ticks, and train IQ-owned models on them. A broker order path is a later target and no longer has a package scaffold.
+The active build target is the **history pipeline**: scroll the chart, harvest candles, derive ticks, and train IQ-owned models on them. A demo broker order path now exists; a real-money path remains a later target and still has no package scaffold.
 
 ### IQ Option Bot is not Pocket Auto v3
 
 Pocket Auto v3 is a separate project for a different broker. It solved feature construction, signal generation, and model training. This repository **borrows those concepts**; it does not import Pocket's runner, does not install Pocket at runtime, and does not transfer Pocket-trained artifacts.
 
+The donor's Data Engine and signal engines were absorbed once into `engines/` at a pinned commit and are now ordinary IQ-owned code; the absorption is recorded in `docs/reference/DONOR_ABSORPTION.md`. There is no sync contract and no runtime import of the donor.
+
 Two things are unique to IQ Option Bot:
 
-1. **Tick ingress** — the WebSocket / receiver boundary feeding tick-by-tick data.
+1. **Tick ingress** — the bridge and tick-subscription boundary feeding tick-by-tick data.
 2. **The execution engine** — Blitz orders, positions, and broker settlement through the IQ Option API.
 
 IQ trains its own models on its own data and owns its own dataset and artifacts.
@@ -37,12 +39,14 @@ Use these terms exactly. Do not invent synonyms in individual documents.
 
 | Term | Means exactly | Never means |
 |---|---|---|
-| **Tick ingress** | Chrome extension → `components/receiver.py` → `runner.py`. Unique to this repository. | a Pocket Auto feature |
-| **Data Engine** | Ticks → candles, tick profiles, market snapshot. Concept borrowed; code vendored in `pocket_core/`. | "Pocket Auto 3" |
-| **Signal Engine** | Context → candidate events and signals. Concept borrowed; vendored in `pocket_core/`. | the whole bot |
+| **Tick ingress** | Chrome extension → `iqoption_api/transport.py` (bridge) → `iqoption_api/ticks.py` (per-asset subscription) → `runner.py`. Unique to this repository. | a Pocket Auto feature |
+| **Data Engine** | Ticks → candles, tick profiles, market snapshot. Concept borrowed; absorbed into `engines/data/`. | "Pocket Auto 3" |
+| **Signal Engine** | Context → candidate events and signals. Concept borrowed; absorbed into `engines/signal/`. | the whole bot |
 | **Execution Engine** | Blitz order placement, position tracking, settlement. Unique to this repository. | paper bookkeeping only |
-| **IQ Option API** | The private in-repo package `iqoption_api/`: Blitz order placement through the extension bridge. | the donor project |
-| **Vendored engine** | The generated `pocket_core/` snapshot. Provenance record, never hand-edited. | an installed dependency |
+| **IQ Option API** | The private in-repo package `iqoption_api/`: the extension bridge, tick subscriptions, and Blitz order placement. | the donor project |
+| **Bridge** | The one local socket on `ws://127.0.0.1:8766` that receives every broker frame and can send frames back. | a second session |
+| **Tick subscription** | A filter and queue over that one stream for one `active_id`. Does not ask the broker for anything. | a broker subscribe request |
+| **Absorbed engine** | Donor code copied once into `engines/`; now IQ-owned and editable. | an installed dependency |
 | **Concept donor** | Pocket Auto v3: a design source we borrow from. | an upstream of this repository |
 | **Candidate event** | One evaluated setup the Signal Engine proposed. | a placed trade |
 | **Blitz round** | A rolling binary contract that expires `created + expiration_size` seconds after the broker accepts it. | a wall-clock minute boundary |
@@ -54,12 +58,12 @@ Use these terms exactly. Do not invent synonyms in individual documents.
 
 Four layers, in order:
 
-1. **Tick ingress** — a Chrome extension forwards IQ Option WebSocket frames to `components/receiver.py`, which validates, stamps `received_at`, and exposes accepted events. Unique to this repository.
-2. **Data Engine** — `pocket_core/` turns ticks into clock-aligned candles, tick profiles, and a market snapshot. Concept borrowed from the donor project.
-3. **Signal Engine** — `pocket_core/` evaluates the snapshot and proposes candidate events. Concept borrowed from the donor project.
-4. **Execution Engine** — `iqoption_api/` places demo Blitz orders through the extension bridge; `engines/execution/` settles paper trades.
+1. **Tick ingress** — a Chrome extension forwards IQ Option WebSocket frames to one bridge, which validates the envelope, stamps `received_at`, and fans ticks out to per-asset subscriptions. Unique to this repository.
+2. **Data Engine** — `engines/data/` turns ticks into clock-aligned candles, tick profiles, and a market snapshot. Concept borrowed from the donor project.
+3. **Signal Engine** — `engines/signal/` evaluates the snapshot and proposes candidate events. Concept borrowed from the donor project.
+4. **Execution Engine** — `iqoption_api/` places demo Blitz orders through the extension bridge; `engines/execution/` selects paper or demo settlement.
 
-**Not implemented:** real-money order placement, signal-to-order automation, a complete risk manager, multi-instrument rotation, and any demonstrated edge on real data. Never describe this as a working trading bot.
+**Not implemented:** real-money order placement, a complete risk manager (no session or daily-loss caps), multi-instrument rotation, a trained IQ artifact, and any demonstrated edge on real data. Never describe this as a working trading bot.
 
 Trading is **Blitz only**: a rolling contract that expires `created + expiration_size` seconds after the broker accepts it. Start on the demo account.
 
@@ -71,20 +75,24 @@ Trading is **Blitz only**: a rolling contract that expires `created + expiration
 iqoption-bot/
 ├── runner.py                       # paper | check | asset-discover | replay
 ├── settings.py                     # Typed settings loader
-├── settings.json                   # Asset, signal, receiver, execution, storage, telemetry
+├── settings.json                   # Asset, signal, bridge, execution, storage, telemetry
 ├── asset_names.json                # Generated asset registry: active_id -> name + metadata
 ├── config/
-│   └── event_driven.btcusd.paper.json   # Event calibration overlay
-├── pocket_core/                    # Vendored Data + Signal engine snapshot (generated; do not edit)
-├── iqoption_api/                   # Blitz orders, protocol shapes, frame inspector, bridge
+│   ├── cycle_driven.bch.rule.json      # Cycle rule lane (bar entry)
+│   └── event_driven.bch.manual.json    # Event manual lane (static weights)
+├── iqoption_api/                   # Bridge, tick subscriptions, protocol shapes, Blitz orders
 │   ├── transport.py                # ws 8766 bridge, shared with the history tool
+│   ├── ticks.py                    # per-asset tick subscriptions over that one stream
 │   ├── protocol.py                 # frame builders and parsers
 │   ├── client.py                   # IQClient facade
 │   ├── inspect.py                  # read a frame log: orders, replies, settlements
 │   └── README.md                   # package reference: every verified frame shape
 ├── engines/
-│   ├── market/                     # Asset registry, receiver -> TickData feed
-│   ├── signal/                     # Calibration, package preflight, event runtime
+│   ├── contracts.py                # TickData, Candle, Signal, RuntimeState
+│   ├── data/                       # Data Engine
+│   ├── events/                     # Event primitives
+│   ├── market/                     # Asset registry, subscription -> TickData feed
+│   ├── signal/                     # Calibration, package preflight, runtime, lanes
 │   ├── execution/                  # Execution protocol, paper engine, settlement
 │   ├── risk/                       # Fixed stake
 │   ├── storage/                    # Runs, journals, candidates, dataset writer
@@ -95,19 +103,16 @@ iqoption-bot/
 │   ├── trade/                      # Demo Blitz orders: balance | positions | buy | watch | inspect
 │   ├── check_docs.py
 │   ├── install_hooks.py
-│   ├── pocket_sync.json
-│   ├── sync_pocket.py
 │   └── discover_asset.py
-├── components/receiver.py          # IQ tick-feed boundary
 ├── chrome-extension/               # MV3 extension: inject.js (MAIN world), content.js (forwarder)
 ├── data/                           # Local artifacts (gitignored)
 ├── tests/                          # Focused unittest coverage
 └── docs/                           # Documentation tree (start at docs/00_ORIENTATION.md)
 ```
 
-`data/` is local and gitignored. `pocket_core/` and `pocket_core/SYNC_MANIFEST.json` are tracked provenance.
+`data/` is local and gitignored.
 
-`engines/` and `settings.py` live at the repository root. The donor checkout is namespaced under `pocket_core`, so a root-level `engines` package cannot shadow anything.
+`engines/` and `settings.py` live at the repository root. The absorbed donor code was rewritten into `engines/`, so nothing imports a `core` or `pocket_core` package.
 
 ---
 
@@ -141,7 +146,7 @@ History is collected on demand: open the chart, scroll, run one command, press C
 
 Output lands in `data/history/assets/{asset}/` as `candles-{size}s.csv` (`broker_seed`) and `derived-ticks.csv` (`candle_derived`).
 
-The capture listener uses port `8766`, so it never conflicts with the paper lane on `8765`.
+The history tool, the trade tool, and the paper lane all bind the single bridge on port `8766`, so run one at a time.
 
 ### Trading (demo only)
 
@@ -175,23 +180,32 @@ Safety: demo balance only (type 4), one open position, stake cap, intent journal
 
 Verified on demo: 60-second call (`14538502354`) and put (`14538504929`), both $1 at payout 85, both confirmed and settled.
 
-The history tool and the trade tool both use port `8766`, so run one at a time.
+A trade run and the paper lane both want the bridge, so a live order and a live paper session cannot overlap.
 
-### Paper lane (on hold)
+### Execution lanes (paper or demo)
 
 ```powershell
-# Discover the IQ active_id; do not run alongside any other receiver
+# Discover the IQ active_id; do not run alongside any other bridge user
 .\.venv\Scripts\python.exe runner.py asset-discover
 
-# Validate settings, calibration, and the event package
+# Validate settings, calibration, executor, and the selected engine
 .\.venv\Scripts\python.exe runner.py check
 
-# Deterministic fixture replay, no browser
-.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\btcusd_ticks.jsonl --data-root .tmp\paper-replay
+# Deterministic fixture replay, no browser (always paper)
+.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\bchusd_otc_derived_60s.jsonl --data-root .tmp\paper-replay
 
-# Live paper lane (extension + receiver)
+# Live lane; settings.mode = paper | demo
 .\.venv\Scripts\python.exe runner.py paper
+
+# Bars-only cycle rule report (no browser, no artifact)
+.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.85
+
+# Run report and broker reconciliation
+.\.venv\Scripts\python.exe -m tools report --run latest
+.\.venv\Scripts\python.exe -m tools report --run latest --write
 ```
+
+`mode: demo` sends Blitz demo orders; the banner and `run.json` say so. `replay` forces paper. Ctrl+C during an open demo trade waits for the broker settlement, bounded by the contract plus `execution.shutdown_settle_seconds`.
 
 ### Tests and documentation
 
@@ -204,7 +218,9 @@ The history tool and the trade tool both use port `8766`, so run one at a time.
 
 1. Open `chrome://extensions`, enable Developer mode.
 2. **Load unpacked**, select `chrome-extension/`.
-3. Open or reload an IQ Option page. The forwarder reconnects every two seconds and queues up to 500 messages while disconnected.
+3. Open or reload an IQ Option page. The forwarder reconnects every two seconds and queues up to 2000 frames while disconnected.
+
+The extension has one endpoint, `ws://localhost:8766`. Deleting the old tick forwarder means an already-loaded copy must be reloaded before the paper lane can see ticks.
 
 ---
 
@@ -213,13 +229,14 @@ The history tool and the trade tool both use port `8766`, so run one at a time.
 ```text
 IQ Option Traderoom
   -> chrome-extension/inject.js      (MAIN world; observes the page WebSocket)
-  -> window.postMessage              (source = IQ_TICK_BRIDGE)
+  -> window.postMessage              (source = IQ_CAPTURE, direction = in | out)
   -> chrome-extension/content.js     (validated forwarder, reconnect + queue)
-  -> ws://localhost:8765
-  -> components/receiver.py          (validate, stamp received_at, buffer, sink)
-  -> engines/market/    (normalize to TickData; filter active_id)
-  -> engines/signal/    (pocket_core Data Engine + TriggerEngine)
-  -> engines/execution/ (paper settlement)
+  -> ws://localhost:8766             (the only endpoint)
+  -> iqoption_api/transport.py       (bridge: envelope, frame memory, sinks, send)
+  -> iqoption_api/ticks.py           (per-asset subscription: received_at, stale guard)
+  -> engines/market/                 (normalize to TickData for the configured asset)
+  -> engines/signal/                 (Data Engine + the selected signal engine)
+  -> engines/execution/              (paper settlement)
   -> journals, telemetry, run store
 ```
 
@@ -230,7 +247,7 @@ chart history -> tools history_data harvest -> candles + derived ticks -> IQ-own
 signal        -> (future) broker order      -> Blitz (demo first)
 ```
 
-`engines/` is a root package; the vendored engine is namespaced under `pocket_core`, so there is no shadowing.
+`engines/` is a root package; nothing imports a `pocket_core` or `core` package.
 
 ---
 
@@ -240,22 +257,27 @@ signal        -> (future) broker order      -> Blitz (demo first)
 
 | Section | Key | Meaning |
 |---------|-----|---------|
-| — | `schema_version` | Settings schema version |
-| — | `mode` | Must be `paper` in this slice |
+| — | `schema_version` | Settings schema version; currently `3` |
+| — | `mode` | `paper` (local settlement) or `demo` (Blitz demo orders); `live` is rejected |
 | `asset` | `active_id` | Optional override; resolved from the asset registry when null |
 | `asset` | `symbol` | **Primary identity**, e.g. `BCHUSD_otc` |
 | `asset` | `display_name` | Human-readable label |
-| `signal` | `calibration_path` | Event calibration overlay |
-| `receiver` | `host`, `port` | Receiver bind address and port |
-| `execution` | `stake` | Fixed stake |
-| `execution` | `payout` | Required payout; paper mode fails without it |
+| `signal` | `engine` | `cycle_driven` or `event_driven`; exactly one runs |
+| `signal` | `calibration_path` | That engine's calibration overlay |
+| `bridge` | `host`, `port` | Extension bridge bind address and port (default `127.0.0.1:8766`) |
+| `execution` | `stake` | Fixed stake; no martingale |
+| `execution` | `payout` | Paper only; required for paper settlement |
+| `execution` | `min_payout` | Demo percent floor; the live quote must meet it |
 | `execution` | `max_open_trades` | One open trade |
 | `execution` | `settlement_grace_seconds` | Lateness allowed before `late_estimate` |
 | `execution` | `cooldown_seconds` | Pause after a resolved trade |
+| `execution` | `settlement_timeout_seconds`, `shutdown_settle_seconds` | Broker settlement waits |
+| `execution` | `demo_only`, `kill_switch_path`, `payout_refresh_seconds` | Demo safety and quote refresh |
+| `reporting` | `enabled`, `markdown`, `html` | Run report outputs |
 | `storage` | `data_root`, `run_root`, `ledger_root`, `chain_root`, `model_root`, `manifest_root`, `history_root`, `datasets_root` | Local artifact roots |
 | `telemetry` | `heartbeat_seconds` | Heartbeat interval |
 
-Receiver host and port may be overridden per run; other receiver constants stay in `components/receiver.py`.
+Bridge host and port may be overridden per run; the staleness window (`STALE_AFTER_SECONDS = 5`) and queue depth (`DEFAULT_QUEUE = 4096`) are fixed in `iqoption_api/ticks.py` and deliberately not configurable.
 
 The symbol is the identity; `active_id` is a wire detail. The registry at `asset_names.json` is resolved from the captured instrument catalogue during `history_data harvest`, and `AssetRegistry` resolves id ↔ name at runtime. A frame whose id does not resolve to the configured symbol is rejected, never silently attributed to it.
 
@@ -266,6 +288,7 @@ The symbol is the identity; `active_id` is a wire detail. The registry at `asset
 | Concept | Definition |
 |---------|------------|
 | Tick event | One accepted live price update forwarded by the extension; not an exchange trade print |
+| Tick subscription | A filter and bounded queue for one `active_id` over the shared bridge stream |
 | `active_id` | Primary instrument key in the tick payload |
 | Whole-minute bucket | Clock-aligned 60-second interval built from ticks |
 | Forming bar | The current, incomplete minute; never enters a profile |
@@ -276,6 +299,7 @@ The symbol is the identity; `active_id` is a wire detail. The registry at `asset
 | Payout | Broker profit rate on a winning binary option |
 | Breakeven win rate | `1 / (1 + payout)` |
 | Paper trade | Locally settled trade; no broker order |
+| Demo trade | One Blitz order on the demo balance, confirmed and settled by the broker |
 | Provenance | Whether a row came from live ticks or from broker history (`broker_seed`) |
 
 Payload `volume` is not verified traded volume. The broker `at` field is never promoted to an event timestamp; `received_at` is.
@@ -292,8 +316,8 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 | 2026-11-18 | Treat AMT on OTC as a hypothesis with a validation gate | OTC pricing may be synthetic and lacks real auction participants |
 | 2026-11-18 | Payout-aware evaluation is mandatory | Accuracy below the payout breakeven loses money |
 | 2026-11-21 | Preserve repeated accepted events with distinct sequence identities | Maintain the capture record and make tick-density impact measurable |
-| 2026-12-12 | Vendor the event-lane parts into `pocket_core/` through `tools/sync_pocket.py` | Two independent repos; a pinned allowlist makes the snapshot reviewable |
-| 2026-12-12 | Run the paper lane with the vendored event trigger directly, fixed stake, one open trade, local-tick settlement | Keeps data/signal logic vendored while IQ owns execution and settlement |
+| 2026-12-12 | Vendor the event-lane parts into `pocket_core/` through `tools/sync_pocket.py` | Two independent repos; a pinned allowlist makes the snapshot reviewable (superseded 2026-12-14: absorbed once into `engines/`) |
+| 2026-12-12 | Run the paper lane with the event trigger directly, fixed stake, one open trade, local-tick settlement | Keeps data/signal logic separate while IQ owns execution and settlement |
 | 2026-11-20 | Treat Pocket Auto v3 as reference material, not the implementation target | Keep repository facts and project plans distinct |
 | 2026-12-12 | IQ Option Bot is not Pocket Auto v3; Pocket Auto v3 is a concept donor | Prevents conflating two projects with different brokers and data |
 | 2026-12-12 | IQ trains its own models on its own data; no Pocket artifact transfer | The donor project's data is a different instrument feed; IQ artifacts must match IQ ticks |
@@ -312,17 +336,36 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 | 2026-12-13 | Payout is quoted: `trading-settings.get-trading-group-params` returns `commissions`, and `payout = 100 − commission` | `profit_percent` is mandatory (broker names the field), and the page has no other source; commission 15 is accepted as 85 |
 | 2026-12-13 | A rate refusal is retried once at the broker's `actual_commission` | The refusal is explicit and no position opened, so one correction cannot double-open; a timeout still never resends |
 | 2026-12-13 | The Blitz expiry floor is 30 seconds | Sizes 1, 5, 15, 20, 25 and 29 were refused with "active is suspended"; 30, 45 and 60 were accepted. A one-second Blitz does not exist |
+| 2026-12-14 | Tick subscription lives in `iqoption_api/ticks.py`; `components/` and port 8765 are deleted | The 8766 bridge already received every candle frame, so the receiver was a duplicate server. One socket, one process, many subscriptions |
+| 2026-12-14 | `settings.receiver` is renamed `settings.bridge`; schema_version 2 | The section describes the bridge the paper lane now binds, not a component that no longer exists (superseded 2026-12-14: schema 3 adds `mode: demo` and the execution keys) |
+| 2026-12-14 | A tick older than 5 seconds is dropped (`STALE_AFTER_SECONDS`), not configurable | The extension replays up to 2000 queued frames on reconnect; old prices must not reach the signal engine, and a tunable staleness window invites tuning until trades appear |
+| 2026-12-14 | Subscriptions filter by `active_id`; the feed resolves the symbol through the injected `AssetRegistry` | Keeps `iqoption_api` from reading the repo's catalogue while allowing `client.subscribe("BCHUSD_otc")` |
+| 2026-12-14 | The donor Data Engine and both signal engines were absorbed once into `engines/` at `c53f2cb`; `pocket_core/` and the sync tooling are deleted | One owner, one editable tree. The absorption record keeps the origin and hashes reviewable without a live sync contract |
+| 2026-12-14 | `signal.engine` selects exactly one engine: `event_driven` or `cycle_driven` | Both are direct-signal engines; running both would double-count paper trades. A switch is reversible; stacking is not supported |
+| 2026-12-14 | Rule and manual modes are runnable; trained modes fail closed without a matching package | A paper lane that silently waits for a missing artifact is worse than one that refuses to start. The cycle rule lane is the wiring smoke path |
+| 2026-12-14 | The cycle engine adds `trigger_mode: "bar"` for the bars-only corpus | History has no intra-minute ticks, so the measured C8 entry cannot be evaluated on it. Bar entries are labelled `trigger_kind="bar"` and are never compared with C8 results |
+| 2026-12-14 | `payout_floor` must not exceed `execution.payout`; the lane refuses at startup | BCH demo payout is 0.85 and the donor default floor was 0.87; without the check every candidate would abstain and look like a quiet market |
+| 2026-12-14 | `settings.mode` is `paper` or `demo`; one `runner.py paper` command runs the configured adapter | The user chose one command; the adapter is explicit in the banner, `run.json`, and `check`. `live` is rejected |
+| 2026-12-14 | The demo engine adopts an open position and blocks new orders until flat | A crash must not leave an unaccounted live position or let the next run double-open |
+| 2026-12-14 | Broker settlement is authoritative; paper local-tick settlement is never used for a demo trade | The broker's `position-changed` carries the result and profit; a local estimate is not truth |
+| 2026-12-14 | Ctrl+C waits for the open broker trade, bounded by the contract plus `shutdown_settle_seconds` | The user chose block-until-settled; a bounded wait avoids an indefinite hang and records `unresolved_broker` otherwise |
+| 2026-12-14 | The first demo lane has no session or daily-loss cap | Explicit user choice: one open trade, fixed stake, payout floor, and kill switch only |
+| 2026-12-14 | Run reports include JSON, Markdown, and static HTML plus broker-journal reconciliation | The user asked for HTML; reconciliation catches a missing confirmation or a profit mismatch |
 
 ### Known Limitations
 
 - History is **bars, not ticks**: no tick density, no real POC, no volume (`volume` is `0` on every frame).
 - Training features from history are structure-only; derived ticks are a compatibility view, not observations.
 - Scrollback depth is whatever the platform serves; the report shows the oldest bar reached.
-- Paper decisions exist, and demo Blitz orders are verified; there is no real-money path, no signal-to-order automation, and no complete risk manager.
+- Demo execution exists: a signal can place one Blitz order and settle from the broker; there is no real-money path and no complete risk manager (no session or daily-loss caps).
+- The live `positions` reply has not been captured with an open entry; adoption depends on `external_id` or the nested raw event and halts if it cannot resolve one.
+- Awaiting `buy` pauses the tick loop for roughly the confirmation latency; the gap is logged but not yet compensated.
 - Blitz has a 30-second expiry floor; a one-second contract is not offered by this broker.
 - No IQ-trained model artifact and no training pipeline yet.
 - No introduced-model edge on real data has been demonstrated.
-- Single instrument per capture; the paper lane filters to one `active_id`.
+- The cycle rule report is a baseline with bar-close settlement; it is not a tick-path backtest and not evidence of an edge.
+- Single instrument per capture; the lane filters to one `active_id`.
+- The page is only observed to stream `candle-generated` for the chart that is open; several subscriptions are supported but live multi-asset streaming is unverified.
 
 See [Limitations and Backlog](docs/system/10_LIMITATIONS_AND_BACKLOG.md).
 
@@ -348,12 +391,15 @@ Removed and recoverable from git history: the `engine/` package, root `receiver.
 
 Deleted 2026-12-12: the orphaned `config/default.toml` and 16 dead test modules that imported the removed `engine.*` package. `unittest discover` is green again.
 
+Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `tools/sync_pocket.py`, `tools/pocket_sync.json`, and `pocket_core/` — the donor code was absorbed into `engines/` and there is no sync contract any more.
+
 ### Anti-Patterns
 
-- Describing IQ Option Bot as Pocket Auto v3, or `pocket_core/` as "the engine we run".
+- Describing IQ Option Bot as Pocket Auto v3, or `engines/` as "the vendored engine".
 - Importing or transferring Pocket-trained artifacts.
 - Training on broker candles when tick-profile features are used at inference.
-- Hand-editing `pocket_core/`; change the donor or `tools/pocket_sync.json` and re-sync.
+- Adding a second socket, a second port, or a second capture path; the bridge is the only endpoint.
+- Treating a tick subscription as a request the broker answers.
 - Treating the payload `volume` field as real traded volume.
 - Assuming `at` is a tick timestamp without verification.
 - Using future data in features or labels.
@@ -389,18 +435,18 @@ Deleted 2026-12-12: the orphaned `config/default.toml` and 16 dead test modules 
 12. **No live execution without the gate.** See `docs/system/09_MODEL_VALIDATION.md`.
 13. **Never replay in-sample probabilities.**
 14. **Never map a tie or missing exit to a direction.**
-15. **Use the vendored event trigger directly.** Do not add the donor's `ModelRunner`, arbiter, or a second signal path.
-16. **`pocket_core/` is read-only.** IQ-specific behaviour lives in `engines/` or `tools/`.
+15. **Use the absorbed event trigger directly.** Do not add the donor's `ModelRunner`, arbiter, or a second signal path.
+16. **`iqoption_api/` owns the browser socket.** Tick consumers subscribe; they do not open sockets or ports.
 17. **Collect history by scrolling.** Do not add a send path for history; the page already asks for it.
 18. **Candles are canonical.** Never delete `candles-*s.csv`; derived ticks are reproducible.
 19. **Never call derived ticks observations.** They carry `provenance=candle_derived` and `ohlc4-v1`.
-20. **Capture through `tools history_data harvest`.** Do not add a second capture path or bind the capture port twice.
+20. **Capture through `tools history_data harvest`.** Do not add a second capture path or bind the bridge twice.
 21. **Every wire-protocol claim cites a fixture hash.** No guessed frame names.
 22. **Journal the order intent before sending.** Never retry a `buy` frame.
 23. **Keep paper risk fixed.** One open trade, fixed stake, no martingale, no sequence tracker.
 24. **Wait for live warmup.** Do not replay historical ticks to fake readiness.
 25. **Keep `broker_seed` and `candle_derived` distinct** in every dataset and artifact.
-26. **Pin the feature schema in every model manifest.** A schema or vendored-commit change invalidates old artifacts.
+26. **Pin the feature schema in every model manifest.** A schema or engine change invalidates old artifacts.
 27. **Blitz only, demo first.** No real-money order path until the validation gate and kill switch exist.
 
 ---
@@ -430,9 +476,14 @@ Deleted 2026-12-12: the orphaned `config/default.toml` and 16 dead test modules 
 | 2026-12-13 | Placed and settled the first 60-second Blitz orders on demo (call `14538502354`, put `14538504929`); fixed the request-id mismatch that reported a live order as unconfirmed, added stale-price refusal and settlement recovery | Implementation agent |
 | 2026-12-13 | Consolidated the investigation surface into `iqoption_api/inspect.py` and `tools trade inspect`; deleted `tools/history_data/trades.py`; added the package reference at `iqoption_api/README.md` | Implementation agent |
 | 2026-12-13 | Found the payout source (`trading-params.commissions`, `payout = 100 − commission`), made `profit_percent` quote automatically, added one-shot correction on a rate refusal, measured the 30-second expiry floor, and recorded three winning 30-second demo orders | Implementation agent |
+| 2026-12-14 | Moved tick subscription into `iqoption_api/ticks.py` (one bridge, many per-asset subscriptions), replaced `ReceiverFeed` with `BridgeFeed`, deleted `components/` and port 8765, renamed `settings.receiver` to `settings.bridge` (schema 2) | Implementation agent |
+| 2026-12-14 | Absorbed the donor Data Engine and both signal engines into `engines/` at `c53f2cb`; deleted `pocket_core/`, the sync tool, the allowlist, and `test_sync_pocket.py`; recorded provenance in `docs/reference/DONOR_ABSORPTION.md` | Implementation agent |
+| 2026-12-14 | Added the `signal.engine` lane switch, `engines/signal/lane.py`, a shared `SignalRuntime`, payout-floor startup validation, the cycle `trigger_mode: "bar"` path, and `tools signal report` | Implementation agent |
+| 2026-12-14 | Wired the demo execution engine: async execution protocol, `BlitzExecutionEngine`, `ExecutionGuard`, position adoption, broker settlement, `settings.mode` schema 3, `min_payout`, kill switch, and shutdown wait | Implementation agent |
+| 2026-12-14 | Added run logging and reporting: `events.jsonl`, `run.log`, `report.json`/`.md`/`.html`, `tools report`, and broker-journal reconciliation | Implementation agent |
 
 ---
 
 ## 13. Last Updated
 
-**2026-12-13 — payout quoted from the broker, 30-second floor measured, demo orders verified**
+**2026-12-14 — demo execution wired end to end; run logging, reports, and broker reconciliation; two signal engines behind one switch**

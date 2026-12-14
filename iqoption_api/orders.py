@@ -17,7 +17,7 @@ DEMO_BALANCE_TYPE = 4
 class OrderLimits:
     max_stake: float = 1.0
     max_open_positions: int = 1
-    max_trades_per_session: int = 10
+    max_trades_per_session: Optional[int] = 10
     kill_switch_path: Optional[Path] = None
     demo_only: bool = True
 
@@ -46,7 +46,10 @@ def check_limits(
         raise CapExceeded(
             f"{open_positions} open position(s); limit is {limits.max_open_positions}"
         )
-    if trades_this_session >= limits.max_trades_per_session:
+    if (
+        limits.max_trades_per_session is not None
+        and trades_this_session >= limits.max_trades_per_session
+    ):
         raise CapExceeded(
             f"{trades_this_session} trades this session; limit is "
             f"{limits.max_trades_per_session}"

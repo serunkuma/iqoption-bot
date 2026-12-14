@@ -91,6 +91,21 @@ A wrong rate is answered with the real one:
 The order never opened, so the client resends once at `100 − commission` and
 journals both attempts. A **timeout** is still a hard stop and never resends.
 
+`buy(min_payout=85)` adds a floor: a quoted payout below it raises
+`PayoutBelowFloor` before any frame is sent, and a correction below it stops
+without a second send. The bot passes the effective floor on every order.
+
+### Confirmed orders and open positions
+
+A confirmed `option` frame becomes an `Order` carrying `request_id`, `option_id`,
+`created`, `expiry`, `open_price`, and `payout_percent`. The bot records these as
+the broker-side identity of the trade.
+
+`Position` carries `option_id` when the reply exposes `external_id` or the nested
+`raw_event`; the bot uses it to adopt a position left open by an earlier run and
+wait for that exact settlement. If no option id can be resolved, the lane halts
+instead of trading blind.
+
 ### The expiry floor is 30 seconds
 
 Every size below 30 was refused with the same message:
@@ -191,6 +206,9 @@ the broker what it holds before failing: if a position exists on the
 | Rate correction | one resend only after an explicit rate refusal |
 | Stale price | a reference older than 5 s is refused |
 | Kill switch | `data/trade/KILL` blocks every send |
+| Payout floor | `buy(min_payout=...)` refuses a quoted or corrected rate below the floor, before sending |
+| Order identity | the returned `Order` carries `request_id`, `option_id`, `created`, `expiry`, and the fill price |
+| Position identity | `Position.option_id` is parsed from `external_id` or the nested raw event, so an open position can be adopted |
 
 ---
 

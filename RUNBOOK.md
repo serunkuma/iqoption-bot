@@ -2,14 +2,14 @@
 
 Status: Current
 
-> The only runnable lane is **paper**. It never places a broker order. Commands below the paper lane describe the next build targets and are marked planned.
+> Two runnable lanes, one command. `settings.mode: paper` simulates locally and never sends an order; `settings.mode: demo` places Blitz orders on the **demo** balance and settles from the broker. Real money is not supported.
 
 ---
 
 ## Core Rules
 
 1. **Documentation is authority.** Read `AGENTS.md` before changing or operating the system.
-2. **Do not trade real money.** There is no broker adapter, complete risk manager, or kill switch.
+2. **Do not trade real money.** Only the demo balance is wired; there is no real-money adapter, no daily-loss cap, and no promotion gate passed.
 3. **Check the status label.** Only follow docs marked `Status: Current`.
 4. **Use the virtual environment.** Never run bare `python`.
 5. **Keep this runbook current** when commands or behaviour change.
@@ -102,9 +102,9 @@ Nothing is sent to the broker, so this is always safe.
 
 ---
 
-## Paper Lane (On Hold)
+## Execution Lane
 
-> **On hold.** Paper trading is parked until an IQ-trained artifact exists. The lane still runs; it is simply not the active workstream.
+> `settings.mode` selects the adapter. `paper` is local; `demo` sends Blitz demo orders. The cycle rule lane is the runnable signal path; the event trained lane still needs an IQ artifact.
 
 ### 1. Pre-flight
 
@@ -122,15 +122,15 @@ Test-Path .\.venv\Scripts\python.exe
 
 ### 2. Discover the asset
 
-Do not run this alongside the paper receiver; both bind the same port.
+Do not run this alongside the paper lane; both bind the bridge. On Windows, a bridge socket has one owner: `paper`, `trade`, and `asset-discover` are mutually exclusive.
 
 ```powershell
 .\.venv\Scripts\python.exe runner.py asset-discover
 ```
 
-This prints each observed `active_id` with a count and whatever identity fields the payload carried. Copy the `active_id` for your instrument into `settings.json` as `asset.active_id`, and set `execution.payout` to the payout you intend to model.
+This prints each observed `active_id` with a count and whatever identity fields the payload carried. Copy the `active_id` for your instrument into `settings.json` as `asset.active_id`. For `mode: paper`, set `execution.payout`; for `mode: demo`, set `execution.min_payout` and leave `payout` null.
 
-`asset_names.json` is a hand-maintained `active_id` → display-name map. It ships empty; populate it once you have discovered the ids.
+`asset_names.json` is generated from the captured instrument catalogue during `history_data harvest`.
 
 ### 3. Validate
 
@@ -141,38 +141,60 @@ This prints each observed `active_id` with a count and whatever identity fields 
 Expected output:
 
 ```text
-paper check ok: asset=BTCUSD_otc active_id=<id> min_tick=... pip=... package=<version> scope=paper
+check ok: run_mode=paper adapter=paper engine=cycle_driven engine_mode=rule asset=BCHUSD_otc active_id=2148 min_tick=... min_payout=85 kill_switch=... package=none
 ```
 
-A failure here means settings, calibration, or the event package is wrong. Fix it before starting the lane. Exit code `2` is a settings or calibration error.
+For `mode: demo` the adapter is `blitz_demo` and the command prints a warning that the run will place Blitz demo orders.
 
-### 4. Start the paper lane
+A failure here means settings, calibration, executor, or the event package is wrong. Fix it before starting the lane. Exit code `2` is a settings or calibration error.
+
+### 4. Start the lane
 
 ```powershell
 .\.venv\Scripts\python.exe runner.py paper
 ```
 
-Expected log lines:
+Expected log lines in `paper` mode:
 
 ```text
-[START] run=<run_id> asset=BTCUSD_otc package=... calibration=...
-Listening for tick data on ws://127.0.0.1:8765
-Extension connected.
+[MODE] paper — local settlement only; no broker order is sent
+[START] run=<run_id> asset=BCHUSD_otc engine=cycle_driven mode=paper adapter=paper calibration=...
+listening on ws://127.0.0.1:8766
+extension connected (1)
 ```
 
+In `demo` mode the banner is `[MODE] demo — broker demo orders WILL be sent ...`.
 Then open or reload the IQ Option Traderoom with the extension enabled.
+
+### 4b. Demo-only checks
+
+Before switching `mode` to `demo`:
+
+- [ ] `execution.demo_only` is `true`.
+- [ ] `execution.kill_switch_path` is known; create the file to stop orders.
+- [ ] `execution.min_payout` is at least the payout you are willing to take.
+- [ ] `execution.stake` is the fixed amount you intend; there is no martingale.
+- [ ] No position is open, or you accept that it will be adopted and settled first.
+
+The demo lane refuses to start on a non-demo balance, a quote below the floor,
+or an open position whose option id cannot be resolved. Ctrl+C during an open
+trade waits for the broker settlement (bounded by the contract plus
+`execution.shutdown_settle_seconds`). If it still has not settled, the trade is
+written `unresolved_broker`; reconcile with `tools trade positions`.
 
 ### 5. Verify ticks
 
-Watch for lines containing `asset=... active_id=... close=...`. If the prices match the platform, capture is working.
+The bridge logs each accepted tick at DEBUG as `asset=... active_id=... price=... age=...`. At INFO the run reports counters instead: `feed` in `run.json` carries `accepted`, `subscription_received`, and `bridge_received`.
 
 If nothing arrives:
 
 | Symptom | Check |
 |---|---|
-| No `Extension connected.` | Extension enabled? IQ Option page loaded? |
+| `NotConnected` at startup | Extension enabled? IQ Option page loaded? |
 | Connected but no ticks | Correct `active_id`? Is the asset actually ticking? |
-| `rejected_other_active_id` in feed stats | `asset.active_id` does not match the payload |
+| `stale` counter rising | The extension replayed old frames; the 5-second guard dropped them |
+| `asset_mismatch` in feed stats | The registry maps that id to a different instrument |
+| Ticks arrive only for one asset | The page streams only the chart it is showing |
 
 ### 6. Confirm readiness
 
@@ -181,19 +203,32 @@ The heartbeat reports warmup state. The lane is not ready until:
 | Field | Meaning |
 |---|---|
 | `snapshot_ready` | The Data Engine has a market snapshot |
-| `tick_profiles_ready` | Seven live tick-profile candles exist |
-| `market_ready` | The vendor engine will evaluate signals |
+| `tick_profiles_ready` | Seven live tick-profile candles exist (event engine) |
+| `market_ready` | The event engine will evaluate signals |
 
-Warmup is **live only**. Do not replay historical ticks to fake readiness.
+The cycle engine needs the OHLC tier (eight completed candles plus a forming
+candle), not the tick-profile tier. Warmup is **live only**. Do not replay
+historical ticks to fake readiness.
 
-### 7. Read the journals
+### 7. Read the journals and report
 
 ```text
-data/runs/{run_id}/run.json        run metadata, counters, readiness, archive path
+data/runs/{run_id}/run.json        metadata, execution config, counters, report paths
 data/runs/{run_id}/status.json     latest heartbeat
+data/runs/{run_id}/events.jsonl    lifecycle events
 data/runs/{run_id}/signals.jsonl   one line per candidate signal
 data/runs/{run_id}/trades.jsonl    open and settlement events
 data/runs/{run_id}/ticks.jsonl     per-tick journal (disable with --no-tick-journal)
+data/runs/{run_id}/report.json     summary and reconciliation
+data/runs/{run_id}/report.md       human-readable report
+data/runs/{run_id}/report.html     static report
+data/runs/{run_id}/run.log         full file log
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m tools report --run latest
+.\.venv\Scripts\python.exe -m tools report --run latest --write
+.\.venv\Scripts\python.exe -m tools report --list
 ```
 
 Run-scoped tick journals are **not** a training dataset. A dedicated dataset store is the next build target.
@@ -204,21 +239,24 @@ Press `Ctrl+C`.
 
 On shutdown:
 
-- Any open paper trade is written as `unresolved`; no outcome is invented.
-- The vendor session archive is written under the package `sessions/` directory.
-- `run.json` is finalised with counters and readiness.
+- Paper: any open trade is written `unresolved`; no outcome is invented.
+- Demo: the lane waits for the broker settlement (bounded by the contract plus
+  `execution.shutdown_settle_seconds`), then writes `unresolved_broker` if it
+  still has not arrived.
+- `run.json` is finalised with counters, readiness, and report paths.
 
 A trade still open at shutdown is expected behaviour, not an error.
 
 ### 9. Deterministic replay
 
-No browser, no receiver:
+No browser, no bridge:
 
 ```powershell
-.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\btcusd_ticks.jsonl --data-root .tmp\paper-replay
+.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\bchusd_otc_derived_60s.jsonl --data-root .tmp\paper-replay
 ```
 
-Replay writes to an isolated data root so it cannot pollute a live run. Use it to verify a code change without waiting for the market.
+Replay always uses paper mode and an isolated data root. Use it to verify a code
+change without waiting for the market.
 
 ---
 
@@ -226,32 +264,40 @@ Replay writes to an isolated data root so it cannot pollute a live run. Use it t
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `settings error` at startup | Invalid JSON, unknown key, or `mode` not `paper` | Fix `settings.json`; see [Configuration](docs/system/03_CONFIGURATION.md) |
+| `settings error` at startup | Invalid JSON, unknown key, or `mode` not `paper`/`demo` | Fix `settings.json`; see [Configuration](docs/system/03_CONFIGURATION.md) |
 | `trained package manifest is missing` | The configured calibration points at a missing package | Restore the artifact or switch calibration mode |
-| `paper execution requires execution.payout` | `execution.payout` is `null` | Set the payout |
+| `paper execution requires execution.payout` | `execution.payout` is `null` in paper mode | Set the payout, or use `mode: demo` |
+| `quoted payout ... below the floor` | The live demo payout is below `execution.min_payout` | Lower the floor deliberately or wait |
+| `open position ... option id could not be resolved` | A position exists but its id is missing | Settle it with `tools trade positions` before starting |
+| `demo_only is set but balance ... is not demo` | The page is on the real balance | Switch to the demo account |
 | `active_id_not_configured` | `asset.active_id` is `null` | Run `asset-discover` and pin it |
-| Port already in use | Another receiver or `asset-discover` is running | Stop it first |
+| Port already in use | Another bridge user (`paper`, `trade`, or `asset-discover`) is running | Stop it first |
 | No signals for a long time | Warmup incomplete, or thresholds are strict | Check heartbeat readiness fields |
 | Paper trade never settles | No ticks after expiry | Check the feed; a late tick is marked `late_estimate` |
+| Demo trade never settles | The broker has not pushed `position-changed` | The lane halts and marks `unresolved_broker`; check `tools trade positions` |
 
 ---
 
-## Planned: IQ Option API
+## Manual Demo Orders
 
-Not runnable yet. Documented in [IQ Option API](docs/system/19_IQ_OPTION_API.md).
+The automated lane is `runner.py paper` with `mode: demo`. The manual tool shares
+the same client and safety limits:
 
 ```powershell
-# Planned
-.\.venv\Scripts\python.exe runner.py history --asset BTCUSD_otc --size 60 --count 500
-.\.venv\Scripts\python.exe runner.py dataset --status
+.\.venv\Scripts\python.exe -m tools trade balance
+.\.venv\Scripts\python.exe -m tools trade positions
+.\.venv\Scripts\python.exe -m tools trade buy --asset BCHUSD_otc --direction call --dry-run
+.\.venv\Scripts\python.exe -m tools trade buy --asset BCHUSD_otc --direction call --stake 1 --size 30 --watch
 ```
 
-Sequence when it lands:
+Run it only when the automated lane is stopped: both bind the bridge.
 
-1. Probe broker history and pin the confirmed frame shapes as fixtures.
-2. Backfill reference candles into the dataset store with `broker_seed` provenance.
-3. Keep collecting live ticks; they are the training corpus and cannot be backfilled.
-4. Train an IQ artifact; promote paper → demo only after the parity report.
+Sequence to a real-money decision (not yet available):
+
+1. Collect enough live ticks and export a dataset.
+2. Train an IQ artifact and pass the validation gate.
+3. Measure demo parity over many sessions.
+4. Add a daily loss limit and an explicit promotion review.
 
 ---
 
@@ -268,7 +314,9 @@ Sequence when it lands:
 
 ## Related Documentation
 
+- [Execution and Resolution](docs/system/14_EXECUTION_AND_RESOLUTION.md)
 - [Paper Runtime and Engines](docs/system/18_PAPER_RUNTIME_AND_ENGINES.md)
+- [Logging and Reporting](docs/system/22_LOGGING_AND_REPORTING.md)
 - [Configuration](docs/system/03_CONFIGURATION.md)
 - [Runtime and Entry Point](docs/system/11_RUNTIME_AND_ENTRYPOINT.md)
 - [Limitations and Backlog](docs/system/10_LIMITATIONS_AND_BACKLOG.md)
@@ -276,4 +324,4 @@ Sequence when it lands:
 
 ---
 
-*Last updated: 2026-12-12*
+*Last updated: 2026-12-14*
