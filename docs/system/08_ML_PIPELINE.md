@@ -22,25 +22,31 @@ Status: Current
 .\.venv\Scripts\python.exe -m tools signal inspect --package data\models\event_us2000\US2000_N\v1
 ```
 
-The dataset route reads `candles-{size}s.csv` by default (`--bar-size 5`) and
-expands each bar to four observations at 0/25/50/75% of its width
-(`close-5s-v1`, one observation per bar close). A live tick corpus can be used instead with `--ticks`. The
-dataset records `provenance.source=broker_5s` and `observation_grid`; it is
-structure, not tick observation.
+The active US 2000 dataset uses the synthetic tick corpus built from the stored
+5s bars (`tools history_data synthesize-ticks`, `provenance=synthetic_5s`,
+tick grid). A live tick corpus can be used instead with `--ticks`. Synthetic rows
+are structure, not tick observation.
 
 Training writes the artifact under `data/models/event_us2000/{asset}/{version}/`
 and a manifest at `data/models/{asset}/{version}.json`. The manifest names the
 asset, the artifact directory, the feature-schema version, the payout, the
 observation grid, and `promotion_scope: paper`. A lane in trained mode resolves
-that manifest and fails closed on an asset, scope, or artifact mismatch.
+that manifest and fails closed on an asset, scope, or artifact mismatch. Artifact
+schema 6 also pins `candidate_policy`; `--candidate-policy edge_rotation` (the
+default) serves rotation on events 1, 4, 5 only, while schema 5 packages
+(`v0`-`v2`) keep the legacy `full` policy.
 
-First run on US 2000 (Dec 7-11 2026, 81,900 5s bars): v0 used ohlc4 and a dead band
-(323 admitted, 53.87% on Dec 11). v1 uses `close-5s-v1`, event schema 6.0.0
+US 2000 (Dec 7-11 2026, 81,900 5s bars): v0 used ohlc4 and a dead band
+(323 admitted, 53.87% on Dec 11). v1 used `close-5s-v1`, event schema 6.0.0
 without hour features, filter schema 3.0.0 without proxies, a directional model
 trained on win-of-rule-direction, and a calibrated filter with an EV threshold
-and 120s signal cooldown. Holdout Dec 11 with placement simulation: 654 placed
-(30.1/h), 50.46% win rate, CI [46.64%, 54.28%], EV -0.061. Frequency target met;
-no demonstrated edge. v2 on synthetic ticks: 812 placed at 37.4/h, 52.59% win, EV -0.022.
+and 120s signal cooldown; holdout 654 placed (30.1/h), 50.46% win, EV -0.061.
+v2 on synthetic ticks, full candidate universe: 812 placed at 37.4/h, 52.59% win,
+EV -0.022. v3 (`edge_rotation`, rotation events 1/4/5 only): 627 placed at 28.9/h,
+58.21% win (CI 54.31-62.01), EV +0.083, +$51.90 at $1 on Dec 11; its time-ordered
+validation folds were 56.32%. Backtest artifacts are under
+`data/event_datasets/US2000_N/v3_edge_rotation/`. All of these are synthetic
+dataset measurements, not live-tick results.
 
 The cycle engine uses the same four commands against the broker candle corpus
 (`--engine cycle_driven`, `tools signal report` for the rule baseline). Cycle

@@ -18,13 +18,17 @@ from typing import Dict, Mapping, Optional, Tuple
 
 from .contract import (
     EVENT_EXPIRY_SECONDS,
-    TRAINED_PACKAGE_SCHEMA_VERSION,
+    SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS,
 )
 from .feature_schema import FEATURE_NAMES, FEATURE_SCHEMA_VERSION
 from .filter_features import FILTER_FEATURES, FILTER_FEATURE_SCHEMA_VERSION
 from .location_features import (
     DIRECTION_LOCATION_FEATURES,
     direction_location_values,
+)
+from .trade_classification import (
+    CANDIDATE_POLICIES,
+    CANDIDATE_POLICY_FULL,
 )
 
 MODEL1_FEATURE_COLUMNS = ("m1_side", "m1_win_probability", "m1_margin")
@@ -65,6 +69,9 @@ class TrainedPackageEngine:
         self.metadata = metadata
         self.asset = asset
         self.version = str(metadata.get("version"))
+        self.candidate_policy = str(
+            metadata.get("candidate_policy") or CANDIDATE_POLICY_FULL
+        )
         self.assets = list(metadata.get("assets") or [metadata.get("asset", asset)])
         self.filter_threshold = float(metadata["filter"]["threshold"])
         self.payout_rate = float(metadata["filter"].get("payout_rate", 0.86))
@@ -93,10 +100,22 @@ class TrainedPackageEngine:
 
     @staticmethod
     def _validate(metadata: Mapping[str, object], asset: str) -> None:
-        if metadata.get("artifact_schema_version") != TRAINED_PACKAGE_SCHEMA_VERSION:
+        schema = metadata.get("artifact_schema_version")
+        if schema not in SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS:
             raise ValueError(
                 "Unsupported package artifact schema: rebuild the package"
             )
+        if schema == 5:
+            # Legacy v0-v2 packages predate the candidate policy and generated
+            # every schema reading for every event.
+            policy = str(metadata.get("candidate_policy") or CANDIDATE_POLICY_FULL)
+        else:
+            policy_value = metadata.get("candidate_policy")
+            if not isinstance(policy_value, str) or not policy_value:
+                raise ValueError("Schema 6 package has no candidate_policy")
+            policy = policy_value
+        if policy not in CANDIDATE_POLICIES:
+            raise ValueError(f"Unsupported candidate policy: {policy!r}")
         if metadata.get("feature_schema_version") != FEATURE_SCHEMA_VERSION:
             raise ValueError("Package directional feature contract is incompatible")
         if metadata.get("feature_names") != list(FEATURE_NAMES):

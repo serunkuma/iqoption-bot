@@ -10,7 +10,10 @@ from typing import TYPE_CHECKING, Any, Optional
 from engines.contracts import RuntimeState, Signal, TickData
 
 from .calibration import EventDrivenCalibration
-from .contract import EVENT_EXPIRY_SECONDS, TRAINED_PACKAGE_SCHEMA_VERSION
+from .contract import (
+    EVENT_EXPIRY_SECONDS,
+    SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS,
+)
 from .decision import (
     CandidateEvaluation,
     EventDecision,
@@ -20,7 +23,11 @@ from .event_detector import EventDetector
 from .feature_schema import EVENT_TYPES, READINGS_BY_EVENT
 from .filter_features import FilterFeatureBuilder
 from .package_inference import TrainedPackageEngine
-from .trade_classification import candidate_direction
+from .trade_classification import (
+    CANDIDATE_POLICY_FULL,
+    candidate_direction,
+    candidate_readings,
+)
 from .features import EventFeatureBuilder, InsufficientFeatureData
 from engines.signal.quality import normalize_quality
 
@@ -140,7 +147,7 @@ class TriggerEngine:
         metadata_path = package_dir / "metadata.json"
         with metadata_path.open("r", encoding="utf-8") as source:
             artifact_metadata = json.load(source)
-        if artifact_metadata.get("artifact_schema_version") == TRAINED_PACKAGE_SCHEMA_VERSION:
+        if artifact_metadata.get("artifact_schema_version") in SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS:
             self._package_engine = TrainedPackageEngine(package_dir, asset)
             self._trained_engine = self._package_engine
             self._trained_asset = asset
@@ -383,10 +390,13 @@ class TriggerEngine:
         if payout <= 0.0:
             payout = float(engine.payout_rate)
         cooldown = float(getattr(self.calibration, "signal_cooldown_seconds", 120.0))
+        candidate_policy = str(
+            getattr(engine, "candidate_policy", CANDIDATE_POLICY_FULL)
+        )
         candidates = []
         for event in events:
             poc_3 = float(event.levels["poc_3"])
-            for reading in READINGS_BY_EVENT.get(event.event_id, ()):
+            for reading in candidate_readings(event.event_id, candidate_policy):
                 direction = candidate_direction(
                     reading,
                     event.event_direction,
@@ -556,6 +566,7 @@ class TriggerEngine:
                 "expected_value": best["expected_value"],
                 "payout_rate": payout,
                 "package_version": engine.version,
+                "candidate_policy": candidate_policy,
                 "trained_package": True,
                 "live_override": bool(live_override_active),
                 "live_override_reason": (

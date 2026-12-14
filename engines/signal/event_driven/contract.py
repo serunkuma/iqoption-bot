@@ -15,9 +15,11 @@ EVENT_EXPIRY_SECONDS: int = 60
 # carry one directional model; schema 3 packages carry the directional model and
 # the regime filter. Schema 4 adds location geometry and a two-reading filter.
 # Schema 5 aligns both models to the rule-chosen direction and removes the
-# hour-context, regime-policy and dead-band gates.
+# hour-context, regime-policy and dead-band gates. Schema 6 adds the candidate
+# policy (v3 serves edge_rotation: events 1/4/5 rotation only).
 TRAINED_ARTIFACT_SCHEMA_VERSION: int = 2
-TRAINED_PACKAGE_SCHEMA_VERSION: int = 5
+TRAINED_PACKAGE_SCHEMA_VERSION: int = 6
+SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS: Tuple[int, ...] = (5, 6)
 
 # Training labels keep the tuple shape used by the dataset, ledger and replay
 # code. It contains exactly the one supported event horizon.
@@ -27,6 +29,7 @@ EVENT_LABEL_EXPIRIES: Tuple[int, ...] = (EVENT_EXPIRY_SECONDS,)
 __all__ = [
     "EVENT_EXPIRY_SECONDS",
     "EVENT_LABEL_EXPIRIES",
+    "SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS",
     "TRAINED_ARTIFACT_SCHEMA_VERSION",
     "TRAINED_PACKAGE_SCHEMA_VERSION",
 ]

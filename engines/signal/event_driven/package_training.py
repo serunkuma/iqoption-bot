@@ -41,7 +41,6 @@ from .dataset import read_training_records
 from .feature_schema import (
     FEATURE_NAMES,
     FEATURE_SCHEMA_VERSION,
-    READINGS_BY_EVENT,
 )
 from .filter_features import (
     CORE_FILTER_FEATURES,
@@ -55,7 +54,12 @@ from .location_features import (
     direction_location_values,
     filter_location_values,
 )
-from .trade_classification import candidate_direction
+from .trade_classification import (
+    CANDIDATE_POLICIES,
+    CANDIDATE_POLICY_EDGE_ROTATION,
+    candidate_direction,
+    candidate_readings,
+)
 
 TIE_RULES: Tuple[str, ...] = ("loss", "push", "win")
 MIN_META_SAMPLES = 10
@@ -130,12 +134,15 @@ def train_two_model_package(
     random_state: int = 42,
     payout_rate: float = 0.86,
     purge_seconds: Optional[float] = None,
+    candidate_policy: str = CANDIDATE_POLICY_EDGE_ROTATION,
 ) -> PackageTrainingResult:
     """Train one directional + calibrated filter package for the given assets."""
     if not assets:
         raise ValueError("At least one asset is required")
     if len(set(assets)) != len(assets):
         raise ValueError("Asset list must not contain duplicates")
+    if candidate_policy not in CANDIDATE_POLICIES:
+        raise ValueError(f"Unknown candidate policy: {candidate_policy!r}")
     for asset in assets:
         if not asset or Path(asset).name != asset or asset in (".", ".."):
             raise ValueError("Asset must be a non-empty path-safe name")
@@ -199,7 +206,9 @@ def train_two_model_package(
         ],
         dtype=float,
     )
-    candidates = _build_candidates(usable, deltas, tie_rule)
+    candidates = _build_candidates(
+        usable, deltas, tie_rule, candidate_policy=candidate_policy
+    )
     if len(candidates) < minimum:
         raise ValueError(
             f"Insufficient candidates for {assets}: {len(candidates)} < {minimum}"
@@ -415,6 +424,7 @@ def train_two_model_package(
     }
     metadata = {
         "artifact_schema_version": TRAINED_PACKAGE_SCHEMA_VERSION,
+        "candidate_policy": candidate_policy,
         "package_kind": "asset_specific" if len(asset_columns) == 1 else "pooled",
         "feature_schema_version": FEATURE_SCHEMA_VERSION,
         "feature_names": list(FEATURE_NAMES),
@@ -566,7 +576,10 @@ def _build_candidates(
     rows: Sequence[Mapping[str, object]],
     deltas,
     tie_rule: str,
+    candidate_policy: str = CANDIDATE_POLICY_EDGE_ROTATION,
 ) -> List[_Candidate]:
+    if candidate_policy not in CANDIDATE_POLICIES:
+        raise ValueError(f"Unknown candidate policy: {candidate_policy!r}")
     candidates: List[_Candidate] = []
     for index, row in enumerate(rows):
         delta = float(deltas[index])
@@ -576,7 +589,7 @@ def _build_candidates(
         event_direction = int(row["event_direction"])
         trigger_level = str(row["trigger_level"])
         poc_3 = float(levels["poc_3"])
-        for reading in READINGS_BY_EVENT.get(event_id, ()):
+        for reading in candidate_readings(event_id, candidate_policy):
             side = candidate_direction(reading, event_direction, price, poc_3)
             if side == 0:
                 continue

@@ -30,6 +30,10 @@ from engines.signal.event_driven.bar_stream import close_ticks, grid_name
 from engines.signal.event_driven.calibration import EventDrivenCalibration
 from engines.signal.event_driven.package_training import train_two_model_package
 from engines.signal.event_driven.replay import build_event_dataset
+from engines.signal.event_driven.trade_classification import (
+    CANDIDATE_POLICIES,
+    CANDIDATE_POLICY_EDGE_ROTATION,
+)
 from engines.storage.history_csv import read_candles, safe_asset_name
 from settings import load_settings
 
@@ -584,6 +588,7 @@ def _train_event(args: argparse.Namespace, settings) -> int:
         tie_rule=args.tie_rule,
         allow_small_dataset=args.allow_small,
         payout_rate=float(args.payout),
+        candidate_policy=args.candidate_policy,
     )
     manifest_path = _write_event_manifest(
         settings, args, asset=asset, package_dir=Path(result.artifact_path)
@@ -591,6 +596,7 @@ def _train_event(args: argparse.Namespace, settings) -> int:
     print(
         f"package {result.artifact_path}\n"
         f"asset={result.asset} version={result.version} "
+        f"candidate_policy={args.candidate_policy} "
         f"directional={result.directional_samples} meta={result.meta_samples} "
         f"dead_band={result.dead_band} filter_threshold={result.filter_threshold}\n"
         f"manifest {manifest_path}"
@@ -643,6 +649,7 @@ def _write_event_manifest(
         "artifact_path": str(package_dir.resolve()),
         "promotion_scope": "paper",
         "feature_schema_version": metadata.get("feature_schema_version"),
+        "candidate_policy": metadata.get("candidate_policy"),
         "payout_rate": float(args.payout),
         "observation_grid": _dataset_grid(Path(args.dataset)),
         "training_dataset": str(Path(args.dataset).resolve()),
@@ -681,6 +688,7 @@ def _promote(args: argparse.Namespace, settings) -> int:
         "artifact_path": str(package_dir.resolve()),
         "promotion_scope": args.scope,
         "feature_schema_version": metadata.get("feature_schema_version"),
+        "candidate_policy": metadata.get("candidate_policy"),
         "payout_rate": float(args.payout),
         "observation_grid": args.grid,
         "training_dataset": str(Path(args.dataset).resolve()) if args.dataset else None,
@@ -831,6 +839,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     train.add_argument("--asset", default=None)
     train.add_argument("--tie-rule", default="push")
     train.add_argument("--allow-small", action="store_true")
+    train.add_argument(
+        "--candidate-policy",
+        choices=CANDIDATE_POLICIES,
+        default=CANDIDATE_POLICY_EDGE_ROTATION,
+        help=(
+            "event candidate universe: edge_rotation (v3: events 1/4/5 "
+            "rotation only) or full (legacy v0-v2)"
+        ),
+    )
 
     inspect = sub.add_parser("inspect", help="Print a package manifest")
     inspect.add_argument("--package", required=True)

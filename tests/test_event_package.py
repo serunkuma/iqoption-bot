@@ -27,9 +27,16 @@ class FakePackage:
     filter_threshold = 0.50
     payout_rate = 0.86
 
-    def __init__(self, *, filter_score: float = 0.7, margin: float = 0.2) -> None:
+    def __init__(
+        self,
+        *,
+        filter_score: float = 0.7,
+        margin: float = 0.2,
+        candidate_policy: str = "full",
+    ) -> None:
         self.filter_score = filter_score
         self.margin = margin
+        self.candidate_policy = candidate_policy
 
     def predict_direction(self, features, asset, **kwargs):
         side = int(kwargs.get("side", 1))
@@ -141,6 +148,40 @@ class EventPackageTest(unittest.TestCase):
         second = trigger._generate_package_signal([event], snapshot, state)
         self.assertIsNone(second)
         self.assertEqual("cooldown", trigger.last_rejection["gate"])
+
+    def test_edge_rotation_policy_skips_non_edge_events(self) -> None:
+        snapshot, event = snapshot_and_event()
+        event2 = make_event(
+            event_id=2,
+            features=decision_features(),
+            levels=decision_levels(),
+            price=float(snapshot.source.current_price),
+            timestamp=float(snapshot.source.event_timestamp),
+        )
+        trigger = self._trigger(FakePackage(candidate_policy="edge_rotation"))
+        state = self._state(snapshot)
+        signal = trigger._generate_package_signal([event2], snapshot, state)
+        self.assertIsNone(signal)
+        self.assertEqual([], state.rows)
+
+    def test_edge_rotation_policy_trades_event_4_rotation_only(self) -> None:
+        snapshot, _ = snapshot_and_event()
+        event4 = make_event(
+            event_id=4,
+            features=decision_features(),
+            levels=decision_levels(),
+            price=float(snapshot.source.current_price),
+            timestamp=float(snapshot.source.event_timestamp),
+        )
+        trigger = self._trigger(FakePackage(candidate_policy="edge_rotation"))
+        state = self._state(snapshot)
+        signal = trigger._generate_package_signal([event4], snapshot, state)
+        self.assertIsNotNone(signal)
+        assert signal is not None
+        self.assertEqual("rotation", signal.context_snapshot["reading"])
+        self.assertEqual("edge_rotation", signal.context_snapshot["candidate_policy"])
+        self.assertEqual(1, len(state.rows))
+        self.assertEqual("rotation", state.rows[0]["reading"])
 
 
 if __name__ == "__main__":

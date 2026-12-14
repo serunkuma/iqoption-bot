@@ -128,14 +128,22 @@ The same command group owns both engines' corpora:
 
 ## The Observation Grid
 
-The active US 2000 package `v2` uses grid `tick`: live raw ticks are evaluated
-one per tick. History has bars, not ticks, so the training corpus is synthetic
-ticks generated from the stored 5s bars (`tools history_data synthesize-ticks`,
+The active US 2000 package `v3` uses grid `tick` and artifact schema 6 with
+`candidate_policy: edge_rotation`: candidates are rotation on events 1, 4, 5
+only; events 2 and 3 produce no candidates. Schema 5 packages (`v0`-`v2`) still
+load with the legacy `full` policy. Live raw ticks are evaluated one per tick.
+History has bars, not ticks, so the training corpus is synthetic ticks generated
+from the stored 5s bars (`tools history_data synthesize-ticks`,
 `provenance=synthetic_5s`): tick count scales with candle range and volume,
 timestamps sit inside the bar, and every bar's exact OHLC is preserved. That is
 structure, not observation; synthetic rows are never `live`.
 
 The close-5s experiment (`v1`, `close-5s-v1`) is kept only for comparison.
+
+`signal evaluate` writes shadow/admission summaries, per-event and per-session
+placement breakdowns, and candidate records when `--simulate-execution` is set.
+The v3 backtest corpus is under `data/event_datasets/US2000_N/v3_edge_rotation/`
+(`eval_v3_train.json`, `eval_v3_holdout.json`, `backtest_summary.md`).
 
 Training pins the payout it was fitted at (default 0.86) and writes a manifest
 with `promotion_scope` matching the lane (paper or live). The lane resolves

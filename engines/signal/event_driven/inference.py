@@ -10,6 +10,7 @@ from typing import Dict, Mapping, Tuple
 
 from .contract import (
     EVENT_EXPIRY_SECONDS,
+    SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS,
     TRAINED_ARTIFACT_SCHEMA_VERSION,
     TRAINED_PACKAGE_SCHEMA_VERSION,
 )
@@ -38,10 +39,10 @@ class TrainedSignalEngine:
         with metadata_path.open("r", encoding="utf-8") as source:
             metadata = json.load(source)
         schema = metadata.get("artifact_schema_version")
-        if schema == TRAINED_PACKAGE_SCHEMA_VERSION:
+        if schema in SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS:
             raise ValueError(
-                "Two-model training packages are not served by the runtime "
-                "yet; runtime integration is a separate contract"
+                "Two-model training packages are served by TrainedPackageEngine, "
+                "not TrainedSignalEngine"
             )
         if schema != TRAINED_ARTIFACT_SCHEMA_VERSION:
             raise ValueError(

@@ -132,7 +132,12 @@ def evaluate_package(
     deltas = [
         float(row["delta_pips_by_expiry"][EXPIRY_KEY]) for row in usable
     ]
-    candidates = training._build_candidates(usable, deltas, tie_rule or "push")
+    candidates = training._build_candidates(
+        usable,
+        deltas,
+        tie_rule or "push",
+        candidate_policy=engine.candidate_policy,
+    )
     non_tie = [index for index, c in enumerate(candidates) if not c.is_tie]
     if not non_tie:
         raise ValueError("No non-tie candidates to evaluate")
@@ -188,6 +193,8 @@ def evaluate_package(
     payload: Dict[str, object] = {
         "artifact": str(artifact_path),
         "version": metadata.get("version"),
+        "artifact_schema_version": metadata.get("artifact_schema_version"),
+        "candidate_policy": engine.candidate_policy,
         "assets": allowed,
         "tie_rule": tie_rule or "push",
         "payout_rate": payout,
@@ -208,6 +215,19 @@ def evaluate_package(
             key: _segment(group, payout)
             for key, group in sorted(_group(rows, "hour_bucket").items())
         },
+        "by_event_id": {
+            key: _segment(group, payout)
+            for key, group in sorted(_group(rows, "event_id").items())
+        },
+        "by_trigger_level": {
+            key: _segment(group, payout)
+            for key, group in sorted(_group(rows, "trigger_level").items())
+        },
+        "by_reading": {
+            key: _segment(group, payout)
+            for key, group in sorted(_group(rows, "reading").items())
+        },
+        "shadow": _shadow_summary(rows, payout),
     }
     if simulate:
         payload["placement"] = simulate_placements(
@@ -220,16 +240,69 @@ def evaluate_package(
                 "timestamp": row["timestamp"],
                 "day": row["day"],
                 "hour_bucket": row["hour_bucket"],
+                "event_id": row["event_id"],
+                "trigger_level": row["trigger_level"],
                 "reading": row["reading"],
                 "side": row["side"],
                 "probability": row["probability"],
+                "raw_score": row["raw_score"],
                 "win": row["win"],
                 "placement": row.get("placement", "skipped"),
             }
             for row in rows
             if row["passed"]
         ]
+        payload["candidate_records"] = [
+            {
+                "timestamp": row["timestamp"],
+                "day": row["day"],
+                "hour_bucket": row["hour_bucket"],
+                "event_id": row["event_id"],
+                "trigger_level": row["trigger_level"],
+                "reading": row["reading"],
+                "side": row["side"],
+                "p_dir": row["p_dir"],
+                "raw_score": row["raw_score"],
+                "probability": row["probability"],
+                "win": row["win"],
+                "passed": row["passed"],
+                "placement": row.get("placement", "filtered"),
+            }
+            for row in rows
+        ]
     return payload
+
+
+def _shadow_summary(
+    rows: Sequence[Mapping[str, object]], payout: float
+) -> Dict[str, object]:
+    """Outcome summary for every evaluated candidate and admission group."""
+
+    def _summary(items: Sequence[Mapping[str, object]]) -> Dict[str, object]:
+        n = len(items)
+        if not n:
+            return {"n": 0, "win_rate": None, "expected_value": None}
+        wins = sum(1 for item in items if item["win"])
+        rate = wins / n
+        return {
+            "n": n,
+            "wins": wins,
+            "win_rate": rate,
+            "expected_value": round(rate * payout - (1.0 - rate), 6),
+            "pnl_stake1": round(sum(payout if item["win"] else -1.0 for item in items), 2),
+        }
+
+    passed = [r for r in rows if r["passed"]]
+    rejected = [r for r in rows if not r["passed"]]
+    return {
+        "all_candidates": _summary(rows),
+        "passed": _summary(passed),
+        "rejected_by_filter": _summary(rejected),
+        "by_event_id": {
+            str(event_id): _summary(group)
+            for event_id, group in sorted(_group(rows, "event_id").items())
+        },
+    }
 
 
 def simulate_placements(
@@ -287,6 +360,19 @@ def simulate_placements(
         ev = rate * payout - (1.0 - rate)
         return rate, ev, (low, high)
 
+    def _placed_group(items: Sequence[Mapping[str, object]]) -> Dict[str, object]:
+        wins = sum(1 for item in items if item["win"])
+        count = len(items)
+        return {
+            "placed": count,
+            "wins": wins,
+            "losses": count - wins,
+            "win_rate": (wins / count) if count else None,
+            "pnl_stake1": round(
+                sum(payout if item["win"] else -1.0 for item in items), 2
+            ),
+        }
+
     placed_rate, placed_ev, placed_ci = _rate(placed)
     skipped_rate, _, _ = _rate(skipped_open + skipped_cooldown)
     if rows:
@@ -323,6 +409,26 @@ def simulate_placements(
             }
             for day, value in sorted(by_day.items())
         },
+        "by_hour_bucket": {
+            key: _placed_group(group)
+            for key, group in sorted(
+                _group(placed, "hour_bucket").items()
+            )
+        }
+        if placed
+        else {},
+        "by_event_id": {
+            key: _placed_group(group)
+            for key, group in sorted(_group(placed, "event_id").items())
+        }
+        if placed
+        else {},
+        "by_reading": {
+            key: _placed_group(group)
+            for key, group in sorted(_group(placed, "reading").items())
+        }
+        if placed
+        else {},
         "cooldown_seconds": cooldown_seconds,
     }
 

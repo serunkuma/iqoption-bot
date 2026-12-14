@@ -12,6 +12,14 @@ from typing import Mapping, Tuple
 
 from .feature_schema import EVENT_TYPES, READINGS_BY_EVENT, TRADE_TYPE_BY_READING
 
+CANDIDATE_POLICY_FULL = "full"
+CANDIDATE_POLICY_EDGE_ROTATION = "edge_rotation"
+CANDIDATE_POLICIES: Tuple[str, ...] = (
+    CANDIDATE_POLICY_FULL,
+    CANDIDATE_POLICY_EDGE_ROTATION,
+)
+EDGE_ROTATION_EVENT_IDS = frozenset({1, 4, 5})
+
 
 def candidate_direction(
     reading: str,
@@ -43,9 +51,22 @@ def trade_type_for_reading(reading: str) -> str:
         raise ValueError(f"Unknown reading: {reading!r}") from exc
 
 
-def candidate_readings(event_id: int) -> Tuple[str, ...]:
+def candidate_readings(
+    event_id: int,
+    candidate_policy: str = CANDIDATE_POLICY_FULL,
+) -> Tuple[str, ...]:
+    """Return the readings the candidate policy allows for one event.
+
+    ``full`` preserves the legacy matrix: every schema reading for every event.
+    ``edge_rotation`` is the v3 universe: event 1/4/5 rotation only; events 2
+    and 3 produce no candidates.
+    """
     if type(event_id) is not int or event_id not in EVENT_TYPES:
         raise ValueError(f"Unknown event id: {event_id}")
+    if candidate_policy not in CANDIDATE_POLICIES:
+        raise ValueError(f"Unknown candidate policy: {candidate_policy!r}")
+    if candidate_policy == CANDIDATE_POLICY_EDGE_ROTATION:
+        return ("rotation",) if event_id in EDGE_ROTATION_EVENT_IDS else ()
     return READINGS_BY_EVENT[event_id]
 
 
@@ -61,6 +82,10 @@ def levels_available(levels: Mapping[str, float], names: Tuple[str, ...]) -> boo
 
 
 __all__ = [
+    "CANDIDATE_POLICIES",
+    "CANDIDATE_POLICY_EDGE_ROTATION",
+    "CANDIDATE_POLICY_FULL",
+    "EDGE_ROTATION_EVENT_IDS",
     "candidate_direction",
     "candidate_readings",
     "describe_event",
