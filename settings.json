@@ -6,6 +6,19 @@
       "symbol": "US2000_N",
       "active_id": 1473,
       "display_name": "US 2000 index",
+      "schedule": {
+        "timezone_offset_hours": 3.0,
+        "entry_buffer_seconds": 60,
+        "weekly": {
+          "mon": [["03:00", "23:59"]],
+          "tue": [["00:00", "01:00"], ["02:00", "23:59"]],
+          "wed": [["00:00", "01:00"], ["02:00", "23:59"]],
+          "thu": [["00:00", "01:00"], ["02:00", "23:59"]],
+          "fri": [["00:00", "01:00"], ["02:00", "23:59"]],
+          "sat": [],
+          "sun": []
+        }
+      },
       "signal": {
         "engine": "event_driven",
         "calibration_path": "config/event_driven.us2000.trained.json"

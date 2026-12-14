@@ -44,6 +44,16 @@ What the lane refuses:
 - a balance id that is missing, demo, or holds less than one stake
 - a package whose manifest is not `promotion_scope: live`
 - a payout quote below `execution.min_payout`
+- a live start when every lane's configured market schedule is closed
+
+Asset schedules are optional `asset.schedule` blocks in the settings document:
+`timezone_offset_hours`, `entry_buffer_seconds`, and a `weekly` map of local
+`[start, end]` windows. While a scheduled market break is active the watchdog
+does not report `feed_stalled` and stops no orders; entries are also blocked
+inside `entry_buffer_seconds` before a close so a 60-second contract never
+spans the break. Data-engine history is gap-aware and warms up again after the
+market reopens. `runner.py check` prints the schedule and current
+open/closed/entry status per lane.
 
 While running: `data/runs/{run_id}/run.json` records `mode: live`, the account id, the stake, and the day-ledger snapshot. Every settlement is folded into `data/trade/live-ledger/{UTC-day}.json`; a restart reads the same file, so the day's record is never reset. There is **no daily-loss cap**: create `data/trade/KILL` to stop new orders.
 

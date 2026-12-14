@@ -150,6 +150,15 @@ def _readiness_fields(runtime: SignalRuntime) -> dict[str, Any]:
     }
 
 
+def _lane_schedule(lane: Any) -> Any:
+    """Best-effort schedule lookup for both real lanes and test doubles."""
+
+    plan = getattr(lane, "plan", None)
+    settings = getattr(plan, "settings", None)
+    asset = getattr(settings, "asset", None)
+    return getattr(asset, "schedule", None)
+
+
 def _apply_execution_metadata(
     run_payload: dict[str, Any], execution: Any
 ) -> None:
@@ -465,11 +474,26 @@ async def _heartbeat_loop(
                         hook(settlement)
                     _record_settlement(settlement, lane.counters, status)
         if stop is not None and not stop.event.is_set():
-            ages = []
+            open_ages = []
             for lane in lanes:
-                last = lane.runtime.last_tick_time
+                schedule = _lane_schedule(lane)
+                if schedule is not None and not schedule.is_open(now):
+                    # A scheduled market break is not a dead feed. Idle the lane
+                    # without warning or stopping; warm-up restarts after reopen.
+                    lane.stalled = False
+                    warned.discard(lane.plan.symbol)
+                    continue
+                last = getattr(
+                    lane.runtime,
+                    "last_tick_wall_time",
+                    getattr(lane.runtime, "last_tick_time", None),
+                )
                 age = now - (last if last is not None else started)
-                ages.append(age)
+                if schedule is not None:
+                    since_open = schedule.seconds_since_open(now)
+                    if since_open is not None:
+                        age = min(age, since_open)
+                open_ages.append(age)
                 open_trade = bool(getattr(lane.execution, "active_trade", None))
                 lane.stalled = age >= (
                     FEED_ACTIVE_STOP_SECONDS if open_trade else FEED_STOP_SECONDS
@@ -484,8 +508,9 @@ async def _heartbeat_loop(
                     )
             # One closed chart is that asset idling, not a session failure: its
             # lane simply cannot signal, and a broker settlement still arrives on
-            # the heartbeat. Only a bridge with nothing left to say ends the run.
-            if lanes and all(age >= FEED_STOP_SECONDS for age in ages):
+            # the heartbeat. Only lanes whose market is open are watchdogged; the
+            # run stops only when every open lane's feed has gone silent.
+            if open_ages and all(age >= FEED_STOP_SECONDS for age in open_ages):
                 stop.request("feed_stalled")
         status.heartbeat(
             _heartbeat_payload(
@@ -557,6 +582,8 @@ async def _consume(
     consecutive_errors = 0
     aggregator = BarAggregator(bar_size) if bar_size else None
     grid_sequence = 0
+    asset_settings = getattr(settings, "asset", None) if settings is not None else None
+    schedule = getattr(asset_settings, "schedule", None)
 
     async def handle(tick) -> None:
         nonlocal consecutive_errors
@@ -565,6 +592,13 @@ async def _consume(
         if settlement is not None:
             runtime.on_settlement(settlement)
         _record_settlement(settlement, counters, status)
+        if schedule is not None and not schedule.entry_allowed(tick_time):
+            runtime.state.last_trade_block_reason = (
+                "market_closed"
+                if not schedule.is_open(tick_time)
+                else "pre_close_buffer"
+            )
+            return
         try:
             signal = runtime.on_tick(tick)
             consecutive_errors = 0
@@ -797,6 +831,18 @@ async def _run_paper_async(
             raise SettingsError(
                 f"kill switch present at {kill_switch}; refusing to start the "
                 "live lane"
+            )
+        schedules = [
+            (lane.symbol, getattr(lane.asset, "schedule", None))
+            for lane in settings.lanes
+        ]
+        if schedules and all(
+            schedule is not None and not schedule.is_open(time.time())
+            for _, schedule in schedules
+        ):
+            raise SettingsError(
+                "market is closed for every live lane; start during market hours "
+                "(the 60s entry buffer also blocks entries just before a close)"
             )
     plans = _build_plans(settings)
     primary = plans[0]
@@ -1044,6 +1090,16 @@ def _run_check(settings: Settings) -> int:
         effective_min = int(settings.execution.min_payout)
         if floor is not None:
             effective_min = max(effective_min, int(round(float(floor) * 100)))
+        schedule = getattr(plan.settings.asset, "schedule", None)
+        schedule_text = " schedule=none"
+        if schedule is not None:
+            now = time.time()
+            schedule_text = (
+                f" schedule={schedule.describe()}"
+                f" market={'open' if schedule.is_open(now) else 'closed'}"
+                f" entry={'allowed' if schedule.entry_allowed(now) else 'blocked'}"
+                f" buffer={schedule.entry_buffer_seconds:g}s"
+            )
         print(
             f"  lane {asset}: active_id={plan.settings.asset.active_id} "
             f"engine={lane.engine} engine_mode={lane.mode} "
@@ -1052,7 +1108,7 @@ def _run_check(settings: Settings) -> int:
             f"payout={plan.settings.execution.payout} "
             f"stake={plan.settings.execution.stake:g} "
             f"calibration={plan.settings.signal.calibration_path.name} "
-            f"{details}"
+            f"{details}{schedule_text}"
         )
     if settings.mode == "demo":
         print(

@@ -39,6 +39,7 @@ signal engine, calibration, stake, and payout, and the account is shared.
 | `signal` | Optional per-lane `{engine, calibration_path}`; falls back to the top-level `signal`. |
 | `stake` | Optional per-lane stake override; falls back to `execution.stake`. |
 | `payout` | Optional per-lane paper payout; falls back to `execution.payout`. |
+| `schedule` | Optional weekly market-hours schedule: `timezone_offset_hours`, `entry_buffer_seconds`, and `weekly` with `mon`..`sun` lists of `[start, end]` local times. The watchdog idles a scheduled-closed lane and entries are blocked inside the buffer before close. `23:59` is treated as end-of-day. |
 
 `Settings` keeps `asset` and `signal` as the **primary** lane (the first entry), so
 single-asset tools (`tools trade`, `tools signal`, `runner.py replay`) keep working.

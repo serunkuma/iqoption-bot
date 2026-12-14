@@ -11,6 +11,7 @@ the candidate ledger, and the stale-tick guard; the trigger is injected from
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Optional
 
 from engines.contracts import Candle, RuntimeState, Signal, TickData
@@ -42,6 +43,7 @@ class SignalRuntime:
         self.asset = settings.asset.symbol
         self._candidate_ledger = candidate_ledger
         self._last_tick_time: Optional[float] = None
+        self._last_tick_wall_time: Optional[float] = None
         self._stale_ticks = 0
 
         self.data_engine = DataEngine(
@@ -80,6 +82,12 @@ class SignalRuntime:
     def last_tick_time(self) -> Optional[float]:
         return self._last_tick_time
 
+    @property
+    def last_tick_wall_time(self) -> Optional[float]:
+        """Local receipt time of the last accepted tick (watchdog clock)."""
+
+        return self._last_tick_wall_time
+
     def set_payout(self, payout: float) -> None:
         """Update the payout the signal engines gate against."""
         self.state.payout_rate = float(payout)
@@ -100,6 +108,7 @@ class SignalRuntime:
             self._stale_ticks += 1
             return None
         self._last_tick_time = tick_time
+        self._last_tick_wall_time = time.time()
 
         update_broker_time(tick.timestamp_ms)
         snapshot = self.data_engine.on_tick(price=price, timestamp=tick_time)

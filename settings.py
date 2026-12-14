@@ -15,6 +15,8 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping, Optional, Tuple
 
+from engines.market.schedule import TradingSchedule
+
 
 class SettingsError(ValueError):
     """Raised when settings are missing or unsafe for paper mode."""
@@ -30,6 +32,8 @@ class AssetSettings:
     #: Optional per-asset payout for paper settlement; ``None`` uses
     #: ``execution.payout``. The broker's quoted payout differs per instrument.
     payout: Optional[float] = None
+    #: Optional weekly market-hours schedule (UTC offset + per-day windows).
+    schedule: Optional[TradingSchedule] = None
 
 
 @dataclass(frozen=True)
@@ -312,6 +316,16 @@ def _lane_settings(
         if payout >= 5.0:
             raise SettingsError(f"assets[{symbol}].payout must be less than 5.0")
 
+    schedule_raw = asset_raw.get("schedule")
+    schedule = None
+    if schedule_raw is not None:
+        try:
+            schedule = TradingSchedule.from_mapping(
+                _mapping(schedule_raw, f"assets[{symbol}].schedule")
+            )
+        except ValueError as exc:
+            raise SettingsError(f"assets[{symbol}].schedule: {exc}") from exc
+
     signal_raw = asset_raw.get("signal")
     if signal_raw is None:
         signal_raw = default_signal
@@ -332,6 +346,7 @@ def _lane_settings(
             display_name=str(asset_raw.get("display_name", "")),
             stake=stake,
             payout=payout,
+            schedule=schedule,
         ),
         signal=SignalSettings(
             engine=engine,
