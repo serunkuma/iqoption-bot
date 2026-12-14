@@ -76,7 +76,7 @@ Blitz orders on the demo balance and settles from the broker.
 .\.venv\Scripts\python.exe runner.py check
 
 # Deterministic replay, no browser (always paper)
-.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\bchusd_otc_derived_60s.jsonl --data-root .tmp\paper-replay
+.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
 
 # Live lane; mode=paper or mode=demo in settings.json
 .\.venv\Scripts\python.exe runner.py paper

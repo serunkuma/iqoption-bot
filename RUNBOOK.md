@@ -141,7 +141,7 @@ This prints each observed `active_id` with a count and whatever identity fields 
 Expected output:
 
 ```text
-check ok: run_mode=paper adapter=paper engine=cycle_driven engine_mode=rule asset=BCHUSD_otc active_id=2148 min_tick=... min_payout=85 kill_switch=... package=none
+check ok: run_mode=paper adapter=paper engine=event_driven engine_mode=trained asset=US2000_N active_id=1473 min_tick=0.01 floor=0.8600 min_payout=86 payout=0.86 kill_switch=... package=v0 scope=paper
 ```
 
 For `mode: demo` the adapter is `blitz_demo` and the command prints a warning that the run will place Blitz demo orders.
@@ -158,13 +158,20 @@ Expected log lines in `paper` mode:
 
 ```text
 [MODE] paper — local settlement only; no broker order is sent
-[START] run=<run_id> asset=BCHUSD_otc engine=cycle_driven mode=paper adapter=paper calibration=...
+[START] run=<run_id> asset=US2000_N engine=event_driven mode=paper adapter=paper calibration=...
 listening on ws://127.0.0.1:8766
 extension connected (1)
 ```
 
-In `demo` mode the banner is `[MODE] demo — broker demo orders WILL be sent ...`.
+In `demo` mode the banner is `[MODE] demo - broker demo orders WILL be sent ...`.
 Then open or reload the IQ Option Traderoom with the extension enabled.
+
+For the active US 2000 lane, open the `US2000:N` chart before starting: the
+extension only forwards the chart that is open. The lane logs
+`observation grid ohlc4-5s-v1` and aggregates raw ticks into 5s bars before the
+engine. Expect roughly 8 minutes of ticks before the profiles are ready and
+about an hour before the hour-control tier is warm; no signal is expected
+before then. Raw ticks are written to `data/ticks/US2000_N/{day}.csv`.
 
 ### 4b. Demo-only checks
 
@@ -252,7 +259,7 @@ A trade still open at shutdown is expected behaviour, not an error.
 No browser, no bridge:
 
 ```powershell
-.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\bchusd_otc_derived_60s.jsonl --data-root .tmp\paper-replay
+.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
 ```
 
 Replay always uses paper mode and an isolated data root. Use it to verify a code

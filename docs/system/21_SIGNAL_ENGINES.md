@@ -118,18 +118,28 @@ The same command group owns both engines' corpora:
 
 | Command | Engine | Input | Output |
 |---|---|---|---|
-| `run report` | cycle | broker candles | console / `--json` |
 | `signal report` | cycle | broker candles | console / `--json` |
 | `signal dataset --engine cycle_driven` | cycle | broker candles | `data/event_datasets/{asset}/cycle_bar.jsonl` |
-| `signal dataset --engine event_driven --ticks ...` | event | live tick corpus | `data/event_datasets/{asset}/event.jsonl` |
+| `signal dataset --engine event_driven` | event | stored 5s bars (default) | `data/event_datasets/{asset}/event.jsonl` |
+| `signal dataset --engine event_driven --ticks ...` | event | live tick corpus | same path |
 | `signal train --engine ...` | both | dataset | package + `data/models/{asset}/{version}.json` |
 | `signal evaluate` | event | package + dataset | per-fold and pooled metrics |
 | `signal inspect` | both | package | the metadata document |
 
-The event route reads the schema written by the [tick store](../data/07_TICK_STORE.md)
-(`received_at_ms`, `bid`, `ask`, optional `sequence`) and also accepts the older
-nanosecond capture files. Labels are the forward 60-second price delta from the
-recorded entry; `tie_rule=push` drops exact ties rather than inventing a side.
+## The Observation Grid
+
+History has bars, not ticks. The event route therefore expands each broker 5s
+bar to four prices at 0/25/50/75% of its width (`ohlc4-5s-v1`) and labels the
+dataset `provenance.source=broker_5s`. The live lane aggregates raw ticks into
+clock-aligned 5s bars and emits the same four points, so a package trained on
+history is served on the grid it learned. The manifest records
+`observation_grid`, and the runner logs it in `run.json`.
+
+The tick file route (`--ticks`) still exists for the live corpus
+(`received_at_ms`, `bid`, `ask`, optional `sequence`), and is the honest source
+once enough live ticks exist. Labels are the forward 60-second price delta from
+the recorded entry; `tie_rule=push` drops exact ties rather than inventing a
+side.
 
 Training pins the payout it was fitted at (default 0.86) and writes a manifest
 with `promotion_scope: paper`. The lane resolves that manifest before the bridge

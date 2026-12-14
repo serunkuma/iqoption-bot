@@ -72,7 +72,7 @@ The expansion exists so the existing pipeline can consume history in tick shape.
 | Path | Content | Provenance |
 |---|---|---|
 | `data/ticks/{asset}/{day}.csv` | normalized live ticks written by every paper/demo run | `live` |
-| `data/event_datasets/{asset}/event.jsonl` | event samples built from the tick corpus | derived from `live` |
+| `data/event_datasets/{asset}/event.jsonl` | event samples built from 5s bars or the tick corpus | `broker_5s` or derived from `live` |
 | `data/event_datasets/{asset}/cycle_bar.jsonl` | bar samples built from broker candles | derived from `broker_seed` |
 | `data/models/{asset}/{version}.json` | trained-package manifest (asset, artifact, paper scope) | artifact |
 
@@ -87,6 +87,7 @@ event dataset.
 | Value | Meaning |
 |---|---|
 | `broker_seed` | reported by the broker |
+| `broker_5s` | a 5s broker bar expanded to four ohlc4 observations (`ohlc4-5s-v1`); structure, not tick observation |
 | `candle_derived` | reconstructed from a candle |
 
 Any downstream consumer can separate them, and must: a derived row is structure, not microstructure.

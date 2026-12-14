@@ -28,10 +28,10 @@ def read_candles(
     path: Path | str,
     *,
     size: int = 60,
-    limit: int = 75,
+    limit: Optional[int] = 75,
 ) -> List[CandleSnapshot]:
     path = Path(path)
-    if not path.is_file() or limit <= 0:
+    if not path.is_file() or (limit is not None and limit <= 0):
         return []
     candles: List[CandleSnapshot] = []
     with path.open("r", encoding="utf-8", newline="") as handle:
@@ -59,7 +59,7 @@ def read_candles(
         if deduped and candle.start_timestamp == deduped[-1].start_timestamp:
             continue
         deduped.append(candle)
-    return deduped[-int(limit):]
+    return deduped if limit is None else deduped[-int(limit):]
 
 
 __all__ = ["candles_path", "read_candles", "safe_asset_name"]

@@ -25,6 +25,7 @@ from typing import Any, Iterable, Mapping, Optional
 from engines.execution.payout_log import PayoutLogger
 from engines.execution.blitz import BlitzExecutionEngine
 from engines.execution.paper import PaperExecutionEngine
+from engines.data.bars import BarAggregator, bar_size_from_grid, bar_ticks
 from engines.market.assets import AssetRegistry, default_registry_path
 from engines.market.feed import BridgeFeed
 from engines.market.ticks import TickRejected, normalize_tick
@@ -164,25 +165,15 @@ async def _consume(
     status: StatusReporter,
     counters: dict[str, int],
     tick_store: Optional[TickStore] = None,
+    bar_size: Optional[int] = None,
 ) -> None:
     consecutive_errors = 0
-    while True:
-        tick = await feed.next_tick()
-        if tick is None:
-            continue
+    aggregator = BarAggregator(bar_size) if bar_size else None
+    grid_sequence = 0
+
+    async def handle(tick) -> None:
+        nonlocal consecutive_errors
         tick_time = tick.timestamp_ms / 1000.0
-        counters["ticks"] += 1
-        if tick_store is not None:
-            tick_store.record(tick)
-        if journals.ticks is not None:
-            journals.ticks.write(
-                {
-                    "timestamp_ms": tick.timestamp_ms,
-                    "asset": tick.asset,
-                    "price": tick.current_price,
-                    "sequence": tick.sequence,
-                }
-            )
         settlement = await execution.on_tick(tick_time, tick.current_price)
         if settlement is not None and settlement.trade is not None:
             counters["settlements"] += 1
@@ -207,9 +198,9 @@ async def _consume(
             status.event("runtime_error", count=consecutive_errors)
             if consecutive_errors >= 3:
                 raise RuntimeError("halting the lane after repeated runtime errors")
-            continue
+            return
         if signal is None:
-            continue
+            return
         counters["signals"] += 1
         journals.signals.write(_signal_row(signal))
         status.event(
@@ -232,9 +223,9 @@ async def _consume(
                 except Exception:
                     pass
             status.event("order_error", detail=str(exc))
-            continue
+            return
         if trade is None:
-            continue
+            return
         counters["trades"] += 1
         status.event(
             "trade_open",
@@ -247,6 +238,39 @@ async def _consume(
             payout=trade.payout,
             option_id=trade.broker_option_id,
         )
+
+    while True:
+        raw = await feed.next_tick()
+        if raw is None:
+            continue
+        counters["ticks"] += 1
+        if tick_store is not None:
+            tick_store.record(raw)
+        if journals.ticks is not None:
+            journals.ticks.write(
+                {
+                    "timestamp_ms": raw.timestamp_ms,
+                    "asset": raw.asset,
+                    "price": raw.current_price,
+                    "sequence": raw.sequence,
+                }
+            )
+        if aggregator is None:
+            await handle(raw)
+            continue
+        bar = aggregator.push(raw.timestamp_ms / 1000.0, raw.current_price)
+        if bar is None:
+            continue
+        counters["bars"] += 1
+        for pseudo in bar_ticks(
+            bar,
+            size=bar_size,
+            asset=raw.asset,
+            sequence_start=grid_sequence + 1,
+        ):
+            grid_sequence = pseudo.sequence
+            counters["grid_ticks"] += 1
+            await handle(pseudo)
 
 
 def _resolve_active_id(settings: Settings, registry: AssetRegistry) -> int:
@@ -329,6 +353,11 @@ async def _run_paper_async(
     settings.validate_for_mode()
     lane = build_lane(settings)
     calibration = lane.calibration
+    package = lane.package
+    observation_grid = (
+        getattr(package, "observation_grid", "tick") if package is not None else "tick"
+    )
+    bar_size = bar_size_from_grid(observation_grid) if package is not None else None
     session = RunSession.open(
         settings,
         lane=lane,
@@ -371,6 +400,14 @@ async def _run_paper_async(
         "source": "broker_seed",
         "asset": history_asset,
     }
+    run_payload["signal"]["observation_grid"] = observation_grid
+    if bar_size:
+        LOGGER.info(
+            "observation grid %s: raw ticks are aggregated into %ds bars before "
+            "the signal engine sees them",
+            observation_grid,
+            bar_size,
+        )
     heartbeat_task: Optional[asyncio.Task] = None
     worker_task: Optional[asyncio.Task] = None
     last_tick_time: Optional[float] = None
@@ -437,6 +474,7 @@ async def _run_paper_async(
                 status,
                 counters,
                 tick_store=tick_store,
+                bar_size=bar_size,
             )
         )
         done, pending = await asyncio.wait(

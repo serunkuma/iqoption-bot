@@ -11,9 +11,9 @@ Status: Current
 | Limitation | Consequence |
 |---|---|
 | Real-money execution does not exist | Demo only; a live path still needs the validation gate |
-| No validated IQ-trained artifact | The pipeline exists (`tools signal dataset/train/evaluate`), but no package has cleared the gate on held-out live ticks; the cycle rule lane runs without one |
+| No validated IQ-trained artifact | v0 (US2000 5s) scored 53.87% on the Dec 11 holdout at the 53.76% gate - inside noise, AUC 0.53. It is a candidate for paper testing, not an edge |
+| 5s bars are structure, not ticks | The event corpus expands broker bars to ohlc4 points; it cannot show intrabar path or real tick density. Live ticks are collected separately |
 | Live tick corpus is fresh | `data/ticks` starts when a lane first runs; nothing before that can be recovered |
-| Historical ticks cannot be backfilled | Tick-corpus features start when live collection starts |
 | Single instrument | No rotation or portfolio behaviour |
 | Frame semantics partly unverified | Tick cadence and completeness are approximate; the live `positions` shape with an open entry is not fully captured |
 | No demonstrated edge | Every metric so far is a baseline or a wiring check |

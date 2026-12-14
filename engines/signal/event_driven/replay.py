@@ -158,18 +158,25 @@ def read_capture_csv(path: Path) -> Iterator[PriceTick]:
 
 
 def build_event_dataset(
-    tick_files: Sequence[Path],
-    output_path: Path,
-    asset: str,
-    pip_size: float,
-    min_tick_size: float,
+    tick_files: Sequence[Path] = (),
+    output_path: Path = Path("event.jsonl"),
+    asset: str = "",
+    pip_size: float = 0.0,
+    min_tick_size: float = 0.0,
     max_tick_delay_seconds: float = 2.0,
     detector_config: Optional[EventDetectorConfig] = None,
     provenance: Optional[Mapping[str, object]] = None,
     entry_delay_seconds: float = 0.0,
+    tick_sources: Optional[Sequence[Tuple[str, Iterable[PriceTick]]]] = None,
 ) -> ReplayStats:
-    if not tick_files:
-        raise ValueError("At least one tick-capture file is required")
+    if tick_sources is None:
+        if not tick_files:
+            raise ValueError("At least one tick-capture file is required")
+        tick_sources = [
+            (Path(path).stem, read_capture_csv(Path(path))) for path in tick_files
+        ]
+    if not tick_sources:
+        raise ValueError("At least one tick source is required")
     if not asset:
         raise ValueError("Asset must not be empty")
     if not math.isfinite(pip_size) or pip_size <= 0:
@@ -183,12 +190,15 @@ def build_event_dataset(
     if output_path.exists():
         raise FileExistsError(f"Refusing to overwrite existing dataset: {output_path}")
 
-    def _source_stream(path: Path, source_index: int):
-        for tick in read_capture_csv(path):
+    session_names = [str(name) for name, _ in tick_sources]
+
+    def _source_stream(iterator: Iterable[PriceTick], source_index: int):
+        for tick in iterator:
             yield (tick.timestamp, tick.sequence, source_index), tick
 
     streams = [
-        _source_stream(path, index) for index, path in enumerate(tick_files)
+        _source_stream(iterator, index)
+        for index, (_, iterator) in enumerate(tick_sources)
     ]
     ticks = heapq.merge(*streams, key=lambda item: item[0])
     feature_builder = EventFeatureBuilder()
@@ -250,7 +260,7 @@ def build_event_dataset(
             raise ValueError("Tick timestamps move backwards across input files")
         previous_tick_timestamp = tick.timestamp
         ticks_read += 1
-        session_id = tick_files[source_index].stem
+        session_id = session_names[source_index]
 
         ready_pending = []
         for pending_event in pending:

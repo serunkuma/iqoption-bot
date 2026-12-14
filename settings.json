@@ -2,13 +2,13 @@
   "schema_version": 3,
   "mode": "paper",
   "asset": {
-    "active_id": 2148,
-    "symbol": "BCHUSD_otc",
-    "display_name": "Bitcoin Cash OTC"
+    "active_id": 1473,
+    "symbol": "US2000_N",
+    "display_name": "US 2000 index"
   },
   "signal": {
-    "engine": "cycle_driven",
-    "calibration_path": "config/cycle_driven.bch.rule.json"
+    "engine": "event_driven",
+    "calibration_path": "config/event_driven.us2000.trained.json"
   },
   "bridge": {
     "host": "127.0.0.1",

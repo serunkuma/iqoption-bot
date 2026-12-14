@@ -1,9 +1,9 @@
-"""Bars-only cycle evaluation.
+"""Signal reports, datasets, and package training.
 
 ``report`` builds non-overlapping bar-close decisions from the broker candle
 corpus, applies the same rule gate the runtime uses, and prints the numbers the
-validation gate needs. It never claims an edge and never calls bar-close
-settlement a tick observation.
+validation gate needs. ``dataset``/``train``/``evaluate`` build the event or
+cycle corpus, fit a package, and score it. Nothing here claims an edge.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Iterable, List, Optional, Sequence
 
 from engines.data.candles import CANDLE_SECONDS, CandleSnapshot
-from engines.market.assets import names_match
+from engines.market.assets import AssetRegistry, default_registry_path, names_match
 from engines.signal.cycle_driven.calibration import CycleDrivenCalibration
 from engines.signal.cycle_driven.dataset import CycleSample
 from engines.signal.cycle_driven.dataset_bar import BarDataset, build_bar_samples
@@ -26,9 +26,11 @@ from engines.signal.cycle_driven.features import (
     FEATURE_SCHEMA_VERSION as CYCLE_FEATURE_SCHEMA_VERSION,
 )
 from engines.signal.cycle_driven.package_training import train_cycle_package
+from engines.signal.event_driven.bar_stream import bar_ticks, grid_name
 from engines.signal.event_driven.calibration import EventDrivenCalibration
 from engines.signal.event_driven.package_training import train_two_model_package
 from engines.signal.event_driven.replay import build_event_dataset
+from engines.storage.history_csv import read_candles, safe_asset_name
 from settings import load_settings
 
 from tools.history_data.storage import candles_path
@@ -295,13 +297,15 @@ def _sample_row(sample: CycleSample) -> dict[str, Any]:
     }
 
 
-def _asset_identity(settings, asset: str) -> str:
+def _asset_identity(settings, asset: Optional[str]) -> str:
     """The settings symbol when the requested asset is the configured one.
 
     History folders and CLI arguments use the broker name (``BCHUSD-OTC``);
     artifacts are pinned to the identity the runtime gates on
     (``BCHUSD_otc``). Anything else keeps the caller's spelling.
     """
+    if not asset:
+        return settings.asset.symbol
     if names_match(asset, settings.asset.symbol):
         return settings.asset.symbol
     return asset
@@ -364,7 +368,7 @@ def _build_dataset(args: argparse.Namespace, settings) -> int:
             f"payout {args.payout:.4f} is below the calibration floor "
             f"{calibration.payout_floor:.4f}"
         )
-    asset = args.asset
+    asset = args.asset or "BCHUSD-OTC"
     candles = _read_candles(
         candles_path(settings.storage.history_root, asset, args.size), args.size
     )
@@ -411,10 +415,35 @@ def _build_dataset(args: argparse.Namespace, settings) -> int:
     return 0
 
 
+def _bar_paths(settings, asset: str, size: int) -> list[Path]:
+    registry = AssetRegistry.load(default_registry_path(settings.repo_root))
+    entry = registry.find(asset)
+    folder = safe_asset_name(entry.name if entry is not None else asset)
+    return [settings.storage.history_root / folder / f"candles-{int(size)}s.csv"]
+
+
+def _read_bars(paths: list[Path], size: int):
+    candles: list = []
+    missing: list[Path] = []
+    for path in paths:
+        if not path.is_file():
+            missing.append(path)
+            continue
+        candles.extend(read_candles(path, size=size, limit=None))
+    if missing and not candles:
+        raise SystemExit(
+            "no bar file found: " + ", ".join(str(path) for path in missing)
+        )
+    candles.sort(key=lambda candle: candle.start_timestamp)
+    deduped = []
+    for candle in candles:
+        if deduped and candle.start_timestamp == deduped[-1].start_timestamp:
+            continue
+        deduped.append(candle)
+    return deduped
+
+
 def _build_event_dataset(args: argparse.Namespace, settings) -> int:
-    ticks = list(args.ticks or [])
-    if not ticks:
-        raise SystemExit("event dataset needs --ticks FILE [FILE ...]")
     calibration = EventDrivenCalibration.load(
         str(settings.resolve(args.calibration)) if args.calibration else None
     )
@@ -429,19 +458,56 @@ def _build_event_dataset(args: argparse.Namespace, settings) -> int:
         if args.output
         else settings.storage.datasets_root / asset / "event.jsonl"
     )
-    stats = build_event_dataset(
-        [Path(path) for path in ticks],
-        output,
-        asset,
-        pip_size,
-        min_tick,
-        max_tick_delay_seconds=args.max_tick_delay,
-        provenance={"source": "live_ticks", "files": [str(path) for path in ticks]},
-    )
+    ticks = list(args.ticks or [])
+    if ticks:
+        stats = build_event_dataset(
+            [Path(path) for path in ticks],
+            output,
+            asset,
+            pip_size,
+            min_tick,
+            max_tick_delay_seconds=args.max_tick_delay,
+            provenance={
+                "source": "live_ticks",
+                "files": [str(path) for path in ticks],
+                "observation_grid": "tick",
+            },
+        )
+        grid = "tick"
+    else:
+        size = int(args.bar_size)
+        paths = [Path(path) for path in args.bars] if args.bars else _bar_paths(
+            settings, asset, size
+        )
+        candles = _read_bars(paths, size)
+        if not candles:
+            raise SystemExit(
+                "no bars to expand; pass --bars FILE or harvest the asset first"
+            )
+        stream = bar_ticks(candles, size=size)
+        source_name = f"{paths[0].stem}" if len(paths) == 1 else f"bars-{size}s"
+        grid = grid_name(size)
+        stats = build_event_dataset(
+            output_path=output,
+            asset=asset,
+            pip_size=pip_size,
+            min_tick_size=min_tick,
+            max_tick_delay_seconds=args.max_tick_delay,
+            provenance={
+                "source": "broker_5s" if size == 5 else f"broker_{size}s",
+                "bar_size": size,
+                "expansion": grid,
+                "bar_files": [str(path) for path in paths],
+                "bars": len(candles),
+                "observation_grid": grid,
+            },
+            tick_sources=[(source_name, stream)],
+        )
     print(
         f"dataset {output}\n"
-        f"asset={asset} ticks={stats.ticks_read} events={stats.events_found} "
-        f"samples={stats.samples_written} missing_labels={stats.samples_without_labels}"
+        f"asset={asset} grid={grid} points={stats.ticks_read} "
+        f"events={stats.events_found} samples={stats.samples_written} "
+        f"missing_labels={stats.samples_without_labels}"
     )
     return 0
 
@@ -515,6 +581,22 @@ def _train_event(args: argparse.Namespace, settings) -> int:
     return 0
 
 
+def _dataset_grid(dataset_path: Path) -> str:
+    """Observation grid recorded by the dataset builder."""
+
+    try:
+        with Path(dataset_path).open("r", encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                provenance = row.get("provenance") or {}
+                return str(provenance.get("observation_grid") or "tick")
+    except (OSError, json.JSONDecodeError):
+        return "tick"
+    return "tick"
+
+
 def _write_event_manifest(
     settings,
     args: argparse.Namespace,
@@ -545,6 +627,7 @@ def _write_event_manifest(
         "promotion_scope": "paper",
         "feature_schema_version": metadata.get("feature_schema_version"),
         "payout_rate": float(args.payout),
+        "observation_grid": _dataset_grid(Path(args.dataset)),
         "training_dataset": str(Path(args.dataset).resolve()),
         "sample_limited": metadata.get("sample_limited"),
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -622,7 +705,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     dataset = sub.add_parser("dataset", help="Build a cycle bars-only dataset")
     dataset.add_argument("--engine", default="cycle_driven")
-    dataset.add_argument("--asset", default="BCHUSD-OTC")
+    dataset.add_argument("--asset", default=None)
     dataset.add_argument("--size", type=int, default=DEFAULT_SIZE)
     dataset.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
     dataset.add_argument("--output", default=None)
@@ -633,6 +716,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         nargs="+",
         default=None,
         help="event_driven: live tick CSV files (TickStore or capture format)",
+    )
+    dataset.add_argument(
+        "--bars",
+        nargs="+",
+        default=None,
+        help=(
+            "event_driven: broker bar CSV files; defaults to the stored "
+            "--bar-size series for --asset"
+        ),
+    )
+    dataset.add_argument(
+        "--bar-size",
+        type=int,
+        default=5,
+        help="event_driven: bar width in seconds when --bars is used",
     )
     dataset.add_argument(
         "--max-tick-delay",
@@ -650,7 +748,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     train.add_argument("--force", action="store_true")
     train.add_argument("--settings", default="settings.json")
     train.add_argument("--calibration", default=None)
-    train.add_argument("--asset", default="BCHUSD-OTC")
+    train.add_argument("--asset", default=None)
     train.add_argument("--tie-rule", default="push")
     train.add_argument("--allow-small", action="store_true")
 

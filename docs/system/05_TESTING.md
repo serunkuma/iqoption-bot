@@ -39,6 +39,8 @@ No test touches the network, a browser, or an account.
 | `test_storage.py` | Run store, journals, candidate ledger paths |
 | `test_dataset.py` | CSV parts, header, rotation, atomic rename, dedupe, status, manifest |
 | `test_tick_store.py` | Canonical live tick corpus: schema, dedupe, status, event replay read |
+| `test_bars.py` | 5s bar aggregation, ohlc4 offsets, offline/live grid parity |
+| `test_runner_bar_grid.py` | Runner aggregates raw ticks into 5s observations before the engine |
 | `test_event_dataset.py` | Event samples built from a live tick file |
 | `test_event_calibration.py` | Chain removal, 0.86 payout floor, asset tick-size lookup |
 | `test_event_decision.py` | Weighted decision engine: level floors, rotation direction, no chain fields |

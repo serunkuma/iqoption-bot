@@ -9,24 +9,35 @@ Status: Current
 ## Commands
 
 ```powershell
-# 1. build a dataset from the live tick corpus
-.\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset BCHUSD_otc --ticks data\ticks\BCHUSD_otc\2026-12-14.csv
+# 1. build a dataset from the stored 5s bars (default for the configured asset)
+.\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset US2000_N
 
 # 2. train the two-model event package at the configured payout
-.\.venv\Scripts\python.exe -m tools signal train --engine event_driven --asset BCHUSD_otc --dataset data\event_datasets\BCHUSD_otc\event.jsonl --output data\models\event --version v1
+.\.venv\Scripts\python.exe -m tools signal train --engine event_driven --asset US2000_N --dataset data\event_datasets\US2000_N\event.jsonl --output data\models\event_us2000 --version v1
 
 # 3. score the frozen package on a dataset (not a live result)
-.\.venv\Scripts\python.exe -m tools signal evaluate --package data\models\event\BCHUSD_otc\v1 --dataset data\event_datasets\BCHUSD_otc\event.jsonl --payout 0.86
+.\.venv\Scripts\python.exe -m tools signal evaluate --package data\models\event_us2000\US2000_N\v1 --dataset data\event_datasets\US2000_N\event.jsonl --asset US2000_N --payout 0.86
 
 # 4. inspect the trained metadata
-.\.venv\Scripts\python.exe -m tools signal inspect --package data\models\event\BCHUSD_otc\v1
+.\.venv\Scripts\python.exe -m tools signal inspect --package data\models\event_us2000\US2000_N\v1
 ```
 
-Training writes the artifact under `data/models/event/{asset}/{version}/` and a
-manifest at `data/models/{asset}/{version}.json`. The manifest names the asset,
-the artifact directory, the feature-schema version, the payout, and
-`promotion_scope: paper`. A lane in trained mode resolves that manifest and
-fails closed on an asset, scope, or artifact mismatch.
+The dataset route reads `candles-{size}s.csv` by default (`--bar-size 5`) and
+expands each bar to four observations at 0/25/50/75% of its width
+(`ohlc4-5s-v1`). A live tick corpus can be used instead with `--ticks`. The
+dataset records `provenance.source=broker_5s` and `observation_grid`; it is
+structure, not tick observation.
+
+Training writes the artifact under `data/models/event_us2000/{asset}/{version}/`
+and a manifest at `data/models/{asset}/{version}.json`. The manifest names the
+asset, the artifact directory, the feature-schema version, the payout, the
+observation grid, and `promotion_scope: paper`. A lane in trained mode resolves
+that manifest and fails closed on an asset, scope, or artifact mismatch.
+
+First run on US 2000 (Dec 7-11 2026, 81,900 5s bars): 45,766 samples, trained on
+Dec 7-10 and evaluated on Dec 11 -> 323 selected trades, 53.87% win rate at
+0.86, EV +0.002, filter AUC 0.53. The internal folds were 48-54%. That is a
+marginal, within-noise result, not an edge.
 
 The cycle engine uses the same four commands against the broker candle corpus
 (`--engine cycle_driven`, `tools signal report` for the rule baseline). Cycle

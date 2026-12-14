@@ -154,7 +154,8 @@
     "BA_otc": 0.01,
     "CITI_otc": 0.01,
     "MARA_otc": 1e-05,
-    "VISA_otc": 0.01
+    "VISA_otc": 0.01,
+    "US2000_N": 0.01
   },
   "pip_sizes": {
     "EURUSD_otc": 0.0001,
@@ -193,6 +194,7 @@
     "BA_otc": 0.1,
     "CITI_otc": 0.1,
     "MARA_otc": 0.1,
-    "VISA_otc": 0.1
+    "VISA_otc": 0.1,
+    "US2000_N": 1.0
   }
 }

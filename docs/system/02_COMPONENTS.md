@@ -17,6 +17,7 @@ Status: Current
 | Asset registry | Resolve `active_id` ↔ name; never guess | `engines/market/assets.py`, `asset_names.json` |
 | Asset discovery | Print observed `active_id` identities | `runner.py asset-discover` |
 | Tick normalization | Payload → `TickData`; reject bad price, wrong id, missing time | `engines/market/ticks.py` |
+| Observation grid | Aggregate raw ticks into clock-aligned bars and emit ohlc4 observations | `engines/data/bars.py` |
 | Feed | Subscribe for the configured asset, normalize events, count rejections | `engines/market/feed.py` |
 | Calibration | Load and validate the event calibration overlay | `engines/signal/calibration.py` |
 | Package preflight | Resolve and validate the configured event package | `engines/signal/packages.py` |

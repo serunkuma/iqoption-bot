@@ -35,8 +35,8 @@ engines/
   telemetry/                    heartbeat, event journal, run log
 runner.py                       paper | check | asset-discover | replay
 settings.json                   asset, signal, bridge, execution, storage
-config/cycle_driven.bch.rule.json        cycle rule lane (bar entry)
-config/event_driven.bch.manual.json      event manual lane (static weights)
+config/cycle_driven.bch.rule.json        cycle rule lane (kept as dead code)
+config/event_driven.us2000.trained.json  event trained lane (US2000 5s package)
 ```
 
 No runtime import of the donor's `core` or `engines` packages. See [Donor Absorption Record](../reference/DONOR_ABSORPTION.md).
@@ -51,6 +51,8 @@ Chrome extension
   -> iqoption_api/ticks.py         per-asset subscription, received_at, stale guard
   -> engines/market/ticks.py       price = close; time = received_at; reject bad id/price/time
   -> engines/market/feed.py        BridgeFeed: configured asset -> normalized ticks
+  -> engines/data/bars.py          5s observation grid when the package pins one
+                                   raw ticks -> 4 points per completed bar
   -> execution.on_tick             settle anything due (paper) / drain broker result
   -> engines/signal/runtime.py     DataEngine.on_tick -> snapshot
                                    CandidateLedger.on_tick
@@ -80,15 +82,15 @@ closed. The active configuration is:
 
 ```json
 {
-  "engine": "cycle_driven",
-  "calibration_path": "config/cycle_driven.bch.rule.json"
+  "engine": "event_driven",
+  "calibration_path": "config/event_driven.us2000.trained.json"
 }
 ```
 
-The cycle rule lane uses `trigger_mode: "bar"` and a payout floor equal to the
-quoted demo payout. The event lane can switch to
-`config/event_driven.bch.manual.json` for a manual-mode wiring check. See
-[Signal Engines](21_SIGNAL_ENGINES.md).
+The event lane is trained-only for US 2000: the overlay names a pinned manifest
+(`data/models/US2000_N/v0.json`, scope `paper`) and the lane refuses to start
+without it. The cycle rule lane is kept as a bars-only reference and is not the
+active engine. See [Signal Engines](21_SIGNAL_ENGINES.md).
 
 ---
 
@@ -206,7 +208,7 @@ See [Configuration](03_CONFIGURATION.md).
 .\.venv\Scripts\python.exe runner.py asset-discover
 
 # Deterministic fixture replay (no browser)
-.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\bchusd_otc_derived_60s.jsonl --data-root .tmp\paper-replay
+.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
 
 # Live lane; settings.mode selects paper or demo
 .\.venv\Scripts\python.exe runner.py paper
@@ -226,12 +228,12 @@ See [Configuration](03_CONFIGURATION.md).
 ```powershell
 .\.venv\Scripts\python.exe -m unittest tests.test_settings tests.test_ticks tests.test_tick_normalization tests.test_feed tests.test_assets tests.test_event_runtime tests.test_cycle_driven tests.test_cycle_dataset tests.test_signal_lane tests.test_signal_runtime_cycle tests.test_paper_execution tests.test_execution_blitz tests.test_full_flow tests.test_runner_demo tests.test_report tests.test_storage -v
 .\.venv\Scripts\python.exe runner.py check
-.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\bchusd_otc_derived_60s.jsonl --data-root .tmp\paper-replay
+.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
 .\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.86
 .\.venv\Scripts\python.exe tools\check_docs.py
 ```
 
-`tests/fixtures/bchusd_otc_derived_60s.jsonl` is **derived ticks** (`provenance: candle_derived`, `ohlc4-v1`) expanded from six hours of stored 60s BCHUSD-OTC candles. It exists to exercise the wiring, not as observations and not as a backtest: it carries no intrabar path and no tick density. A replay whose fixture belongs to another asset now exits `1` and names the rejection reason instead of reporting all zeros.
+`tests/fixtures/us2000_5s_ticks.jsonl` is **broker 5s structure** (`provenance: broker_5s`) expanded to four ohlc4 points per bar over two hours of stored US2000:N bars. It exists to exercise the wiring and the 5s observation grid, not as observations and not as a backtest: it carries no intrabar path and no tick density. A replay whose fixture belongs to another asset exits `1` and names the rejection reason instead of reporting all zeros.
 
 ---
 

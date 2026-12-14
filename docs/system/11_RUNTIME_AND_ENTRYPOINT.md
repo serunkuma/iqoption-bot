@@ -35,7 +35,7 @@ Global flags:
 ```powershell
 .\.venv\Scripts\python.exe runner.py check
 .\.venv\Scripts\python.exe runner.py asset-discover --seconds 30
-.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\bchusd_otc_derived_60s.jsonl --data-root .tmp\paper-replay
+.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
 .\.venv\Scripts\python.exe runner.py paper
 ```
 

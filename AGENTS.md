@@ -78,8 +78,8 @@ iqoption-bot/
 ├── settings.json                   # Asset, signal, bridge, execution, storage, telemetry
 ├── asset_names.json                # Generated asset registry: active_id -> name + metadata
 ├── config/
-│   ├── cycle_driven.bch.rule.json      # Cycle rule lane (bar entry)
-│   └── event_driven.bch.manual.json    # Event manual lane (static weights)
+│   ├── cycle_driven.bch.rule.json      # Cycle rule lane (kept as dead code)
+│   └── event_driven.us2000.trained.json # Event trained lane (US2000 5s package)
 ├── iqoption_api/                   # Bridge, tick subscriptions, protocol shapes, Blitz orders
 │   ├── transport.py                # ws 8766 bridge, shared with the history tool
 │   ├── ticks.py                    # per-asset tick subscriptions over that one stream
@@ -194,7 +194,7 @@ A trade run and the paper lane both want the bridge, so a live order and a live 
 .\.venv\Scripts\python.exe runner.py check
 
 # Deterministic fixture replay, no browser (always paper)
-.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\bchusd_otc_derived_60s.jsonl --data-root .tmp\paper-replay
+.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
 
 # Live lane; settings.mode = paper | demo
 .\.venv\Scripts\python.exe runner.py paper
@@ -207,10 +207,13 @@ A trade run and the paper lane both want the bridge, so a live order and a live 
 .\.venv\Scripts\python.exe -m tools signal train --engine cycle_driven --asset BCHUSD-OTC --dataset data\event_datasets\BCHUSD_OTC\cycle_bar.jsonl --output data\models\cycle --version v1
 .\.venv\Scripts\python.exe -m tools signal inspect --package data\models\cycle\BCHUSD_OTC\v1
 
-# Event dataset from recorded live ticks, then train, score, and inspect
-.\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset BCHUSD_otc --ticks data\ticks\BCHUSD_otc\2026-12-14.csv
-.\.venv\Scripts\python.exe -m tools signal train --engine event_driven --asset BCHUSD_otc --dataset data\event_datasets\BCHUSD_otc\event.jsonl --output data\models\event --version v1
-.\.venv\Scripts\python.exe -m tools signal evaluate --package data\models\event\BCHUSD_otc\v1 --dataset data\event_datasets\BCHUSD_otc\event.jsonl --payout 0.86
+# Event dataset from the stored 5s bars, then train, score, and inspect
+.\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset US2000_N
+.\.venv\Scripts\python.exe -m tools signal train --engine event_driven --asset US2000_N --dataset data\event_datasets\US2000_N\event.jsonl --output data\models\event_us2000 --version v1
+.\.venv\Scripts\python.exe -m tools signal evaluate --package data\models\event_us2000\US2000_N\v1 --dataset data\event_datasets\US2000_N\event.jsonl --asset US2000_N --payout 0.86
+
+# Same route from a live tick file (the store every paper run appends)
+.\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset US2000_N --ticks data\ticks\US2000_N\2026-12-14.csv
 
 # Run report and broker reconciliation
 .\.venv\Scripts\python.exe -m tools report --run latest
@@ -220,6 +223,8 @@ A trade run and the paper lane both want the bridge, so a live order and a live 
 `mode: demo` sends Blitz demo orders; the banner and `run.json` say so. `replay` forces paper. Ctrl+C during an open demo trade waits for the broker settlement, bounded by the contract plus `execution.shutdown_settle_seconds`.
 
 Training defaults to a payout of 0.86. The break-even win rate is `1 / (1 + 0.86) = 53.76%`; a package below that gate on held-out sessions is not an edge. `signal evaluate` scores a frozen package on a dataset — it is not a live result.
+
+US2000 is served on a **5s ohlc4 observation grid**: each broker 5s bar becomes four observations at 0/25/50/75% of the bar. The package manifest pins `observation_grid: ohlc4-5s-v1`, and the live lane aggregates raw ticks into clock-aligned 5s bars before the signal engine sees them. Ticks remain the live source and the tick store still records every raw tick.
 
 Every live paper or demo run appends normalized ticks to `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`). That store is the training corpus; derived ticks never enter it. `history_data status` reports its row counts.
 
@@ -278,7 +283,7 @@ signal        -> (future) broker order -> live Blitz (demo proven first)
 | — | `schema_version` | Settings schema version; currently `3` |
 | — | `mode` | `paper` (local settlement) or `demo` (Blitz demo orders); `live` is rejected |
 | `asset` | `active_id` | Optional override; resolved from the asset registry when null |
-| `asset` | `symbol` | **Primary identity**, e.g. `BCHUSD_otc` |
+| `asset` | `symbol` | **Primary identity**, e.g. `US2000_N` (broker name `US2000:N`) |
 | `asset` | `display_name` | Human-readable label |
 | `signal` | `engine` | `cycle_driven` or `event_driven`; exactly one runs |
 | `signal` | `calibration_path` | That engine's calibration overlay |
@@ -376,11 +381,15 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 | 2026-12-14 | A trained package is resolved through a manifest in `data/models/{asset}/{version}.json` with `promotion_scope: paper` | The trainer emits `metadata.json`; the lane needs a reviewable pin naming asset, artifact, scope, and payout. A mismatch fails closed before the bridge opens |
 | 2026-12-14 | `RunSession` owns run identity, journals, payload, and report finalisation | Paper, demo, and replay had three copies of the same bookkeeping; one owner means one `run.json` shape and one place a field is added |
 | 2026-12-14 | `tests/test_architecture.py` enforces package import boundaries | A layering rule that is only documented decays; the test reads source, so a forbidden import fails even if never executed |
+| 2026-12-14 | The active asset is US 2000 (`US2000_N`, broker `US2000:N`, active_id `1473`) | The user chose the index; its 5s history is the only continuous week-long corpus available. The OTC variant was rejected because there is no stored history for it |
+| 2026-12-14 | Training and backtesting run on a 5s ohlc4 grid; live ticks are aggregated to the same grid | History has no ticks, but a model trained on 5s bars and served on raw ticks would see different microstructure features. One observation unit keeps train and serve aligned; the tick subscription remains the live source |
+| 2026-12-14 | US2000 event lane runs `mode: trained` only; no manual config | The user's target is a trained event model. Manual weights were only a wiring check and are now dead code |
+| 2026-12-14 | v0 event package: trained on Dec 7-10 5s data, holdout Dec 11 = 53.87% at 0.86 (EV +0.002, AUC 0.53, 323 trades) | It technically clears the 53.76% gate but the margin is inside noise and the internal folds are weaker (48-54%). It is not evidence of an edge; paper live is the honest test |
 
 ### Known Limitations
 
 - History is **bars, not ticks**: no tick density, no real POC, no volume (`volume` is `0` on every frame).
-- Training features from history are structure-only; derived ticks are a compatibility view, not observations.
+- Training features from history are structure-only; 5s ohlc4 rows are `broker_5s`, derived 60s ticks are `candle_derived`, and neither is an observation.
 - Scrollback depth is whatever the platform serves; the report shows the oldest bar reached.
 - Demo execution exists: a signal can place one Blitz order and settle from the broker; there is no real-money path and no complete risk manager (no session or daily-loss caps).
 - The live `positions` reply has not been captured with an open entry; adoption depends on `external_id` or the nested raw event and halts if it cannot resolve one.
@@ -464,7 +473,7 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 16. **`iqoption_api/` owns the browser socket.** Tick consumers subscribe; they do not open sockets or ports.
 17. **Collect history by scrolling.** Do not add a send path for history; the page already asks for it.
 18. **Candles are canonical.** Never delete `candles-*s.csv`; derived ticks are reproducible.
-19. **Never call derived ticks observations.** They carry `provenance=candle_derived` and `ohlc4-v1`.
+19. **Never call derived ticks observations.** `candle_derived` rows use `ohlc4-v1`; 5s bar expansions carry `provenance=broker_5s` and `ohlc4-5s-v1`. Neither is a tick print.
 20. **Capture through `tools history_data harvest`.** Do not add a second capture path or bind the bridge twice.
 21. **Every wire-protocol claim cites a fixture hash.** No guessed frame names.
 22. **Journal the order intent before sending.** Never retry a `buy` frame.
@@ -510,9 +519,10 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 | 2026-12-14 | Added the canonical live tick store (`engines/storage/ticks.py`, `data/ticks`) written by every paper/demo run, `describe_ticks` in `history_data status`, broker-candle warm-up seeding, and event replay reading the tick-store schema | Implementation agent |
 | 2026-12-14 | Added `tools signal` dataset, train, evaluate, and inspect for both engines, the event-package manifest writer (`data/models/{asset}/{version}.json`), and cycle asset identity in package metadata | Implementation agent |
 | 2026-12-14 | Extracted `engines/runtime/` (`RunSession`, provenance), decoupled `engines/storage/candidates.py` from signal feature modules, trimmed the donor-only contracts, added the architecture boundary test, and ported the chain-free event decision/calibration/package tests | Implementation agent |
+| 2026-12-14 | Switched the active asset to US 2000: cleaned donor data/models/frames, deleted four unimported event modules and the BCH manual config, added the 5s ohlc4 dataset route, the live 5s aggregator, `observation_grid` in the package manifest, and trained/evaluated event package v0 | Implementation agent |
 
 ---
 
 ## 13. Last Updated
 
-**2026-12-14 — independent-system pass complete: donor chain memory deleted, 0.86 payout floor with a 53.76% gate, canonical live tick store, owned dataset/train/evaluate tools for both engines, `RunSession`, trimmed contracts, and enforced import boundaries**
+**2026-12-14 — US 2000 event lane on a 5s ohlc4 grid: donor data and dead modules removed, US2000_N identity, 45,766-sample dataset, v0 holdout 53.87% at the 53.76% gate, live bar aggregation wired**

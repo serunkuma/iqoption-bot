@@ -28,6 +28,7 @@ class TrainedPackageInfo:
     version: str
     promotion_scope: str
     manifest: Mapping[str, Any]
+    observation_grid: str = "tick"
 
 
 def resolve_trained_package(
@@ -95,6 +96,7 @@ def _resolve_event(
         version=str(manifest.get("version", "")),
         promotion_scope=scope,
         manifest=manifest,
+        observation_grid=str(manifest.get("observation_grid") or "tick"),
     )
 
 

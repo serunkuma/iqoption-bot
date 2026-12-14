@@ -1,0 +1,5 @@
+{
+  "mode": "trained",
+  "payout_floor": 0.86,
+  "trained_manifest": "data/models/US2000_N/v0.json"
+}

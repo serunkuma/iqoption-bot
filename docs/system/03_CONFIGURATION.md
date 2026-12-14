@@ -43,9 +43,9 @@ There are no environment-variable overrides. `Settings.settings_hash()` produces
 | Key | Meaning |
 |---|---|
 | `engine` | `cycle_driven` or `event_driven`; exactly one runs |
-| `calibration_path` | That engine's overlay, e.g. `config/cycle_driven.bch.rule.json` |
+| `calibration_path` | That engine's overlay, e.g. `config/event_driven.us2000.trained.json` |
 
-The overlay is intentionally small: the absorbed default calibration supplies detector bands, weights, expiry, and the asset tick size. Trained mode resolves a package; rule/manual mode needs none. See [Signal Engines](21_SIGNAL_ENGINES.md).
+The overlay is intentionally small: the default calibration supplies detector bands, weights, expiry, and the asset tick size. The active US 2000 lane resolves a pinned package (`mode: trained`); the cycle rule lane needs no artifact. See [Signal Engines](21_SIGNAL_ENGINES.md).
 
 ---
 

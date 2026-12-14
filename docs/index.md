@@ -33,7 +33,7 @@ Status: Current
 - [Labels, Payouts, and EV](data/06_LABELS_PAYOUTS_AND_EV.md) — Blitz expiry labels, breakeven, payout arithmetic
 - [Model Inputs](data/09_MODEL_INPUTS.md) — The event feature schema and its pin
 - [Broker History](data/10_BROKER_HISTORY.md) - Scrolling the chart, request/response pairing, timeframe trade-offs, validation
-- [Dataset Store](data/11_DATASET_STORE.md) - Canonical candles, derived ticks, provenance, what history cannot support
+- [Dataset Store](data/11_DATASET_STORE.md) - Canonical candles, derived ticks, 5s bars, provenance, what history cannot support
 - [AMT Feature Specification](data/05_AMT_FEATURE_SPEC.md) — Historical: the removed AMT feature stack
 - [Tick Store](data/07_TICK_STORE.md) — The canonical live tick corpus (`data/ticks`), its schema, writer, and gaps
 - [Snapshots and Continuity](data/08_SNAPSHOTS_AND_CONTINUITY.md) — Historical: the removed candle-close sampler
@@ -52,7 +52,7 @@ Status: Current
 - [Testing Strategy](system/05_TESTING.md) — What the suite covers and what it does not
 - [Security and Safety](system/06_SECURITY.md) — Secrets, live-trading safety, legal notes
 - [Data Pipeline](system/07_DATA_PIPELINE.md) — Tick ingress to dataset
-- [ML Pipeline](system/08_ML_PIPELINE.md) — Planned: IQ-owned event-model training
+- [ML Pipeline](system/08_ML_PIPELINE.md) — IQ-owned event dataset, training, and evaluation on the 5s grid
 - [Model Validation](system/09_MODEL_VALIDATION.md) — Training gate and promotion criteria
 - [Limitations and Backlog](system/10_LIMITATIONS_AND_BACKLOG.md) — Gaps and prioritised improvements
 - [Runtime and Entry Point](system/11_RUNTIME_AND_ENTRYPOINT.md) — Real commands and wiring

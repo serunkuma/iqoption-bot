@@ -25,6 +25,23 @@ held-out live ticks.
 
 ---
 
+## US 2000 event lane (2026-12-14)
+
+| Item | State |
+|---|---|
+| Asset identity | `US2000_N` (broker `US2000:N`, active_id 1473); 5s history Dec 7-11, 2026 |
+| Cleanup | donor captures, trade frames, models, and four unimported event modules removed |
+| Dataset | 45,766 event samples from 81,900 five-second bars (`ohlc4-5s-v1`, `broker_5s`) |
+| Training | package `v0`: trained Dec 7-10, 36,123 rows |
+| Holdout | Dec 11: 323 selected trades, 53.87% win rate at 0.86, EV +0.002, AUC 0.53 |
+| Live grid | raw ticks aggregated to clock-aligned 5s bars before the engine; `observation_grid` pinned in the manifest |
+| Next | paper live on `US2000:N` with `v0`; score the live week the same way |
+
+The holdout is marginal and inside noise. Paper live is the test, not the
+backtest.
+
+---
+
 ## Direction
 
 1. **IQ Option Bot is not Pocket Auto v3.** Pocket Auto v3 is a concept donor. The donor's Data Engine and both signal engines were absorbed once into `engines/` and are owned here; see [Donor Absorption Record](../reference/DONOR_ABSORPTION.md).
