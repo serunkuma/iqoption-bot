@@ -12,20 +12,21 @@ Status: Current
 |---|---|---|
 | WebSocket intercept | Wrap the page socket, forward every frame in both directions | `chrome-extension/inject.js` |
 | Local forwarder | Validate the sender, forward to the bridge, reconnect and queue | `chrome-extension/content.js` |
-| Bridge | One local socket: receive frames, send frames, remember recent frames, fan out to sinks | `iqoption_api/transport.py` |
+| Bridge | One local socket: receive frames from every open tab, send a frame to one client, remember recent frames, fan out to sinks | `iqoption_api/transport.py` |
 | Tick subscriptions | Filter the shared stream per asset, stamp `received_at`, queue ticks | `iqoption_api/ticks.py` |
 | Asset registry | Resolve `active_id` ↔ name; never guess | `engines/market/assets.py`, `asset_names.json` |
 | Asset discovery | Print observed `active_id` identities | `runner.py asset-discover` |
 | Tick normalization | Payload → `TickData`; reject bad price, wrong id, missing time | `engines/market/ticks.py` |
 | Observation grid | Aggregate raw ticks into clock-aligned bars and emit ohlc4 observations | `engines/data/bars.py` |
-| Feed | Subscribe for the configured asset, normalize events, count rejections | `engines/market/feed.py` |
+| Feed | Subscribe for one lane's asset, normalize events, count rejections | `engines/market/feed.py` |
 | Calibration | Load and validate the event calibration overlay | `engines/signal/calibration.py` |
-| Package preflight | Resolve and validate the configured event package | `engines/signal/packages.py` |
+| Package preflight | Resolve and validate each lane's event package | `engines/signal/packages.py` |
 | Event runtime | Data Engine update, candidate ledger, trigger evaluation, warmup flags | `engines/signal/runtime.py` |
 | Execution protocol | Async contract shared by paper and demo-broker adapters | `engines/execution/base.py` |
 | Paper execution | Open, hold, and settle one fixed-stake trade locally | `engines/execution/paper.py` |
-| Demo execution | Place one Blitz demo order, confirm, and settle from the broker | `engines/execution/blitz.py` |
-| Execution guard | Payout floor, one open trade, kill switch, cooldown, halt | `engines/execution/guard.py` |
+| Demo execution | Place one Blitz order, confirm, and settle from the broker | `engines/execution/blitz.py` |
+| Portfolio | Shared guard, per-asset and account exposure counts, live day ledger | `engines/execution/portfolio.py` |
+| Execution guard | Payout floor, open-trade refusal, kill switch, cooldown, halt | `engines/execution/guard.py` |
 | Fixed stake | Fixed-stake policy | `engines/risk/stake.py` |
 | Run store | Run metadata and directories | `engines/storage/runs.py` |
 | Journals | Events, signals, trades, ticks as JSONL | `engines/storage/journals.py` |

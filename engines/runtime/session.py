@@ -8,12 +8,13 @@ open a ``RunSession``, so a field added to ``run.json`` is added once.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Sequence
 
 from engines.runtime.provenance import (
     REPORT_SCHEMA_VERSION,
@@ -57,50 +58,23 @@ def ledger_dir(settings: Settings, run_id: str) -> Path:
     return settings.storage.ledger_root / settings.mode / run_id
 
 
-def run_metadata(
-    settings: Settings,
-    *,
-    run_id: str,
-    lane: Any,
-    calibration: Any,
+def lane_metadata(
+    settings: Settings, *, lane: Any, calibration: Any
 ) -> Dict[str, Any]:
+    """Asset, signal, calibration, and package for one lane.
+
+    ``settings`` is the lane's own view, so ``settings.asset`` and
+    ``settings.signal`` name that lane's asset and engine.
+    """
+
     calibration_path = settings.resolve(settings.signal.calibration_path)
     package = lane.package
-    adapter = (
-        "paper"
-        if settings.mode == "paper"
-        else "blitz_live"
-        if settings.mode == "live"
-        else "blitz_demo"
-    )
     return {
-        "run_id": run_id,
-        "mode": settings.mode,
-        "status": "starting",
-        "started_at": iso_now(),
-        "code_commit": code_commit(settings.repo_root),
-        "report_schema_version": REPORT_SCHEMA_VERSION,
         "asset": {
             "active_id": settings.asset.active_id,
             "symbol": settings.asset.symbol,
             "display_name": settings.asset.display_name,
         },
-        "execution": {
-            "adapter": adapter,
-            "bridge": {
-                "host": settings.bridge.host,
-                "port": settings.bridge.port,
-            },
-            "stake": settings.execution.stake,
-            "payout": settings.execution.payout,
-            "min_payout": settings.execution.min_payout,
-            "max_open_trades": settings.execution.max_open_trades,
-            "cooldown_seconds": settings.execution.cooldown_seconds,
-            "demo_only": settings.execution.demo_only,
-            "kill_switch_path": str(settings.execution.kill_switch_path),
-            "broker_journal": str(broker_journal_path(settings)),
-        },
-        "settings": settings.to_dict(),
         "signal": {
             "engine": lane.engine,
             "mode": lane.mode,
@@ -123,6 +97,62 @@ def run_metadata(
             else None
         ),
     }
+
+
+def run_metadata(
+    settings: Settings,
+    *,
+    run_id: str,
+    lane: Any,
+    calibration: Any,
+    plans: Optional[Sequence[Any]] = None,
+) -> Dict[str, Any]:
+    adapter = (
+        "paper"
+        if settings.mode == "paper"
+        else "blitz_live"
+        if settings.mode == "live"
+        else "blitz_demo"
+    )
+    primary = lane_metadata(settings, lane=lane, calibration=calibration)
+    payload = {
+        "run_id": run_id,
+        "mode": settings.mode,
+        "status": "starting",
+        "started_at": iso_now(),
+        "code_commit": code_commit(settings.repo_root),
+        "report_schema_version": REPORT_SCHEMA_VERSION,
+        "asset": primary["asset"],
+        "lanes": [
+            {"symbol": plan.settings.asset.symbol, **lane_metadata(
+                plan.settings, lane=plan.lane, calibration=plan.calibration
+            )}
+            for plan in (plans or [])
+        ],
+        "execution": {
+            "adapter": adapter,
+            "bridge": {
+                "host": settings.bridge.host,
+                "port": settings.bridge.port,
+            },
+            "stake": settings.execution.stake,
+            "payout": settings.execution.payout,
+            "min_payout": settings.execution.min_payout,
+            "max_open_trades": settings.execution.max_open_trades,
+            "max_open_trades_per_asset": getattr(
+                settings.execution, "max_open_trades_per_asset", 1
+            ),
+            "cooldown_seconds": settings.execution.cooldown_seconds,
+            "demo_only": settings.execution.demo_only,
+            "kill_switch_path": str(settings.execution.kill_switch_path),
+            "broker_journal": str(broker_journal_path(settings)),
+        },
+        "settings": settings.to_dict(),
+    }
+    payload["signal"] = primary["signal"]
+    payload["calibration"] = primary["calibration"]
+    payload["package"] = primary["package"]
+    return payload
 
 
 def execution_fields(execution: Any) -> Dict[str, Any]:
@@ -167,6 +197,7 @@ class RunSession:
         prefix: str,
         include_ticks: bool,
         with_ledger: bool = True,
+        plans: Optional[Sequence[Any]] = None,
     ) -> "RunSession":
         run_id = new_run_id(settings.asset.symbol, prefix=prefix)
         run_store = RunStore(settings.storage.run_root, run_id)
@@ -179,6 +210,7 @@ class RunSession:
                 run_id=run_id,
                 settings_hash=settings.settings_hash(),
                 feature_schema_version=lane.feature_schema_version,
+                assets=settings.symbols,
             )
             if with_ledger
             else None
@@ -188,6 +220,7 @@ class RunSession:
             run_id=run_id,
             lane=lane,
             calibration=calibration,
+            plans=plans,
         )
         return cls(
             settings=settings,
@@ -218,6 +251,7 @@ class RunSession:
         extra: Optional[Mapping[str, Any]] = None,
         execution: Any = None,
         broker_journal: Optional[Path] = None,
+        shutdown_reason: str = "finished",
     ) -> str:
         """Close journals, stamp the payload, and write the report.
 
@@ -229,10 +263,22 @@ class RunSession:
             return status_value
         self._closed = True
         self.journals.close()
+        finished_at = iso_now()
+        runtime_seconds = 0.0
+        try:
+            started = datetime.fromisoformat(
+                str(self.payload.get("started_at", "")).replace("Z", "+00:00")
+            )
+            ended = datetime.fromisoformat(finished_at)
+            runtime_seconds = max(0.0, (ended - started).total_seconds())
+        except (TypeError, ValueError):
+            runtime_seconds = 0.0
         self.payload.update(
             {
                 "status": status_value,
-                "finished_at": iso_now(),
+                "finished_at": finished_at,
+                "runtime_seconds": runtime_seconds,
+                "shutdown_reason": str(shutdown_reason or "finished"),
                 "session_archive": str(archive) if archive is not None else None,
                 "counters": dict(self.counters),
                 "readiness": dict(readiness),
@@ -252,11 +298,73 @@ class RunSession:
                     run_id=self.run_id,
                     broker_journal=broker_journal,
                     ledger_dir=ledger_dir(self.settings, self.run_id),
+                    shutdown_reason=str(shutdown_reason or "finished"),
                 )
                 self.run_store.write_run(self.payload)
             except Exception:
                 LOGGER.exception("run report failed")
+        summary_path = self._write_summary()
+        self._write_final_status(status_value, str(shutdown_reason or "finished"), summary_path)
         return status_value
+
+    def _write_summary(self) -> Path:
+        """Write the small, stable session artifact used by dashboards."""
+
+        payload = self.payload
+        summary = {
+            "schema_version": 1,
+            "run_id": self.run_id,
+            "mode": payload.get("mode"),
+            "asset": payload.get("asset"),
+            "lanes": payload.get("lanes"),
+            "status": payload.get("status"),
+            "started_at": payload.get("started_at"),
+            "finished_at": payload.get("finished_at"),
+            "runtime_seconds": payload.get("runtime_seconds"),
+            "shutdown_reason": payload.get("shutdown_reason"),
+            "counters": payload.get("counters"),
+            "readiness": payload.get("readiness"),
+            "execution": payload.get("execution"),
+            "portfolio": payload.get("portfolio"),
+            "report": payload.get("report"),
+        }
+        target = self.run_store.run_dir / "summary.json"
+        try:
+            target.write_text(
+                json.dumps(summary, indent=2, sort_keys=True, default=str) + "\n",
+                encoding="utf-8",
+            )
+            payload["session_summary"] = str(target)
+            self.run_store.write_run(self.payload)
+        except OSError:
+            LOGGER.exception("session summary write failed")
+        return target
+
+    def _write_final_status(
+        self,
+        status_value: str,
+        shutdown_reason: str,
+        summary_path: Path,
+    ) -> None:
+        payload = {
+            "run_id": self.run_id,
+            "status": status_value,
+            "mode": self.payload.get("mode"),
+            "asset": self.payload.get("asset", {}).get("symbol"),
+            "shutdown_reason": shutdown_reason,
+            "counters": self.payload.get("counters", {}),
+            "readiness": self.payload.get("readiness", {}),
+            "lanes": self.payload.get("lanes"),
+            "failed_lanes": self.payload.get("failed_lanes"),
+            "portfolio": self.payload.get("portfolio"),
+            "report": self.payload.get("report", {}),
+            "summary": str(summary_path),
+            "updated_at": iso_now(),
+        }
+        try:
+            self.status.finish(payload)
+        except Exception:
+            LOGGER.exception("final status write failed")
 
     def close(self) -> None:
         if self.log_handler is not None:

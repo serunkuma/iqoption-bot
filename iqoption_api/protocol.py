@@ -455,6 +455,24 @@ def parse_result(data: Mapping[str, Any]) -> Optional[bool]:
     return None
 
 
+def parse_tick_active_id(data: Mapping[str, Any]) -> Optional[int]:
+    """The ``active_id`` of a live price frame, or ``None``.
+
+    The bridge uses this to remember which open chart is streaming which asset,
+    so a command can be routed back to exactly that tab.
+    """
+
+    if data.get("name") not in ("candle-generated", "candles-generated"):
+        return None
+    message = data.get("msg")
+    if not isinstance(message, Mapping):
+        return None
+    try:
+        return int(message["active_id"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def parse_last_price(data: Mapping[str, Any]) -> Optional[tuple[int, float, Optional[float]]]:
     """``(active_id, close, at_seconds)`` from a price frame.
 

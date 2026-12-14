@@ -2,10 +2,28 @@
 
 Status: Current
 
-> Three adapters, one signal contract. `mode: paper` simulates locally;
-> `mode: demo` places Blitz orders on the demo balance; `mode: live` places real
-> orders on the pinned account. All broker lanes settle from the broker's own
+> Three adapters, one signal contract, one lane per asset. `mode: paper` simulates
+> locally; `mode: demo` places Blitz orders on the demo balance; `mode: live` places
+> real orders on the pinned account. All broker lanes settle from the broker's own
 > close event. Live has no loss cap.
+
+---
+
+## Lanes and the Portfolio
+
+A run is a set of **lanes**, one per configured asset. Each lane owns a tick
+subscription, a signal runtime, an observation grid, and one execution engine. The
+account is shared:
+
+`engines/execution/portfolio.py::Portfolio` holds the single `ExecutionGuard`, the
+open-trade registry, and the live day ledger. It refuses a trade when the asset
+already holds `max_open_trades_per_asset` positions or the account already holds
+`max_open_trades`. Because the guard is one object, a halt caused by any lane — kill
+switch, unconfirmed order, settlement timeout — stops every lane.
+
+An order frame is sent to **one** extension client: the tab whose chart streams that
+`active_id`. With five charts open, a broadcast would inject the same order into all
+five pages.
 
 ---
 
@@ -26,6 +44,7 @@ The runner builds the adapter from `settings.mode`:
 |---|---|---|
 | `paper` | `PaperExecutionEngine` | first local tick at/after expiry |
 | `demo` | `BlitzExecutionEngine` | broker `position-changed` (`win` / `loose`) |
+| `live` | `BlitzExecutionEngine` (real balance) | broker `position-changed` |
 
 Both write the same `TradeRecord` shape to `trades.jsonl`; `mode` distinguishes
 them. No paper outcome is ever promoted to a broker outcome.
@@ -42,10 +61,11 @@ them. No paper outcome is ever promoted to a broker outcome.
 
 | Gate | Rule |
 |---|---|
-| No open trade | `max_open_trades = 1` |
+| No open trade on this asset | `max_open_trades_per_asset`, default `1` |
+| Account has room | `max_open_trades` across all lanes |
 | Direction | `CALL` or `PUT` |
 | Signal fresh | `tick_time < signal_expires_at`, when set |
-| Payout known | `execution.payout > 0` |
+| Payout known | `execution.payout > 0`, or the lane's own `payout` |
 
 Entry is the current normalized tick; the signal price is recorded separately.
 
@@ -124,13 +144,15 @@ operator must reconcile with `tools trade positions`.
 
 | Guard | Paper | Demo broker |
 |---|---|---|
-| One open trade | yes | yes, plus the broker's own one-position check |
+| One open trade per asset | yes | yes, plus the broker's own per-asset position check |
+| Account-wide trade cap | `max_open_trades` | same, plus the broker's total position count |
+| Shared halt | one guard for every lane | same |
 | Fixed stake | yes | yes |
 | Payout floor | settings payout | live quote ≥ `execution.min_payout` |
 | Kill switch | not needed | `execution.kill_switch_path`, checked per order |
 | Journal before send | not needed | client intent, fsynced before the frame |
 | No retry | n/a | a timeout halts; a rate refusal corrects once only if still above the floor |
-| Reconcile on start | not needed | adopt or halt |
+| Reconcile on start | not needed | adopt or halt, per asset |
 | Session/loss caps | none | none (deliberate first-lane default) |
 
 ---

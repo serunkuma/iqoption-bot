@@ -197,8 +197,10 @@ the broker what it holds before failing: if a position exists on the
 
 | Guard | Behaviour |
 |---|---|
-| Demo only | refuses unless the balance type is 4 |
-| One open position | asks `portfolio.get-positions` before sending |
+| Demo only | in demo mode, refuses unless the balance type is 4 |
+| One position per asset | asks `portfolio.get-positions` and counts positions on **this** `active_id` |
+| Account position cap | the same reply counts every open position against `max_open_positions_total` |
+| Command routing | an order frame goes to one client: the tab whose chart streams the `active_id` |
 | Stake cap | `max_stake`, default 1.0 |
 | Session cap | `max_trades_per_session` |
 | Journal | intent written and fsynced before the frame leaves |
@@ -272,9 +274,13 @@ whole sequence including the refusal and correction in **0.934 s**.
 
 ## Known gaps
 
-- Only the demo balance has been exercised.
-- The 30-second floor is measured on BCHUSD-OTC; another asset may differ.
-- No real-money path, and none should be added without the validation gate.
+- Only the demo balance has exercised the order path in this document; the live
+  lane is an owner-authorized trial recorded in `run.json`, not validated protocol.
+- The 30-second floor is measured on BCHUSD-OTC; another asset may differ. Confirm
+  with `tools trade quote --asset <symbol>` before adding a lane.
+- Multi-tab routing is verified by unit test and by `run.json` attribution, but the
+  broker has not been observed rejecting a duplicate `request_id`; treat a broadcast
+  order frame as an incident, not a no-op.
 - Automated order placement likely violates the broker's terms; the demo account
   is the boundary.
 

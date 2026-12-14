@@ -22,7 +22,7 @@ from typing import Any, Callable, Deque, Mapping, Optional
 
 from engines.contracts import RuntimeState, Signal
 from engines.execution.payout_log import PayoutLogger, PayoutReading
-from engines.execution.guard import ExecutionGuard, ExecutionGuardConfig
+from engines.execution.portfolio import Portfolio
 from engines.execution.models import Settlement, TradeRecord
 from iqoption_api import (
     CapExceeded,
@@ -64,6 +64,7 @@ class BlitzExecutionEngine:
         demo: bool = True,
         balance_id: Optional[int] = None,
         live_ledger: Optional[Any] = None,
+        portfolio: Optional[Portfolio] = None,
     ) -> None:
         self.settings = settings
         self.client = client
@@ -76,24 +77,13 @@ class BlitzExecutionEngine:
         self.execution = settings.execution
         self.demo = bool(demo)
         self.balance_id = int(balance_id) if balance_id is not None else None
-        self._live_ledger = live_ledger
+        # One portfolio per process; a lone engine (tests, tools) gets its own.
+        self.portfolio = portfolio or Portfolio(settings, live_ledger=live_ledger)
+        self._live_ledger = live_ledger or self.portfolio.live_ledger
         self.min_payout = int(
             min_payout if min_payout is not None else settings.execution.min_payout
         )
-        self._guard = ExecutionGuard(
-            ExecutionGuardConfig(
-                max_open_trades=settings.execution.max_open_trades,
-                demo_only=settings.execution.demo_only,
-                kill_switch_path=settings.execution.kill_switch_path,
-                cooldown_seconds=settings.execution.cooldown_seconds,
-                min_payout_percent=self.min_payout,
-                # Solvency floor only: never send an order the balance cannot
-                # cover. This is not a loss cap.
-                min_balance=(
-                    None if self.demo else float(settings.execution.stake)
-                ),
-            )
-        )
+        self._guard = self.portfolio.guard
         self._active: Optional[TradeRecord] = None
         self._completed: Deque[Settlement] = deque()
         self._settle_task: Optional[asyncio.Task] = None
@@ -215,6 +205,7 @@ class BlitzExecutionEngine:
         )
         self._active = trade
         self.state.active_trade = trade.to_row()
+        self.portfolio.claim(self.settings.asset.symbol, trade)
         self._write(trade, event="adopted")
         self._event(
             "position_adopted",
@@ -270,6 +261,14 @@ class BlitzExecutionEngine:
         if self._active is not None:
             self._event("order_skipped", reason="open_trade")
             return None
+        allowed = self.portfolio.can_open(self.settings.asset.symbol)
+        if not allowed.allowed:
+            self._event(
+                "order_skipped",
+                reason=allowed.reason,
+                open_trades=self.portfolio.count(),
+            )
+            return None
         if self.state.trading_halted:
             self._event(
                 "order_skipped",
@@ -322,7 +321,7 @@ class BlitzExecutionEngine:
             now=float(tick_time),
             stake=float(self.execution.stake),
             payout_percent=payout_percent,
-            has_open_trade=self._active is not None,
+            has_open_trade=self.portfolio.has_open(self.settings.asset.symbol),
             balance=self._balance.amount if self._balance is not None else None,
             demo=bool(self._balance is not None and self._balance.is_demo),
         )
@@ -394,6 +393,7 @@ class BlitzExecutionEngine:
         )
         self._active = trade
         self.state.active_trade = trade.to_row()
+        self.portfolio.claim(self.settings.asset.symbol, trade)
         self._write(trade, event="open")
         self._event(
             "order_confirmed",
@@ -471,11 +471,13 @@ class BlitzExecutionEngine:
                     profit=float(trade.profit or 0.0),
                     stake=float(trade.stake),
                     at=now,
+                    asset=trade.asset,
                 )
             except Exception:
                 LOGGER.exception("live day ledger failed")
         await self._refresh_balance()
         self._active = None
+        self.portfolio.release(self.settings.asset.symbol)
         self.state.active_trade = None
         self.state.martingale_level = 1
         self._completed.append(
@@ -496,6 +498,7 @@ class BlitzExecutionEngine:
             status=trade.status,
         )
         self._active = None
+        self.portfolio.release(self.settings.asset.symbol)
         self.state.active_trade = None
         self._completed.append(
             Settlement(settled=False, trade=trade, reason=reason)
@@ -504,6 +507,17 @@ class BlitzExecutionEngine:
     async def on_tick(
         self, tick_time: float, price: float
     ) -> Optional[Settlement]:
+        if self._completed:
+            return self._completed.popleft()
+        return None
+
+    def pop_settlement(self) -> Optional[Settlement]:
+        """Return a completed settlement without waiting for a tick.
+
+        The heartbeat uses this so a broker result is surfaced even when the
+        chart has stopped streaming prices.
+        """
+
         if self._completed:
             return self._completed.popleft()
         return None
@@ -603,10 +617,12 @@ class BlitzExecutionEngine:
 
     def status(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
+            "asset": self.settings.asset.symbol,
             "payout_percent": self._payout_percent,
             "balance": self.balance_amount,
             "open_trade": self._active is not None,
             "guard": self._guard.to_dict(),
+            "portfolio": self.portfolio.status(),
             "account": {
                 "id": self._balance.id if self._balance is not None else self.balance_id,
                 "type": self._balance.type if self._balance is not None else None,

@@ -430,13 +430,21 @@ class IQClient:
                 expired_in=expired_in,
             )
 
-        open_positions = len(await self.positions(balance_id=balance.id, timeout=2.0))
+        positions = await self.positions(balance_id=balance.id, timeout=2.0)
+        open_positions = len(
+            [
+                position
+                for position in positions
+                if int(position.active_id or 0) == int(active_id)
+            ]
+        )
         check_limits(
             self.limits,
             stake=stake,
             open_positions=open_positions,
             trades_this_session=self._trades,
             balance=balance,
+            total_open_positions=len(positions),
         )
 
         # A refused order never opened, so correcting the rate and sending once
@@ -475,7 +483,10 @@ class IQClient:
                 self.journal.record("intent", intent)
 
             cursor = self.bridge.cursor()
-            sent = await self.bridge.send_frame(frame)
+            # Exactly one tab receives the order: the one whose chart is
+            # streaming this asset. Broadcasting would inject the same frame into
+            # every open chart and can place the order twice.
+            sent = await self.bridge.send_frame(frame, active_id=active_id)
             if sent == 0:
                 raise NotConnected(
                     "the extension disconnected before the order was sent"

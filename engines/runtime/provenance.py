@@ -35,12 +35,14 @@ def finalize_report(
     run_id: str,
     broker_journal: Path | None = None,
     ledger_dir: Path | None = None,
+    shutdown_reason: str | None = None,
 ) -> Dict[str, str]:
     """Write the run report and stamp the run with its paths and schema."""
     report = build_report(
         run_store.run_dir,
         broker_journal=broker_journal,
         ledger_dir=ledger_dir,
+        shutdown_reason=shutdown_reason,
     )
     paths = write_report(
         run_store.run_dir,

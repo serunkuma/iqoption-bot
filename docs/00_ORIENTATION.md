@@ -69,7 +69,8 @@ live ticks   -> subscription -> dataset store (live)
 |---|---|
 | The extension forwards IQ Option frames to the bridge | Proven - console shows live prices |
 | Frames arrive with usable prices | Proven |
-| A subscription delivers ticks for the configured asset only | Proven in tests; live multi-asset streaming unverified |
+| A subscription delivers ticks for one `active_id` only | Proven in tests; every open tab feeds the same bridge |
+| Several lanes run side by side in one process | Proven in tests; live five-chart streaming unverified |
 | Frame semantics, tick cadence, feed completeness | **Unverified** |
 | AMT-style profile features carry information on OTC | **Hypothesis**, not validated |
 | A model can beat the payout breakeven | **Not demonstrated** |
@@ -82,9 +83,10 @@ Nothing in this repository so far produces a result distinguishable from noise. 
 
 ## 5. Trading Scope
 
-- **Blitz only**: fixed one-minute expiry on the wall-clock boundary.
+- **Blitz only**: rolling expiry of 30 s or more; the broker sets `created + expiration_size`.
 - **Demo account first.**
-- One open trade, fixed stake, no martingale.
+- One position per asset, a fixed stake, no martingale; up to `max_open_trades` assets at once.
+- Every traded asset needs its own open IQ chart.
 - Payout-aware evaluation is mandatory: accuracy below `1 / (1 + payout)` loses money.
 
 ---

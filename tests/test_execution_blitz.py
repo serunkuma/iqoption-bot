@@ -365,7 +365,7 @@ class LiveExecutionTest(unittest.IsolatedAsyncioTestCase):
             execution={
                 "stake": 10.0,
                 "demo_only": False,
-                "live_balance_id": 1178575504,
+                "live_balance_id": 900000001,
                 "min_payout": 86,
             },
         )
@@ -385,7 +385,7 @@ class LiveExecutionTest(unittest.IsolatedAsyncioTestCase):
             run_id="live-test",
             event_sink=lambda kind, fields: self.events.append((kind, dict(fields))),
             demo=False,
-            balance_id=1178575504,
+            balance_id=900000001,
             live_ledger=ledger,
         )
 
@@ -394,7 +394,7 @@ class LiveExecutionTest(unittest.IsolatedAsyncioTestCase):
             payout=86, order=make_order(), settlement=make_settlement(), **overrides
         )
         client.balance_value = Balance(
-            id=1178575504, amount=66.22, currency="USD", type=2
+            id=900000001, amount=66.22, currency="USD", type=2
         )
         return client
 
@@ -403,13 +403,13 @@ class LiveExecutionTest(unittest.IsolatedAsyncioTestCase):
         ledger = LiveDayLedger(self.root / "live-ledger", stake=10.0)
         engine = self._engine(client, ledger)
         await engine.start()
-        self.assertEqual([(False, 1178575504)], client.balance_calls)
+        self.assertEqual([(False, 900000001)], client.balance_calls)
         trade = await engine.on_signal(
             make_signal(signal_expires_at=10_000.0), 100.0, 100.0
         )
         self.assertIsNotNone(trade)
         self.assertEqual(False, client.buy_calls[0]["demo"])
-        self.assertEqual(1178575504, client.buy_calls[0]["balance_id"])
+        self.assertEqual(900000001, client.buy_calls[0]["balance_id"])
         self.assertEqual(10.0, client.buy_calls[0]["stake"])
 
         await engine._settle_task
@@ -432,7 +432,7 @@ class LiveExecutionTest(unittest.IsolatedAsyncioTestCase):
     async def test_live_refuses_a_balance_below_the_stake(self) -> None:
         client = self._live_client()
         client.balance_value = Balance(
-            id=1178575504, amount=9.99, currency="USD", type=2
+            id=900000001, amount=9.99, currency="USD", type=2
         )
         engine = self._engine(client, LiveDayLedger(self.root / "ledger", stake=10.0))
         with self.assertRaises(IQOptionError):

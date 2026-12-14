@@ -43,6 +43,7 @@ No test touches the network, a browser, or an account.
 | `test_runner_bar_grid.py` | Runner aggregates raw ticks into 5s observations before the engine |
 | `test_live_ledger.py` | Persistent UTC-day live settlement ledger |
 | `test_packages.py` | Paper/live package scope enforcement |
+| `test_shutdown.py` | Stop event, final status/summary, feed watchdog, settlement drain |
 | `test_event_dataset.py` | Event samples built from a live tick file |
 | `test_event_calibration.py` | Chain removal, 0.86 payout floor, asset tick-size lookup |
 | `test_event_decision.py` | Weighted decision engine: level floors, rotation direction, no chain fields |

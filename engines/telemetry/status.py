@@ -37,6 +37,12 @@ class StatusReporter:
         self.run_store.update_status(payload)
         self.logger.info("[STATUS] %s", _format_fields(payload))
 
+    def finish(self, payload: Mapping[str, Any]) -> None:
+        """Write the final status so ``status.json`` is not left 'running'."""
+
+        self.run_store.update_status(payload)
+        self.logger.info("[STATUS] %s", _format_fields(payload))
+
     def event(self, kind: str, **fields: Any) -> None:
         if self.events is not None:
             self.events.write(

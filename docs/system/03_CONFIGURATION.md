@@ -2,7 +2,7 @@
 
 Status: Current
 
-> One typed JSON document, `settings.json`, configures the lane. `settings.py` validates it at startup; an unknown key, a wrong type, or an unsafe mode raises `SettingsError` and the command exits `2`.
+> One typed JSON document, `settings.json`, configures the account: the bridge, the fixed stake, the execution mode, and one **lane** per traded asset. `settings.py` validates it at startup; an unknown key, a wrong type, a duplicate asset, or an unsafe mode raises `SettingsError` and the command exits `2`.
 
 ---
 
@@ -13,7 +13,7 @@ Status: Current
 | Settings file | `settings.json` |
 | Override | `runner.py <command> --settings <path>` |
 
-There are no environment-variable overrides. `Settings.settings_hash()` produces a stable digest recorded in run metadata.
+There are no environment-variable overrides. `Settings.settings_hash()` produces a stable digest of the document and every lane's calibration, recorded in run metadata.
 
 ---
 
@@ -21,20 +21,34 @@ There are no environment-variable overrides. `Settings.settings_hash()` produces
 
 | Key | Values | Meaning |
 |---|---|---|
-| `schema_version` | `3` | Settings schema version |
+| `schema_version` | `4` (or `3`, the single-asset form) | Settings schema version |
 | `mode` | `paper`, `demo`, or `live` | `paper` is local simulation; `demo` places Blitz orders on the demo account; `live` places real orders on `execution.live_balance_id` and needs `--i-understand-live`. |
 
 ---
 
-## `asset`
+## `assets`
+
+The list of lanes. One entry per traded asset; each lane is independent for asset,
+signal engine, calibration, stake, and payout, and the account is shared.
 
 | Key | Meaning |
 |---|---|
-| `symbol` | **Primary identity**, e.g. `BTCUSD_otc`. Required. |
-| `active_id` | Optional override. `null` means "resolve from the asset registry". |
-| `display_name` | Human-readable label, e.g. `BTC/USD OTC` |
+| `symbol` | **Primary identity**, e.g. `XAUUSD_op`. Required and unique. |
+| `active_id` | Optional override. `null` means "resolve from the asset registry". Must be unique. |
+| `display_name` | Human-readable label, e.g. `Gold / USD` |
+| `signal` | Optional per-lane `{engine, calibration_path}`; falls back to the top-level `signal`. |
+| `stake` | Optional per-lane stake override; falls back to `execution.stake`. |
+| `payout` | Optional per-lane paper payout; falls back to `execution.payout`. |
 
-`symbol` is how single-instrument operation is enforced. `active_id` is a wire detail that `AssetRegistry` resolves from `asset_names.json`; see [Asset Identities](../data/02_ASSET_IDENTITIES.md).
+`Settings` keeps `asset` and `signal` as the **primary** lane (the first entry), so
+single-asset tools (`tools trade`, `tools signal`, `runner.py replay`) keep working.
+`Settings.with_lane(symbol)` returns the whole document viewed as one lane.
+
+A `payout` below a lane's calibration `payout_floor` is refused at startup: the lane
+would abstain on every candidate, which looks like a quiet market.
+
+`schema_version: 3` with a singular `asset` and `signal` is still accepted and becomes
+a one-lane document. `asset` and `assets` together is an error.
 
 ---
 
@@ -42,10 +56,17 @@ There are no environment-variable overrides. `Settings.settings_hash()` produces
 
 | Key | Meaning |
 |---|---|
-| `engine` | `cycle_driven` or `event_driven`; exactly one runs |
+| `engine` | `cycle_driven` or `event_driven`; exactly one runs per lane |
 | `calibration_path` | That engine's overlay, e.g. `config/event_driven.us2000.trained.json` |
 
-The overlay is intentionally small: the default calibration supplies detector bands, weights, expiry, and the asset tick size. The active US 2000 lane resolves a pinned package (`mode: trained`); the cycle rule lane needs no artifact. See [Signal Engines](21_SIGNAL_ENGINES.md).
+The overlay is intentionally small: the default calibration supplies detector bands, weights, expiry, and the asset tick sizes. Several lanes may share one overlay —
+`config/event_driven.manual.json` carries the measured tick and pip sizes for
+`US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op`, and `DXY`. See [Signal Engines](21_SIGNAL_ENGINES.md).
+
+Every lane's overlay must define `min_tick_sizes` **and** `pip_sizes` for that lane's
+symbol, or the lane refuses to start. ```Min tick size``` is the observed price
+quantum, not a guess: measure it from the stored corpus (see
+[Broker History](../data/10_BROKER_HISTORY.md)) before adding an asset.
 
 ---
 
@@ -58,7 +79,11 @@ The overlay is intentionally small: the default calibration supplies detector ba
 
 The bridge is `iqoption_api/transport.py`. Other constants stay in `iqoption_api/ticks.py`: `STALE_AFTER_SECONDS` (5 s), `DEFAULT_QUEUE` (4096), and `CANDLE_FRAME`.
 
-Only one process can bind the bridge, so the paper lane, `tools trade`, and `tools history_data harvest` are mutually exclusive.
+One process binds the bridge and receives frames from **every open IQ tab**. A
+subscription filters that one stream by `active_id`, and a command is sent back to
+exactly one tab — the one whose chart streams the asset. Only one process can bind the
+port, so the lane, `tools trade`, and `tools history_data harvest` are mutually
+exclusive.
 
 ---
 
@@ -67,8 +92,9 @@ Only one process can bind the bridge, so the paper lane, `tools trade`, and `too
 | Key | Default | Validation |
 |---|---|---|
 | `stake` | `1.0` | Positive; fixed |
-| `payout` | `null` | Required for paper mode; positive, below 5.0 |
-| `max_open_trades` | `1` | Must be `1` in this slice |
+| `payout` | `null` | Required for paper mode unless every lane sets its own; positive, below 5.0 |
+| `max_open_trades` | `1` | Account-wide cap; `1 .. number of lanes` |
+| `max_open_trades_per_asset` | `1` | Per-asset cap; `1 .. max_open_trades` |
 | `settlement_grace_seconds` | `5.0` | Non-negative |
 | `cooldown_seconds` | `0.0` | Non-negative; blocks a new order after a settlement |
 | `settlement_timeout_seconds` | `180.0` | Positive; broker settlement wait after the contract |
@@ -77,9 +103,10 @@ Only one process can bind the bridge, so the paper lane, `tools trade`, and `too
 | `demo_only` | `true` | Must be `true` in demo, `false` in live |
 | `live_balance_id` | `null` | Required in live mode; the exact real account id |
 | `live_journal_path` | `data/trade/live-orders.jsonl` | Real order journal |
-| `live_ledger_root` | `data/trade/live-ledger` | Persistent UTC-day settlement ledger |
-| `kill_switch_path` | `data/trade/KILL` | Required; presence blocks every demo send |
+| `live_ledger_root` | `data/trade/live-ledger` | Persistent UTC-day settlement ledger, with a `by_asset` breakdown |
+| `kill_switch_path` | `data/trade/KILL` | Required; presence blocks every demo and live send |
 | `payout_refresh_seconds` | `30.0` | Non-negative; `0` disables the refresh |
+| `payout_max_age_seconds` | `90.0` | Positive; a stale quote is re-requested before an order |
 
 Paper mode fails closed when `payout` is `null`, because profit and breakeven are
 undefined without it. Demo mode ignores `payout` and uses the broker quote; it
@@ -141,6 +168,8 @@ The dataset store gets its own root under `data/dataset/`; run journals stay run
 4. `execution.demo_only` must be `true`; `min_payout` must be a percent.
 5. `asset.active_id` may be `null`; it is resolved from `asset_names.json`, and ticks are rejected when neither the registry nor an override identifies the instrument.
 6. Paths resolve against the repository root.
+7. Every lane needs a `symbol`, a distinct `symbol` and `active_id`, and a calibration file that defines its tick and pip size.
+8. `max_open_trades` cannot exceed the number of lanes, and `max_open_trades_per_asset` cannot exceed `max_open_trades`.
 
 ---
 

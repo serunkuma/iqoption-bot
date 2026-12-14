@@ -91,9 +91,11 @@ class RunReport:
     asset: str = ""
     mode: str = ""
     engine: str = ""
+    lanes: List[str] = field(default_factory=list)
     started_at: str = ""
     finished_at: str = ""
     runtime_seconds: float = 0.0
+    shutdown_reason: str = ""
     signals: int = 0
     events: Dict[str, int] = field(default_factory=dict)
     orders_intent: int = 0
@@ -117,9 +119,11 @@ class RunReport:
     avg_hold_seconds: Optional[float] = None
     hourly: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     daily: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    by_asset: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     candidates: Dict[str, Any] = field(default_factory=dict)
     reconciliation: Dict[str, Any] = field(default_factory=dict)
     issues: List[ReconciliationIssue] = field(default_factory=list)
+    context: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -127,14 +131,19 @@ class RunReport:
                 "run_id": self.run_id,
                 "report_schema_version": REPORT_SCHEMA_VERSION,
                 "asset": self.asset,
+                "lanes": list(self.lanes),
                 "mode": self.mode,
                 "engine": self.engine,
                 "started_at": self.started_at,
                 "finished_at": self.finished_at,
                 "runtime_seconds": self.runtime_seconds,
+                "shutdown_reason": self.shutdown_reason,
             },
             "summary": {
                 "signals": self.signals,
+                "execution_rate": (
+                    self.trades_total / self.signals if self.signals else None
+                ),
                 "orders_intent": self.orders_intent,
                 "orders_confirmed": self.orders_confirmed,
                 "orders_rejected": self.orders_rejected,
@@ -158,9 +167,11 @@ class RunReport:
             "events": dict(sorted(self.events.items())),
             "hourly": self.hourly,
             "daily": self.daily,
+            "by_asset": self.by_asset,
             "candidates": self.candidates,
             "reconciliation": self.reconciliation,
             "issues": [issue.to_dict() for issue in self.issues],
+            "context": self.context,
         }
 
     # -- rendering ---------------------------------------------------------
@@ -173,17 +184,20 @@ class RunReport:
             f"# Run {self.run_id}",
             "",
             f"- Asset: {self.asset}",
+            f"- Lanes: {', '.join(self.lanes) if self.lanes else self.asset}",
             f"- Mode: {self.mode}",
             f"- Engine: {self.engine}",
             f"- Started: {self.started_at}",
             f"- Finished: {self.finished_at}",
             f"- Runtime: {self.runtime_seconds:.0f}s",
+            f"- Shutdown: {self.shutdown_reason or 'unknown'}",
             "",
             "## Summary",
             "",
             "| Metric | Value |",
             "|---|---:|",
             f"| Signals | {self.signals} |",
+            f"| Execution rate | {pct(self.trades_total / self.signals if self.signals else None)} |",
             f"| Orders intent / confirmed / rejected / unconfirmed | "
             f"{self.orders_intent} / {self.orders_confirmed} / "
             f"{self.orders_rejected} / {self.orders_unconfirmed} |",
@@ -202,6 +216,22 @@ class RunReport:
             f"{self.avg_hold_seconds if self.avg_hold_seconds is not None else 'n/a'}s |",
             "",
         ]
+        if self.by_asset:
+            lines.extend(
+                [
+                    "## By asset",
+                    "",
+                    "| Asset | Trades | Wins | Losses | Unresolved | Net |",
+                    "|---|---:|---:|---:|---:|---:|",
+                ]
+            )
+            for name, bucket in self.by_asset.items():
+                lines.append(
+                    f"| {name} | {bucket['trades']} | {bucket['wins']} | "
+                    f"{bucket['losses']} | {bucket['unresolved']} | "
+                    f"{bucket['net']:+.4f} |"
+                )
+            lines.append("")
         if self.hourly:
             lines.extend(["## Hourly", "", "| Hour | Trades | Wins | Losses | Net |", "|---|---:|---:|---:|---:|"])
             for name, bucket in self.hourly.items():
@@ -298,6 +328,13 @@ class RunReport:
             f"<td>{bucket['net']:+.4f}</td></tr>"
             for name, bucket in self.hourly.items()
         )
+        by_asset = "".join(
+            f"<tr><td>{esc(name)}</td><td>{bucket['trades']}</td>"
+            f"<td>{bucket['wins']}</td><td>{bucket['losses']}</td>"
+            f"<td>{bucket['unresolved']}</td>"
+            f"<td>{bucket['net']:+.4f}</td></tr>"
+            for name, bucket in self.by_asset.items()
+        )
         return (
             "<!doctype html><html><head><meta charset='utf-8'>"
             f"<title>Run {esc(self.run_id)}</title>"
@@ -311,6 +348,13 @@ class RunReport:
             f"{esc(self.engine)} &middot; {esc(self.started_at)} &rarr; "
             f"{esc(self.finished_at)}</p>"
             f"<table><caption>Summary</caption>{summary}</table>"
+            + (
+                f"<table><caption>By asset</caption><tr><th>Asset</th><th>Trades</th>"
+                f"<th>Wins</th><th>Losses</th><th>Unresolved</th><th>Net</th></tr>"
+                f"{by_asset}</table>"
+                if by_asset
+                else ""
+            )
             + (
                 f"<table><caption>Hourly</caption><tr><th>Hour</th><th>Trades</th>"
                 f"<th>Wins</th><th>Losses</th><th>Net</th></tr>{hourly}</table>"
@@ -332,6 +376,7 @@ def build_report(
     *,
     broker_journal: Optional[Path | str] = None,
     ledger_dir: Optional[Path | str] = None,
+    shutdown_reason: Optional[str] = None,
 ) -> RunReport:
     run_dir = Path(run_dir)
     run = _read_json(run_dir / "run.json")
@@ -352,6 +397,17 @@ def build_report(
         engine=str(run.get("signal", {}).get("engine", "")),
         started_at=str(run.get("started_at", "")),
         finished_at=str(run.get("finished_at", "")),
+        shutdown_reason=str(
+            shutdown_reason
+            if shutdown_reason is not None
+            else run.get("shutdown_reason")
+            or ""
+        ),
+        lanes=[
+            str(lane.get("symbol") or lane.get("asset", {}).get("symbol", ""))
+            for lane in (run.get("lanes") or [])
+            if isinstance(lane, dict)
+        ],
         signals=len(signals),
         events=event_counts,
         orders_intent=event_counts.get("order_intent", 0),
@@ -359,6 +415,14 @@ def build_report(
         orders_rejected=event_counts.get("order_rejected", 0),
         orders_unconfirmed=event_counts.get("order_unconfirmed", 0),
     )
+    report.context = {
+        "adapter": (run.get("execution") or {}).get("adapter"),
+        "account": (run.get("execution") or {}).get("account"),
+        "readiness": run.get("readiness"),
+        "portfolio": run.get("portfolio"),
+        "package": run.get("package"),
+        "lanes": run.get("lanes"),
+    }
     try:
         start = datetime.fromisoformat(report.started_at.replace("Z", "+00:00"))
         end = datetime.fromisoformat(report.finished_at.replace("Z", "+00:00"))
@@ -368,6 +432,7 @@ def build_report(
 
     hourly: Dict[str, Dict[str, Any]] = {}
     daily: Dict[str, Dict[str, Any]] = {}
+    per_asset: Dict[str, Dict[str, Any]] = {}
     payouts: List[float] = []
     stakes: List[float] = []
     resolved_stakes: List[float] = []
@@ -377,18 +442,40 @@ def build_report(
         status = str(trade.get("status", ""))
         outcome = trade.get("outcome")
         resolved = status in ("settled", "settled_unknown", "late_estimate")
+        asset_key = str(trade.get("asset") or "unknown")
+        asset_bucket = per_asset.setdefault(
+            asset_key,
+            {
+                "trades": 0,
+                "resolved": 0,
+                "unresolved": 0,
+                "wins": 0,
+                "losses": 0,
+                "draws": 0,
+                "unknown": 0,
+                "net": 0.0,
+            },
+        )
+        asset_bucket["trades"] += 1
+        asset_bucket["net"] += float(trade.get("profit") or 0.0)
         if resolved:
             report.resolved += 1
+            asset_bucket["resolved"] += 1
             if outcome == "win":
                 report.wins += 1
+                asset_bucket["wins"] += 1
             elif outcome == "loss":
                 report.losses += 1
+                asset_bucket["losses"] += 1
             elif outcome == "draw":
                 report.draws += 1
+                asset_bucket["draws"] += 1
             else:
                 report.unknown += 1
+                asset_bucket["unknown"] += 1
         elif status in ("unresolved", "unresolved_broker"):
             report.unresolved += 1
+            asset_bucket["unresolved"] += 1
         report.net += float(trade.get("profit") or 0.0)
         if trade.get("payout") is not None:
             payout = float(trade["payout"])
@@ -439,6 +526,7 @@ def build_report(
     report.trades_total = len(trades)
     report.hourly = dict(sorted(hourly.items()))
     report.daily = dict(sorted(daily.items()))
+    report.by_asset = dict(sorted(per_asset.items()))
     if report.resolved:
         report.win_rate = report.wins / report.resolved
         report.ev_per_trade = report.net / report.resolved

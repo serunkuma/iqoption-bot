@@ -88,10 +88,10 @@ Blitz orders on the demo balance and settles from the broker.
 .\.venv\Scripts\python.exe -m tools report --run latest
 ```
 
-Both modes use one open trade, a fixed stake, and no martingale. Demo mode adds
-a live payout floor, a kill switch, adopt-on-start, and broker settlement. The
-lane runs either signal engine; the cycle rule lane needs no artifact, and the
-event trained lane fails closed without one. See
+Both modes use one position per asset, a fixed stake, and no martingale. Demo and
+live add a live payout floor, a kill switch, adopt-on-start, and broker settlement.
+Each lane runs its own signal engine; a rule or manual lane needs no artifact, and a
+trained lane fails closed without one. See
 [Execution and Resolution](docs/system/14_EXECUTION_AND_RESOLUTION.md),
 [Paper Runtime and Engines](docs/system/18_PAPER_RUNTIME_AND_ENGINES.md),
 [Logging and Reporting](docs/system/22_LOGGING_AND_REPORTING.md), and
@@ -123,17 +123,23 @@ If the prices match the platform, capture is working. `volume` is not verified t
 ## Architecture
 
 ```text
-IQ Option Traderoom
+IQ Option Traderoom (one tab per traded asset)
   -> chrome-extension/inject.js       observe page WebSocket (MAIN world)
   -> chrome-extension/content.js      validated forwarder, reconnect + queue
   -> ws://localhost:8766              the only endpoint
-  -> iqoption_api/transport.py        bridge: envelope, frame memory, sinks
+  -> iqoption_api/transport.py        bridge: envelope, frame memory, sinks,
+                                      one client id per tab, active_id -> owner
   -> iqoption_api/ticks.py            per-asset subscription, received_at, stale guard
-  -> engines/market/                  normalize to TickData for the configured asset
-  -> engines/signal/                  Data Engine + the selected signal engine
-  -> engines/execution/               paper settlement
+  -> engines/market/                  normalize to TickData for one lane
+  -> engines/signal/                  Data Engine + that lane's signal engine
+  -> engines/execution/               paper settlement or Blitz order, one engine per lane
+  -> engines/execution/portfolio.py   shared guard, exposure counts, day ledger
   -> journals + telemetry + run store
 ```
+
+A command — an order, an account request — is sent back to **one** tab: the one whose
+chart streams that `active_id`. Broadcasting would inject the same order frame into
+every open chart.
 
 Planned:
 
@@ -147,8 +153,8 @@ signal         -> broker order (demo)   -> Blitz, verified end to end
 ```text
 iqoption-bot/
 ├── runner.py               # paper | check | asset-discover | replay
-├── settings.json           # Asset, signal, bridge, execution, storage
-├── config/                 # Signal calibration overlays (cycle rule, event manual)
+├── settings.json           # assets (one lane each), bridge, execution, storage
+├── config/                 # Signal calibration overlays (US2000 trained, manual lanes)
 ├── iqoption_api/           # Bridge, tick subscriptions, protocol shapes, Blitz orders
 ├── engines/                # Contracts, data, events, market, signal, execution, risk, storage, telemetry
 ├── chrome-extension/       # MV3 capture extension (single endpoint: 8766)
@@ -160,9 +166,9 @@ iqoption-bot/
 
 ## What It Does Not Do Yet
 
-- No complete risk manager beyond fixed stake, one open position, payout floor, a kill switch, and a day ledger; the owner disabled daily-loss and session caps.
+- No complete risk manager beyond fixed stake, one position per asset, payout floor, a kill switch, and a day ledger; the owner disabled daily-loss and session caps.
 - No second real account, no fallback: live is pinned to `execution.live_balance_id`.
-- Single instrument at a time.
+- Every traded asset needs its own open chart, and only `-op`/`:N` instruments are streamed during exchange hours.
 - No evidence of positive expected value after payout.
 
 ## Documentation

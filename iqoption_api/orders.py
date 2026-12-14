@@ -16,7 +16,10 @@ DEMO_BALANCE_TYPE = 4
 @dataclass(frozen=True)
 class OrderLimits:
     max_stake: float = 1.0
+    #: Open positions allowed on the asset being ordered, at the broker.
     max_open_positions: int = 1
+    #: Open positions allowed across the whole account.
+    max_open_positions_total: Optional[int] = None
     max_trades_per_session: Optional[int] = 10
     kill_switch_path: Optional[Path] = None
     demo_only: bool = True
@@ -29,6 +32,7 @@ def check_limits(
     open_positions: int,
     trades_this_session: int,
     balance: Balance,
+    total_open_positions: Optional[int] = None,
 ) -> None:
     """Raise when any hard limit is violated."""
 
@@ -44,7 +48,17 @@ def check_limits(
         raise CapExceeded(f"stake {stake:g} exceeds max_stake {limits.max_stake:g}")
     if open_positions >= limits.max_open_positions:
         raise CapExceeded(
-            f"{open_positions} open position(s); limit is {limits.max_open_positions}"
+            f"{open_positions} open position(s) on this asset; limit is "
+            f"{limits.max_open_positions}"
+        )
+    if (
+        limits.max_open_positions_total is not None
+        and total_open_positions is not None
+        and total_open_positions >= limits.max_open_positions_total
+    ):
+        raise CapExceeded(
+            f"{total_open_positions} open position(s) on the account; limit is "
+            f"{limits.max_open_positions_total}"
         )
     if (
         limits.max_trades_per_session is not None

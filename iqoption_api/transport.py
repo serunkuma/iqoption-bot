@@ -49,7 +49,13 @@ def payload_dict(envelope: Mapping[str, Any]) -> Optional[dict[str, Any]]:
 
 @dataclass
 class ExtensionBridge:
-    """Local server that talks to the extension."""
+    """Local server that talks to the extension.
+
+    One stream, many readers. Every frame from every open IQ tab arrives here,
+    and a *command* goes back to exactly one of them: broadcasting a frame would
+    inject it into every open chart, and an ``open-option`` sent twice can
+    produce two orders.
+    """
 
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
@@ -61,6 +67,13 @@ class ExtensionBridge:
     #: Every frame consumer. The bridge has one stream and many readers: the
     #: frame log, the history writer, and any number of tick subscriptions.
     sinks: list = field(default_factory=list, repr=False)
+    #: Stable id per connected extension client (one per open IQ tab).
+    client_ids: dict = field(default_factory=dict, repr=False)
+    #: ``active_id`` -> the client id whose chart last streamed that asset.
+    #: A tab only pushes ``candle-generated`` for the chart it has open, so this
+    #: is also the tab that can quote and place an order for that asset.
+    owner_of: dict = field(default_factory=dict, repr=False)
+    _client_seq: int = 0
 
     def __post_init__(self) -> None:
         if self.sink is not None and self.sink not in self.sinks:
@@ -78,16 +91,27 @@ class ExtensionBridge:
 
     async def serve(self, *, stop: Optional[asyncio.Event] = None) -> None:
         async def handler(websocket: Any) -> None:
+            self._client_seq += 1
+            client_id = self._client_seq
             self.clients.add(websocket)
-            LOGGER.info("extension connected (%d)", len(self.clients))
+            self.client_ids[websocket] = client_id
+            LOGGER.info("extension connected (client=%d, %d total)", client_id, len(self.clients))
             try:
                 async for raw in websocket:
-                    self._handle(raw)
+                    self._handle(raw, client_id=client_id)
             except websockets.ConnectionClosed:
                 pass
             finally:
                 self.clients.discard(websocket)
-                LOGGER.info("extension disconnected (%d)", len(self.clients))
+                self.client_ids.pop(websocket, None)
+                for active_id, owner in list(self.owner_of.items()):
+                    if owner == client_id:
+                        self.owner_of.pop(active_id, None)
+                LOGGER.info(
+                    "extension disconnected (client=%d, %d total)",
+                    client_id,
+                    len(self.clients),
+                )
 
         async with websockets.serve(
             handler,
@@ -103,7 +127,7 @@ class ExtensionBridge:
             else:
                 await stop.wait()
 
-    def _handle(self, raw: Any) -> None:
+    def _handle(self, raw: Any, *, client_id: Optional[int] = None) -> None:
         try:
             envelope = json.loads(raw)
         except (json.JSONDecodeError, TypeError):
@@ -132,8 +156,47 @@ class ExtensionBridge:
         self.frames.append(
             (self._seq, str(envelope.get("direction", "?")), data, time.time())
         )
+        if client_id is not None and str(envelope.get("direction")) == "in":
+            active_id = protocol.parse_tick_active_id(data)
+            if active_id is not None:
+                self.owner_of[int(active_id)] = client_id
+
+    def client_for(self, active_id: int) -> Optional[int]:
+        """The client whose chart streams ``active_id``, if it is still open."""
+
+        owner = self.owner_of.get(int(active_id))
+        if owner is None:
+            return None
+        if owner not in set(self.client_ids.values()):
+            self.owner_of.pop(int(active_id), None)
+            return None
+        return owner
+
+    def _socket_for(self, client_id: int) -> Optional[Any]:
+        for websocket, known in self.client_ids.items():
+            if known == client_id:
+                return websocket
+        return None
+
+    def _some_client(self) -> Optional[Any]:
+        """One connected client, preferring the lowest id for determinism."""
+
+        known = [
+            (self.client_ids[websocket], websocket)
+            for websocket in self.clients
+            if websocket in self.client_ids
+        ]
+        if not known:
+            return None
+        return min(known, key=lambda item: item[0])[1]
 
     async def send_all(self, message: Mapping[str, Any]) -> int:
+        """Broadcast to every connected client.
+
+        Only the history tool uses this, because it must page whichever chart is
+        open. Orders and account requests never broadcast.
+        """
+
         payload = json.dumps(message, ensure_ascii=False)
         sent = 0
         for websocket in list(self.clients):
@@ -144,9 +207,50 @@ class ExtensionBridge:
                 self.clients.discard(websocket)
         return sent
 
-    async def send_frame(self, frame: Mapping[str, Any]) -> int:
-        return await self.send_all(
-            {"source": COMMAND_SOURCE, "action": "send", "frame": frame, "id": 1}
+    async def send_one(
+        self,
+        message: Mapping[str, Any],
+        *,
+        active_id: Optional[int] = None,
+        client_id: Optional[int] = None,
+    ) -> int:
+        """Send to exactly one client: the asset's owner, a named client, or any."""
+
+        if active_id is not None:
+            owner = self.client_for(active_id)
+            if owner is not None:
+                client_id = owner
+        websocket = (
+            self._socket_for(client_id) if client_id is not None else None
+        )
+        if websocket is None:
+            websocket = self._some_client()
+        if websocket is None:
+            return 0
+        try:
+            await websocket.send(json.dumps(message, ensure_ascii=False))
+        except Exception:
+            self.clients.discard(websocket)
+            self.client_ids.pop(websocket, None)
+            return 0
+        return 1
+
+    async def send_frame(
+        self,
+        frame: Mapping[str, Any],
+        *,
+        active_id: Optional[int] = None,
+        client_id: Optional[int] = None,
+    ) -> int:
+        return await self.send_one(
+            {
+                "source": COMMAND_SOURCE,
+                "action": "send",
+                "frame": frame,
+                "id": 1,
+            },
+            active_id=active_id,
+            client_id=client_id,
         )
 
     def cursor(self) -> int:

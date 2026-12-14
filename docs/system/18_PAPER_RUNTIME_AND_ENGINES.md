@@ -10,33 +10,34 @@ Status: Current
 
 ## Overview
 
-`runner.py paper` subscribes to ticks, runs the selected signal engine, and
-executes at most one trade for one asset. `settings.mode` selects the execution
-adapter: `paper` (local settlement) or `demo` (Blitz demo orders through the
-bridge). The Data Engine and the signal engines are ordinary IQ-owned code under
-`engines/`; IQ supplies ingestion, execution, storage, and telemetry.
+`runner.py paper` subscribes to ticks for every configured lane, runs each lane's
+signal engine, and executes at most one trade per asset. `settings.mode` selects the
+execution adapter: `paper` (local settlement), `demo` (Blitz demo orders through the
+bridge), or `live` (real orders on the pinned balance). The Data Engine and the
+signal engines are ordinary IQ-owned code under `engines/`; IQ supplies ingestion,
+execution, storage, and telemetry.
 
 ---
 
 ## Package Boundary
 
 ```text
-iqoption_api/                   bridge, frame shapes, tick subscriptions
+iqoption_api/                   bridge, frame shapes, tick subscriptions, routing
 engines/
   contracts.py                  TickData, Candle, Signal, RuntimeState
   data/                         Data Engine
   events/                       event primitives
   market/                       subscription -> TickData feed
   signal/                       calibration, package preflight, runtime, lanes
-  execution/                    paper and demo-broker engines, guard, settlement
+  execution/                    paper and broker engines, guard, portfolio, ledger
   reporting/                    run report and broker reconciliation
   risk/                         fixed stake
   storage/                      run store, journals, candidate ledger wiring
   telemetry/                    heartbeat, event journal, run log
 runner.py                       paper | check | asset-discover | replay
-settings.json                   asset, signal, bridge, execution, storage
-config/cycle_driven.bch.rule.json        cycle rule lane (kept as dead code)
-config/event_driven.us2000.trained.json  event trained lane (US2000 5s package)
+settings.json                   assets, bridge, execution, storage
+config/event_driven.us2000.trained.json   US 2000 lane (5s trained package)
+config/event_driven.manual.json           manual lane overlay for the other four
 ```
 
 No runtime import of the donor's `core` or `engines` packages. See [Donor Absorption Record](../reference/DONOR_ABSORPTION.md).
@@ -46,12 +47,13 @@ No runtime import of the donor's `core` or `engines` packages. See [Donor Absorp
 ## Data Flow
 
 ```text
-Chrome extension
-  -> iqoption_api/transport.py     envelope + direction; one bridge for every consumer
+Chrome extension (one tab per traded asset)
+  -> iqoption_api/transport.py     envelope + direction; one bridge for every tab,
+                                   one client id per tab, active_id -> owner
   -> iqoption_api/ticks.py         per-asset subscription, received_at, stale guard
   -> engines/market/ticks.py       price = close; time = received_at; reject bad id/price/time
-  -> engines/market/feed.py        BridgeFeed: configured asset -> normalized ticks
-  -> engines/data/bars.py          5s observation grid when the package pins one
+  -> engines/market/feed.py        BridgeFeed: one lane's asset -> normalized ticks
+  -> engines/data/bars.py          observation grid when the lane's package pins one
                                    raw ticks -> 4 points per completed bar
   -> execution.on_tick             settle anything due (paper) / drain broker result
   -> engines/signal/runtime.py     DataEngine.on_tick -> snapshot
@@ -59,12 +61,16 @@ Chrome extension
                                    TriggerEngine.update_from_context
                                    TriggerEngine.generate_signal
   -> execution.on_signal           paper: local fill
-                                   demo: guard -> journal intent -> IQClient.buy
-                                         -> confirm -> background settlement
-  -> journals + telemetry + report
+                                   broker: portfolio guard -> journal intent
+                                           -> IQClient.buy -> confirm
+                                           -> background settlement
+  -> journals + telemetry + one report covering every lane
 ```
 
-The trigger is called directly. IQ does not add the donor's `ModelRunner`, arbiter, physics projection, or regime detector.
+Every block from the subscription down is instantiated once **per lane**. The bridge,
+the client, the portfolio, the guard, and the ledger are shared. The trigger is called
+directly; IQ does not add the donor's `ModelRunner`, arbiter, physics projection, or
+regime detector.
 
 ---
 
@@ -183,16 +189,20 @@ Run-scoped tick journals are **not** a training dataset; see the [Dataset Store]
 
 Required:
 
-- `asset.active_id` — discover and pin before running.
-- `asset.symbol` — currently `BCHUSD_otc` (broker name `BCHUSD-OTC`, active_id `2148`).
-- `signal.engine` — `cycle_driven` or `event_driven`.
-- `signal.calibration_path` — that engine's calibration overlay.
-- `execution.stake`, one open trade, and either `execution.payout` (paper) or
-  `execution.min_payout` (demo).
+- `assets[]` — one entry per asset: `symbol` (identity), optional `active_id`
+  (discover and pin it), and an optional per-lane `signal`.
+- `signal.engine` and `signal.calibration_path` — the lane default; a lane may
+  override both.
+- `execution.stake`, `execution.max_open_trades` (account cap),
+  `execution.max_open_trades_per_asset`, and either `execution.payout` (paper) or
+  `execution.min_payout` (demo/live).
 - `execution.demo_only = true` and the kill-switch path for demo.
 - bridge host/port and storage roots.
 - `telemetry.heartbeat_seconds`.
 - `reporting.enabled` and the Markdown/HTML switches.
+
+The primary lane (first entry) is what `tools trade`, `tools signal`, and
+`runner.py replay` operate on outside a run.
 
 See [Configuration](03_CONFIGURATION.md).
 

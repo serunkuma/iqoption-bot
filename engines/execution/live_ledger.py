@@ -38,9 +38,38 @@ def _empty(day: str, stake: Optional[float]) -> Dict[str, Any]:
         "draws": 0,
         "net_pnl": 0.0,
         "stake": stake,
+        "by_asset": {},
         "updated_at": None,
         "last_trade_id": None,
     }
+
+
+def _empty_asset(stake: Optional[float]) -> Dict[str, Any]:
+    return {
+        "trades": 0,
+        "wins": 0,
+        "losses": 0,
+        "draws": 0,
+        "net_pnl": 0.0,
+        "stake": stake,
+        "last_trade_id": None,
+    }
+
+
+def _fold(target: Dict[str, Any], outcome: str, profit: float, trade_id: str) -> None:
+    target["trades"] = int(target.get("trades", 0)) + 1
+    label = str(outcome or "").lower()
+    if label == "win":
+        target["wins"] = int(target.get("wins", 0)) + 1
+    elif label in ("loose", "loss"):
+        target["losses"] = int(target.get("losses", 0)) + 1
+    else:
+        target["draws"] = int(target.get("draws", 0)) + 1
+    try:
+        target["net_pnl"] = round(float(target.get("net_pnl", 0.0)) + float(profit), 6)
+    except (TypeError, ValueError):
+        pass
+    target["last_trade_id"] = trade_id
 
 
 class LiveDayLedger:
@@ -75,27 +104,26 @@ class LiveDayLedger:
         profit: float,
         stake: Optional[float] = None,
         at: Optional[float] = None,
+        asset: Optional[str] = None,
     ) -> Dict[str, Any]:
         day = utc_day(at)
         payload = self.load(day)
-        payload["trades"] = int(payload.get("trades", 0)) + 1
-        label = str(outcome or "").lower()
-        if label == "win":
-            payload["wins"] = int(payload.get("wins", 0)) + 1
-        elif label in ("loose", "loss"):
-            payload["losses"] = int(payload.get("losses", 0)) + 1
-        else:
-            payload["draws"] = int(payload.get("draws", 0)) + 1
-        try:
-            payload["net_pnl"] = round(
-                float(payload.get("net_pnl", 0.0)) + float(profit), 6
-            )
-        except (TypeError, ValueError):
-            pass
+        _fold(payload, outcome, profit, trade_id)
         if stake is not None:
             payload["stake"] = float(stake)
+        if asset:
+            by_asset = payload.get("by_asset")
+            if not isinstance(by_asset, dict):
+                by_asset = {}
+            bucket = by_asset.get(asset)
+            if not isinstance(bucket, dict):
+                bucket = _empty_asset(stake)
+            _fold(bucket, outcome, profit, trade_id)
+            if stake is not None:
+                bucket["stake"] = float(stake)
+            by_asset[asset] = bucket
+            payload["by_asset"] = by_asset
         payload["updated_at"] = datetime.now(timezone.utc).isoformat()
-        payload["last_trade_id"] = trade_id
         self._write(self.path_for(day), payload)
         return payload
 

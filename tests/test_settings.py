@@ -57,12 +57,12 @@ class SettingsTest(unittest.TestCase):
         calibration = self.root / "config" / "test_event.json"
         calibration.parent.mkdir(parents=True)
         calibration.write_text("{}\n", encoding="utf-8")
-        base = {"demo_only": False, "live_balance_id": 1178575504}
+        base = {"demo_only": False, "live_balance_id": 900000001}
         settings = write_settings(
             self.root, mode="live", payout=None, execution=base
         )
         settings.validate_for_mode()
-        self.assertEqual(1178575504, settings.execution.live_balance_id)
+        self.assertEqual(900000001, settings.execution.live_balance_id)
         missing = write_settings(
             self.root, mode="live", payout=None, execution={"demo_only": False}
         )
@@ -72,7 +72,7 @@ class SettingsTest(unittest.TestCase):
             self.root,
             mode="live",
             payout=None,
-            execution={"demo_only": True, "live_balance_id": 1178575504},
+            execution={"demo_only": True, "live_balance_id": 900000001},
         )
         with self.assertRaises(SettingsError):
             still_demo.validate_for_mode()

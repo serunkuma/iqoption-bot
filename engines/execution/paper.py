@@ -7,6 +7,7 @@ from typing import Any, Optional
 from engines.contracts import RuntimeState, Signal
 
 from engines.execution.models import Settlement, TradeRecord
+from engines.execution.portfolio import Portfolio
 from engines.risk.stake import FixedStakePolicy
 from settings import Settings
 
@@ -19,6 +20,7 @@ class PaperExecutionEngine:
         *,
         run_id: str,
         trade_journal: Optional[Any] = None,
+        portfolio: Optional[Portfolio] = None,
     ) -> None:
         if settings.execution.payout is None:
             raise ValueError("Paper execution requires execution.payout")
@@ -26,6 +28,7 @@ class PaperExecutionEngine:
         self.state = state
         self.run_id = run_id
         self.journal = trade_journal
+        self.portfolio = portfolio or Portfolio(settings)
         self.stake_policy = FixedStakePolicy(settings.execution.stake)
         self._active: Optional[TradeRecord] = None
         self._sequence = 0
@@ -47,6 +50,9 @@ class PaperExecutionEngine:
     ) -> Optional[TradeRecord]:
         if self._active is not None:
             return None
+        allowed = self.portfolio.can_open(self.settings.asset.symbol)
+        if not allowed.allowed:
+            return None
         direction = str(signal.direction).upper()
         if direction not in ("CALL", "PUT"):
             return None
@@ -59,7 +65,13 @@ class PaperExecutionEngine:
             return None
         self._sequence += 1
         trade = TradeRecord(
-            trade_id=f"{self.run_id}-paper-{self._sequence:04d}",
+            # The lane is part of the id: five lanes share one run, so a
+            # per-engine sequence alone would give two trades the same id and
+            # the report (which de-duplicates by id) would lose one.
+            trade_id=(
+                f"{self.run_id}-{self.settings.asset.symbol}-paper-"
+                f"{self._sequence:04d}"
+            ),
             mode="paper",
             asset=signal.asset,
             direction=direction,
@@ -86,6 +98,7 @@ class PaperExecutionEngine:
             },
         )
         self._active = trade
+        self.portfolio.claim(self.settings.asset.symbol, trade)
         self.state.active_trade = trade.to_row()
         self.state.martingale_level = 1
         self._write(trade, event="open")
@@ -139,6 +152,7 @@ class PaperExecutionEngine:
 
     def _clear(self) -> None:
         self._active = None
+        self.portfolio.release(self.settings.asset.symbol)
         self.state.active_trade = None
         self.state.martingale_level = 1
 

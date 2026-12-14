@@ -11,17 +11,22 @@ Status: Current
 
 ```text
 data/runs/{run_id}/
-├── run.json          # metadata, execution config, counters, report paths
-├── status.json       # latest heartbeat
+├── run.json          # metadata, lanes, execution config, counters, report paths
+├── status.json       # latest heartbeat, with a per-lane block
 ├── events.jsonl      # lifecycle events, one object per line
-├── signals.jsonl     # every admitted signal
-├── trades.jsonl      # open / settlement / unresolved rows
+├── signals.jsonl     # every admitted signal, with its asset
+├── trades.jsonl      # open / settlement / unresolved rows, with their asset
 ├── ticks.jsonl       # per-tick journal (optional)
-├── report.json       # generated summary and reconciliation
+├── report.json       # generated summary, per-asset breakdown, and reconciliation
 ├── report.md         # human-readable report
 ├── report.html       # self-contained static report
 └── run.log           # full Python log for the run
 ```
+
+One run covers every lane, so the journals are shared and every row names its
+`asset`. `run.json` carries a `lanes` array (one entry per asset with its signal,
+calibration, package, counters, grid, readiness, and failure state) plus
+`failed_lanes`.
 
 Broker orders keep their own durable journal at `data/trade/orders.jsonl`
 (written by `IQClient`: `intent`, `confirmed`, `rejected`, `settlement`). The
@@ -41,10 +46,11 @@ report reconciles the run against it.
 | `order_confirmed` | the broker returned the option frame |
 | `order_rejected` | a typed refusal (rate, cap, kill switch, broker) |
 | `order_unconfirmed` | timeout or lost connection; lane halts |
-| `order_skipped` | a guard reason (open trade, expiry, payout floor, cooldown) |
+| `order_skipped` | a guard reason (open trade, account exposure, expiry, payout floor, cooldown) |
 | `settlement` | a trade resolved (paper or broker) |
-| `halt` | the guard stopped new orders |
-| `run_error` | startup or lane failure |
+| `halt` | the guard stopped new orders, for every lane |
+| `lane_failed` | one lane's feed or runtime raised; the other lanes keep running |
+| `run_error` | startup failure |
 
 The same rows are printed as compact `[KIND] key=value` lines on the console.
 
@@ -52,10 +58,11 @@ The same rows are printed as compact `[KIND] key=value` lines on the console.
 
 ## Console
 
-- One `[STATUS]` line per `telemetry.heartbeat_seconds`.
+- One `[STATUS]` line per `telemetry.heartbeat_seconds`, with a per-lane block.
 - Discrete `[SIGNAL]`, `[ORDER_INTENT]`, `[ORDER_CONFIRMED]`, `[SETTLEMENT]`,
-  `[HALT]`, `[RUN_ERROR]` lines.
-- A loud `[MODE] demo` banner when broker orders will be sent.
+  `[HALT]`, `[LANE_FAILED]`, `[RUN_ERROR]` lines.
+- A `[START]` line naming every lane, and one `[LANE]` line per lane at startup.
+- A loud `[MODE] demo` / `[MODE] LIVE` banner when broker orders will be sent.
 
 The full stream goes to `run.log` at `INFO`.
 

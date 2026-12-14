@@ -461,13 +461,13 @@ class BalanceSelectionTest(unittest.TestCase):
     def test_pinned_id_selects_the_exact_real_account(self) -> None:
         balances = [
             Balance(id=12633665, amount=0.0, currency="USD", type=1),
-            Balance(id=1178575504, amount=66.22, currency="USD", type=2),
+            Balance(id=900000001, amount=66.22, currency="USD", type=2),
             Balance(id=108121381, amount=9986.24, currency="USD", type=4),
         ]
         chosen = select_balance(
-            balances, demo=False, balance_id=1178575504
+            balances, demo=False, balance_id=900000001
         )
-        self.assertEqual(1178575504, chosen.id)
+        self.assertEqual(900000001, chosen.id)
         self.assertEqual(66.22, chosen.amount)
 
     def test_pinned_id_with_the_wrong_type_raises(self) -> None:
@@ -482,7 +482,7 @@ class BalanceSelectionTest(unittest.TestCase):
             Balance(id=12633665, amount=0.0, currency="USD", type=1),
         ]
         with self.assertRaises(NoBalance):
-            select_balance(balances, demo=False, balance_id=1178575504)
+            select_balance(balances, demo=False, balance_id=900000001)
 
 
 class LimitsTest(unittest.TestCase):

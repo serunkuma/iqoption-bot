@@ -1,15 +1,53 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "mode": "paper",
-  "asset": {
-    "active_id": 1473,
-    "symbol": "US2000_N",
-    "display_name": "US 2000 index"
-  },
-  "signal": {
-    "engine": "event_driven",
-    "calibration_path": "config/event_driven.us2000.trained.json"
-  },
+  "assets": [
+    {
+      "symbol": "US2000_N",
+      "active_id": 1473,
+      "display_name": "US 2000 index",
+      "signal": {
+        "engine": "event_driven",
+        "calibration_path": "config/event_driven.us2000.trained.json"
+      }
+    },
+    {
+      "symbol": "XAUUSD_op",
+      "active_id": 1912,
+      "display_name": "Gold / USD",
+      "signal": {
+        "engine": "event_driven",
+        "calibration_path": "config/event_driven.manual.json"
+      }
+    },
+    {
+      "symbol": "USSPX500_N",
+      "active_id": 1470,
+      "display_name": "US 500 index",
+      "signal": {
+        "engine": "event_driven",
+        "calibration_path": "config/event_driven.manual.json"
+      }
+    },
+    {
+      "symbol": "USOUSD_op",
+      "active_id": 1914,
+      "display_name": "Crude Oil WTI",
+      "signal": {
+        "engine": "event_driven",
+        "calibration_path": "config/event_driven.manual.json"
+      }
+    },
+    {
+      "symbol": "DXY",
+      "active_id": 2325,
+      "display_name": "Dollar Index",
+      "signal": {
+        "engine": "event_driven",
+        "calibration_path": "config/event_driven.manual.json"
+      }
+    }
+  ],
   "bridge": {
     "host": "127.0.0.1",
     "port": 8766
@@ -17,7 +55,8 @@
   "execution": {
     "stake": 1.0,
     "payout": 0.86,
-    "max_open_trades": 1,
+    "max_open_trades": 5,
+    "max_open_trades_per_asset": 1,
     "settlement_grace_seconds": 5.0,
     "cooldown_seconds": 0.0,
     "settlement_timeout_seconds": 180.0,
@@ -51,3 +90,4 @@
     "html": true
   }
 }
+

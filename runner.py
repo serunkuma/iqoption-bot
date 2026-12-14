@@ -15,10 +15,12 @@ import asyncio
 import contextlib
 import json
 import logging
+import signal
+import threading
 import time
 import warnings
 from collections import Counter
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 
@@ -26,6 +28,7 @@ from engines.execution.payout_log import PayoutLogger
 from engines.execution.blitz import BlitzExecutionEngine
 from engines.execution.live_ledger import LiveDayLedger
 from engines.execution.paper import PaperExecutionEngine
+from engines.execution.portfolio import Portfolio
 from engines.data.bars import BarAggregator, bar_size_from_grid, bar_ticks
 from engines.market.assets import AssetRegistry, default_registry_path
 from engines.market.feed import BridgeFeed
@@ -54,6 +57,62 @@ from engines.contracts import Signal
 
 ROOT = Path(__file__).resolve().parent
 LOGGER = logging.getLogger("iqoption_bot")
+
+#: A feed that stops delivering ticks is a live-session hazard, not a pause.
+FEED_WARN_SECONDS = 90.0
+FEED_ACTIVE_STOP_SECONDS = 180.0
+FEED_STOP_SECONDS = 300.0
+
+
+class StopController:
+    """One shutdown request shared by every lane and watchdog.
+
+    A signal handler sets an event instead of letting asyncio cancel the main
+    task, so the shutdown block still runs its awaits: broker settlement waits,
+    journal flushes, and the report are not interrupted by Ctrl+C.
+    """
+
+    def __init__(self) -> None:
+        self.event = asyncio.Event()
+        self.reason = "finished"
+        self.interrupts = 0
+        self._old: dict[int, Any] = {}
+        self._installed = False
+
+    def install(self) -> None:
+        if threading.current_thread() is not threading.main_thread():
+            return
+        for number in (signal.SIGINT, signal.SIGTERM):
+            try:
+                self._old[number] = signal.getsignal(number)
+                signal.signal(number, self._handle)
+            except (ValueError, OSError):
+                pass
+        self._installed = True
+
+    def restore(self) -> None:
+        if not self._installed:
+            return
+        for number, handler in self._old.items():
+            try:
+                signal.signal(number, handler)
+            except (ValueError, OSError):
+                pass
+        self._installed = False
+
+    def request(self, reason: str) -> None:
+        if self.event.is_set():
+            return
+        self.reason = reason
+        LOGGER.warning("shutdown requested: %s", reason)
+        self.event.set()
+
+    def _handle(self, number: int, frame: Any) -> None:
+        self.interrupts += 1
+        if self.interrupts > 1:
+            LOGGER.warning("second interrupt: forcing exit")
+            raise KeyboardInterrupt
+        self.request("ctrl_c" if number == signal.SIGINT else "sigterm")
 
 
 def _signal_row(signal: Signal) -> dict[str, Any]:
@@ -101,60 +160,373 @@ def _apply_execution_metadata(
         block["min_payout"] = int(min_payout)
 
 
+@dataclass
+class LanePlan:
+    """One asset, its signal engine, and that asset's settings view."""
+
+    settings: Settings
+    lane: Any
+    calibration: Any
+
+    @property
+    def symbol(self) -> str:
+        return self.settings.asset.symbol
+
+
+@dataclass
+class _Lane:
+    """Runtime objects owned by one lane."""
+
+    plan: LanePlan
+    runtime: SignalRuntime
+    execution: Any
+    feed: Any
+    tick_store: TickStore
+    counters: Counter = field(default_factory=Counter)
+    bar_size: Optional[int] = None
+    last_tick_time: Optional[float] = None
+    failed: bool = False
+    seeded_candles: int = 0
+    history_asset: str = ""
+    #: Set by the heartbeat when this lane's feed has gone quiet. The lane simply
+    #: cannot signal; it never stops the other lanes.
+    stalled: bool = False
+
+
+async def _open_lane(
+    plan: LanePlan,
+    *,
+    settings: Settings,
+    client: IQClient,
+    registry: AssetRegistry,
+    session: Any,
+    portfolio: Any,
+    journals: RunJournals,
+    status: StatusReporter,
+    run_id: str,
+) -> _Lane:
+    """Build one lane: runtime, seeded candles, execution engine, tick feed."""
+
+    view = plan.settings
+    runtime = SignalRuntime(
+        view,
+        plan.calibration,
+        plan.lane.trigger,
+        candidate_ledger=session.ledger,
+        run_id=run_id,
+    )
+    entry = registry.find(view.asset.symbol)
+    history_asset = entry.name if entry is not None else view.asset.symbol
+    seeded = read_candles(
+        history_candles_path(settings.storage.history_root, history_asset, 60),
+        size=60,
+        limit=75,
+    )
+    if seeded:
+        runtime.seed_candles(seeded, now=time.time())
+        LOGGER.info(
+            "seeded %d broker candles for %s; tick profiles remain live",
+            len(seeded),
+            view.asset.symbol,
+        )
+    execution = _build_execution(
+        view,
+        client,
+        runtime,
+        calibration=plan.calibration,
+        run_id=run_id,
+        journals=journals,
+        status=status,
+        registry=registry,
+        portfolio=portfolio,
+    )
+    await execution.start()
+    feed = BridgeFeed(view, client, registry=registry)
+    feed.open()
+    grid = _observation_grid(plan)
+    return _Lane(
+        plan=plan,
+        runtime=runtime,
+        execution=execution,
+        feed=feed,
+        tick_store=TickStore(settings.storage.tick_root, view.asset.symbol),
+        bar_size=bar_size_from_grid(grid),
+        seeded_candles=len(seeded),
+        history_asset=history_asset,
+    )
+
+
+async def _lane_worker(
+    lane: _Lane,
+    settings: Settings,
+    journals: RunJournals,
+    status: StatusReporter,
+    stop: Optional[StopController] = None,
+) -> None:
+    """Run one lane. A lane that dies is recorded, the others keep trading."""
+
+    try:
+        await _consume(
+            lane.plan.settings,
+            lane.runtime,
+            lane.execution,
+            lane.feed,
+            journals,
+            status,
+            lane.counters,
+            tick_store=lane.tick_store,
+            bar_size=lane.bar_size,
+            stop=stop,
+        )
+    except asyncio.CancelledError:
+        # A cancelled task is a shutdown, not a lane event. A feed that ends by
+        # raising CancelledError is simply out of ticks.
+        current = asyncio.current_task()
+        cancelling = getattr(current, "cancelling", None)
+        if cancelling is not None and cancelling() > 0:
+            raise
+        LOGGER.info("[LANE] %s ended", lane.plan.symbol)
+    except Exception as exc:
+        lane.failed = True
+        LOGGER.error("[LANE] %s stopped: %s", lane.plan.symbol, exc)
+        status.event("lane_failed", asset=lane.plan.symbol, detail=str(exc))
+
+
+def _build_plans(settings: Settings) -> list[LanePlan]:
+    """Build the lane for every configured asset. Fails closed on any lane."""
+
+    plans: list[LanePlan] = []
+    for lane in settings.lanes:
+        view = settings.with_lane(lane.symbol)
+        built = build_lane(view)
+        plans.append(
+            LanePlan(settings=view, lane=built, calibration=built.calibration)
+        )
+    engines = sorted({plan.lane.engine for plan in plans})
+    if len(engines) > 1:
+        LOGGER.warning(
+            "[LANES] mixed signal engines %s share one candidate ledger; the "
+            "ledger records the primary lane's feature schema",
+            engines,
+        )
+    return plans
+
+
+def _observation_grid(plan: LanePlan) -> str:
+    package = plan.lane.package
+    if package is None:
+        return "tick"
+    return str(getattr(package, "observation_grid", "tick"))
+
+
+def _final_lane_blocks(
+    lanes: Iterable[_Lane],
+    run_payload: Mapping[str, Any],
+    archives: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Merge each lane's closing state into the block recorded at startup.
+
+    The startup block carries the asset, engine, calibration, package, grid, and
+    seed. The closing block carries counters, feed stats, readiness, and failure
+    state. `run.json` must keep both: replacing the array silently dropped the
+    provenance a report needs.
+    """
+
+    recorded = {
+        str(block.get("symbol")): block
+        for block in (run_payload.get("lanes") or [])
+        if isinstance(block, dict)
+    }
+    blocks: list[dict[str, Any]] = []
+    for lane in lanes:
+        block = {
+            key: value
+            for key, value in recorded.get(lane.plan.symbol, {}).items()
+        }
+        block.update(
+            {
+                "symbol": lane.plan.symbol,
+                "failed": lane.failed,
+                "stalled": bool(getattr(lane, "stalled", False)),
+                "archive": archives.get(lane.plan.symbol),
+                "counters": dict(lane.counters),
+                "observation_grid": _observation_grid(lane.plan),
+                "tick_store": {
+                    "written": lane.tick_store.written,
+                    "skipped": lane.tick_store.skipped,
+                },
+                "feed": lane.feed.stats,
+                **_readiness_fields(lane.runtime),
+            }
+        )
+        block.setdefault("signal", {})
+        block["signal"]["observation_grid"] = _observation_grid(lane.plan)
+        blocks.append(block)
+    return blocks
+
+
 def _heartbeat_payload(
     settings: Settings,
-    runtime: SignalRuntime,
-    execution: Any,
-    feed: BridgeFeed,
-    counters: Mapping[str, int],
+    lanes: Iterable[_Lane],
     *,
     run_id: str,
     status: str,
+    portfolio: Optional[Any] = None,
 ) -> dict[str, Any]:
+    lanes = list(lanes)
+    totals = Counter()
+    for lane in lanes:
+        for key, value in lane.counters.items():
+            totals[key] += value
     payload: dict[str, Any] = {
         "run_id": run_id,
         "status": status,
         "mode": settings.mode,
         "asset": settings.asset.symbol,
+        "assets": list(settings.symbols),
         "active_id": settings.asset.active_id,
-        "ticks": counters.get("ticks", 0),
-        "signals": counters.get("signals", 0),
-        "trades": counters.get("trades", 0),
-        "settlements": counters.get("settlements", 0),
-        "stale_ticks": runtime.stale_tick_count,
-        "active_trade": bool(getattr(execution, "active_trade", None)),
-        "payout": getattr(runtime.state, "payout_rate", None),
-        "feed": feed.stats,
+        "ticks": totals.get("ticks", 0),
+        "signals": totals.get("signals", 0),
+        "trades": totals.get("trades", 0),
+        "settlements": totals.get("settlements", 0),
+        "stale_ticks": sum(lane.runtime.stale_tick_count for lane in lanes),
+        "active_trade": any(
+            bool(getattr(lane.execution, "active_trade", None)) for lane in lanes
+        ),
+        "payout": getattr(lanes[0].runtime.state, "payout_rate", None) if lanes else None,
         "updated_at": iso_now(),
     }
-    payload.update(execution_fields(execution))
-    payload.update(_readiness_fields(runtime))
+    payload["lanes"] = [
+        {
+            "symbol": lane.plan.symbol,
+            "failed": lane.failed,
+            "stalled": bool(getattr(lane, "stalled", False)),
+            "ticks": lane.counters.get("ticks", 0),
+            "signals": lane.counters.get("signals", 0),
+            "trades": lane.counters.get("trades", 0),
+            "settlements": lane.counters.get("settlements", 0),
+            "stale_ticks": lane.runtime.stale_tick_count,
+            "active_trade": bool(getattr(lane.execution, "active_trade", None)),
+            "tick_age_seconds": (
+                round(time.time() - lane.runtime.last_tick_time, 1)
+                if lane.runtime.last_tick_time is not None
+                else None
+            ),
+            "payout": getattr(lane.runtime.state, "payout_rate", None),
+            "observation_grid": _observation_grid(lane.plan),
+            "feed": lane.feed.stats,
+            **_readiness_fields(lane.runtime),
+        }
+        for lane in lanes
+    ]
+    if lanes:
+        payload.update(execution_fields(lanes[0].execution))
+    if portfolio is not None:
+        payload["portfolio"] = portfolio.status()
     return payload
 
 
 async def _heartbeat_loop(
     settings: Settings,
-    runtime: SignalRuntime,
-    execution: Any,
-    feed: BridgeFeed,
-    counters: dict[str, int],
+    lanes: list,
     status: StatusReporter,
     *,
     run_id: str,
+    portfolio: Optional[Any] = None,
+    stop: Optional[StopController] = None,
 ) -> None:
+    warned: set[str] = set()
+    started = time.time()
     while True:
         await asyncio.sleep(settings.telemetry.heartbeat_seconds)
+        now = time.time()
+        for lane in lanes:
+            # Broker settlements land in the engine's queue even when the feed
+            # is silent; drain them here so counters and cooldown do not wait
+            # for a tick that may never come.
+            drain = getattr(lane.execution, "pop_settlement", None)
+            if callable(drain):
+                while True:
+                    settlement = drain()
+                    if settlement is None:
+                        break
+                    _record_settlement(settlement, lane.counters, status)
+        if stop is not None and not stop.event.is_set():
+            ages = []
+            for lane in lanes:
+                last = lane.runtime.last_tick_time
+                age = now - (last if last is not None else started)
+                ages.append(age)
+                open_trade = bool(getattr(lane.execution, "active_trade", None))
+                lane.stalled = age >= (
+                    FEED_ACTIVE_STOP_SECONDS if open_trade else FEED_STOP_SECONDS
+                )
+                if age >= FEED_WARN_SECONDS and lane.plan.symbol not in warned:
+                    warned.add(lane.plan.symbol)
+                    status.event(
+                        "feed_stalled",
+                        asset=lane.plan.symbol,
+                        seconds=round(age, 1),
+                        open_trade=open_trade,
+                    )
+            # One closed chart is that asset idling, not a session failure: its
+            # lane simply cannot signal, and a broker settlement still arrives on
+            # the heartbeat. Only a bridge with nothing left to say ends the run.
+            if lanes and all(age >= FEED_STOP_SECONDS for age in ages):
+                stop.request("feed_stalled")
         status.heartbeat(
             _heartbeat_payload(
                 settings,
-                runtime,
-                execution,
-                feed,
-                counters,
+                lanes,
                 run_id=run_id,
-                status="running",
+                status="stopping" if stop is not None and stop.event.is_set() else "running",
+                portfolio=portfolio,
             )
         )
+
+
+def _record_settlement(
+    settlement: Any,
+    counters: dict[str, int],
+    status: StatusReporter,
+) -> None:
+    if settlement is None or settlement.trade is None:
+        return
+    counters["settlements"] = counters.get("settlements", 0) + 1
+    # The demo engine journals its own settlement with the broker ids;
+    # paper settlement is journalled here.
+    if settlement.trade.mode != "demo":
+        status.event(
+            "settlement",
+            trade=settlement.trade.trade_id,
+            outcome=settlement.trade.outcome,
+            status=settlement.trade.status,
+            profit=settlement.trade.profit,
+            source=settlement.trade.settlement_source,
+            late=settlement.trade.late_seconds,
+        )
+
+
+async def _next_tick_or_stop(
+    feed: BridgeFeed,
+    stop: StopController,
+) -> tuple[Any, bool]:
+    """Return ``(tick, False)`` or ``(None, True)`` when shutdown is requested."""
+
+    tick_task = asyncio.create_task(feed.next_tick())
+    stop_task = asyncio.create_task(stop.event.wait())
+    done, _ = await asyncio.wait(
+        {tick_task, stop_task}, return_when=asyncio.FIRST_COMPLETED
+    )
+    if stop_task in done and stop_task.result():
+        tick_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await tick_task
+        return None, True
+    stop_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await stop_task
+    return tick_task.result(), False
 
 
 async def _consume(
@@ -167,6 +539,7 @@ async def _consume(
     counters: dict[str, int],
     tick_store: Optional[TickStore] = None,
     bar_size: Optional[int] = None,
+    stop: Optional[StopController] = None,
 ) -> None:
     consecutive_errors = 0
     aggregator = BarAggregator(bar_size) if bar_size else None
@@ -176,20 +549,7 @@ async def _consume(
         nonlocal consecutive_errors
         tick_time = tick.timestamp_ms / 1000.0
         settlement = await execution.on_tick(tick_time, tick.current_price)
-        if settlement is not None and settlement.trade is not None:
-            counters["settlements"] += 1
-            # The demo engine journals its own settlement with the broker ids;
-            # paper settlement is journalled here.
-            if settlement.trade.mode != "demo":
-                status.event(
-                    "settlement",
-                    trade=settlement.trade.trade_id,
-                    outcome=settlement.trade.outcome,
-                    status=settlement.trade.status,
-                    profit=settlement.trade.profit,
-                    source=settlement.trade.settlement_source,
-                    late=settlement.trade.late_seconds,
-                )
+        _record_settlement(settlement, counters, status)
         try:
             signal = runtime.on_tick(tick)
             consecutive_errors = 0
@@ -241,7 +601,13 @@ async def _consume(
         )
 
     while True:
-        raw = await feed.next_tick()
+        if stop is not None:
+            raw, stopped = await _next_tick_or_stop(feed, stop)
+            if stopped:
+                LOGGER.info("[LANE] stop requested; lane exits before a new order")
+                return
+        else:
+            raw = await feed.next_tick()
         if raw is None:
             continue
         counters["ticks"] += 1
@@ -318,6 +684,7 @@ def _build_execution(
     journals: RunJournals,
     status: StatusReporter,
     registry: AssetRegistry,
+    portfolio: Optional[Any] = None,
 ):
     if settings.mode == "paper":
         return PaperExecutionEngine(
@@ -325,6 +692,7 @@ def _build_execution(
             runtime.state,
             run_id=run_id,
             trade_journal=journals.trades,
+            portfolio=portfolio,
         )
     floor = int(settings.execution.min_payout)
     calibration_floor = getattr(calibration, "payout_floor", None)
@@ -345,21 +713,67 @@ def _build_execution(
         ),
         demo=settings.mode != "live",
         balance_id=settings.execution.live_balance_id,
-        live_ledger=(
-            LiveDayLedger(
-                settings.execution.live_ledger_root,
-                stake=settings.execution.stake,
-            )
-            if settings.mode == "live"
-            else None
-        ),
+        portfolio=portfolio,
     )
+
+
+def _print_shutdown_summary(
+    session: RunSession,
+    counters: Mapping[str, int],
+    *,
+    reason: str,
+    failed_lanes: list[str],
+) -> None:
+    """Print the donor-style shutdown block: paths, metrics, day ledger."""
+
+    paths = dict(session.payload.get("report", {}).get("paths") or {})
+    summary: Mapping[str, Any] = {}
+    report_path = paths.get("json")
+    if report_path:
+        try:
+            payload = json.loads(Path(report_path).read_text(encoding="utf-8"))
+            summary = payload.get("summary") or {}
+        except (OSError, json.JSONDecodeError):
+            summary = {}
+    trades = int(summary.get("trades_total", counters.get("trades", 0)) or 0)
+    win_rate = summary.get("win_rate")
+    net = summary.get("net", 0.0)
+    day = (session.payload.get("execution") or {}).get("live_day")
+    if not summary and isinstance(day, Mapping):
+        trades = int(day.get("trades", 0) or 0)
+        wins = int(day.get("wins", 0) or 0)
+        losses = int(day.get("losses", 0) or 0)
+        win_rate = wins / (wins + losses) if wins + losses else None
+        net = day.get("net_pnl", 0.0)
+    runtime = session.payload.get("runtime_seconds")
+    print("\nShutdown complete")
+    print(f"  Run:     {session.run_id} ({session.settings.mode})")
+    print(f"  Reason:  {reason}" + (f" | failed lanes: {', '.join(failed_lanes)}" if failed_lanes else ""))
+    print(
+        "  Metrics: "
+        f"trades={trades} "
+        f"win_rate={'n/a' if win_rate is None else f'{float(win_rate) * 100:.1f}%'} "
+        f"net={float(net):+.2f} "
+        f"runtime={'n/a' if runtime is None else f'{float(runtime) / 60.0:.1f} min'}"
+    )
+    if paths:
+        print(f"  JSON:    {paths.get('json', 'n/a')}")
+        print(f"  Markdown:{paths.get('markdown', 'n/a')}")
+        print(f"  HTML:    {paths.get('html', 'n/a')}")
+    day = (session.payload.get("execution") or {}).get("live_day")
+    if isinstance(day, Mapping) and day.get("day"):
+        print(
+            f"  Day {day['day']}: trades={day.get('trades', 0)} "
+            f"wins={day.get('wins', 0)} losses={day.get('losses', 0)} "
+            f"net={float(day.get('net_pnl', 0.0)):+.2f}"
+        )
 
 
 async def _run_paper_async(
     settings: Settings,
     *,
     include_ticks: bool,
+    duration: float = 0.0,
 ) -> int:
     settings.validate_for_mode()
     if settings.mode == "live":
@@ -369,67 +783,50 @@ async def _run_paper_async(
                 f"kill switch present at {kill_switch}; refusing to start the "
                 "live lane"
             )
-    lane = build_lane(settings)
-    calibration = lane.calibration
-    package = lane.package
-    observation_grid = (
-        getattr(package, "observation_grid", "tick") if package is not None else "tick"
-    )
-    bar_size = bar_size_from_grid(observation_grid) if package is not None else None
+    plans = _build_plans(settings)
+    primary = plans[0]
     session = RunSession.open(
         settings,
-        lane=lane,
-        calibration=calibration,
+        lane=primary.lane,
+        calibration=primary.calibration,
         prefix=settings.mode,
         include_ticks=include_ticks,
+        plans=plans,
     )
     run_id = session.run_id
     journals = session.journals
     status = session.status
-    runtime = SignalRuntime(
-        settings,
-        calibration,
-        lane.trigger,
-        candidate_ledger=session.ledger,
-        run_id=run_id,
-    )
-    registry = AssetRegistry.load(default_registry_path(settings.repo_root))
-    entry = registry.find(settings.asset.symbol)
-    history_asset = entry.name if entry is not None else settings.asset.symbol
-    seeded_candles = read_candles(
-        history_candles_path(settings.storage.history_root, history_asset, 60),
-        size=60,
-        limit=75,
-    )
-    if seeded_candles:
-        runtime.seed_candles(seeded_candles, now=time.time())
-        LOGGER.info(
-            "seeded %d broker candles from history; tick profiles remain live",
-            len(seeded_candles),
-        )
-    client = _build_client(settings, registry)
-    tick_store = TickStore(settings.storage.tick_root, settings.asset.symbol)
-    feed: Optional[BridgeFeed] = None
-    execution = None
-    counters: Counter[str] = session.counters
     run_payload = session.payload
-    run_payload["seed"] = {
-        "candles": len(seeded_candles),
-        "source": "broker_seed",
-        "asset": history_asset,
-    }
-    run_payload["signal"]["observation_grid"] = observation_grid
-    if bar_size:
-        LOGGER.info(
-            "observation grid %s: raw ticks are aggregated into %ds bars before "
-            "the signal engine sees them",
-            observation_grid,
-            bar_size,
-        )
+    counters: Counter[str] = session.counters
+    registry = AssetRegistry.load(default_registry_path(settings.repo_root))
+    client = _build_client(settings, registry)
+    # One portfolio for the account: one guard, one ledger, one exposure count.
+    portfolio = Portfolio(
+        settings,
+        live_ledger=(
+            LiveDayLedger(
+                settings.execution.live_ledger_root,
+                stake=settings.execution.stake,
+            )
+            if settings.mode == "live"
+            else None
+        ),
+    )
+    lanes: list[_Lane] = []
     heartbeat_task: Optional[asyncio.Task] = None
-    worker_task: Optional[asyncio.Task] = None
-    last_tick_time: Optional[float] = None
+    worker_tasks: list[asyncio.Task] = []
     failed = False
+    stop = StopController()
+    stop.install()
+    shutdown_reason = "finished"
+    if duration and duration > 0:
+        loop = asyncio.get_running_loop()
+        loop.call_later(
+            float(duration),
+            stop.request,
+            "duration",
+        )
+        LOGGER.info("bounded run: stopping cleanly after %ss", duration)
 
     if settings.mode == "demo":
         LOGGER.warning(
@@ -442,9 +839,10 @@ async def _run_paper_async(
     elif settings.mode == "live":
         LOGGER.warning(
             "[MODE] LIVE - REAL-MONEY orders WILL be sent on balance %s at "
-            "%s per trade; no loss cap; kill switch %s",
+            "%s per trade; %d lane(s); no loss cap; kill switch %s",
             settings.execution.live_balance_id,
             settings.execution.stake,
+            len(plans),
             settings.execution.kill_switch_path,
         )
     else:
@@ -454,144 +852,149 @@ async def _run_paper_async(
 
     try:
         await client.connect()
-        execution = _build_execution(
-            settings,
-            client,
-            runtime,
-            calibration=calibration,
-            run_id=run_id,
-            journals=journals,
-            status=status,
-            registry=registry,
-        )
-        await execution.start()
-        feed = BridgeFeed(settings, client, registry=registry)
-        feed.open()
-        _apply_execution_metadata(run_payload, execution)
+        for index, plan in enumerate(plans):
+            lane = await _open_lane(
+                plan,
+                settings=settings,
+                client=client,
+                registry=registry,
+                session=session,
+                portfolio=portfolio,
+                journals=journals,
+                status=status,
+                run_id=run_id,
+            )
+            lanes.append(lane)
+            block = run_payload["lanes"][index]
+            block["signal"]["observation_grid"] = _observation_grid(plan)
+            block["seed"] = {
+                "candles": lane.seeded_candles,
+                "source": "broker_seed",
+                "asset": lane.history_asset,
+            }
+        _apply_execution_metadata(run_payload, lanes[0].execution)
+        run_payload["portfolio"] = portfolio.status()
         session.write()
         LOGGER.info(
-            "[START] run=%s asset=%s engine=%s mode=%s adapter=%s calibration=%s",
+            "[START] run=%s lanes=%s mode=%s adapter=%s max_open=%s per_asset=%s",
             run_id,
-            settings.asset.symbol,
-            lane.engine,
+            ",".join(plan.symbol for plan in plans),
             settings.mode,
             run_payload["execution"].get("adapter"),
-            settings.signal.calibration_path,
+            settings.execution.max_open_trades,
+            settings.execution.max_open_trades_per_asset,
         )
+        for index, lane in enumerate(lanes):
+            LOGGER.info(
+                "[LANE] %s engine=%s grid=%s seed=%d calibration=%s",
+                lane.plan.symbol,
+                lane.plan.lane.engine,
+                _observation_grid(lane.plan),
+                lane.seeded_candles,
+                lane.plan.settings.signal.calibration_path,
+            )
 
         heartbeat_task = asyncio.create_task(
             _heartbeat_loop(
                 settings,
-                runtime,
-                execution,
-                feed,
-                counters,
+                lanes,
                 status,
                 run_id=run_id,
+                portfolio=portfolio,
+                stop=stop,
             )
         )
-        worker_task = asyncio.create_task(
-            _consume(
-                settings,
-                runtime,
-                execution,
-                feed,
-                journals,
-                status,
-                counters,
-                tick_store=tick_store,
-                bar_size=bar_size,
+        worker_tasks = [
+            asyncio.create_task(
+                _lane_worker(lane, settings, journals, status, stop=stop)
             )
-        )
-        done, pending = await asyncio.wait(
-            {worker_task},
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        for task in pending:
-            task.cancel()
-        for task in done:
-            with contextlib.suppress(asyncio.CancelledError):
-                exception = task.exception()
-                if exception is not None:
-                    failed = True
-                    LOGGER.error("Lane task failed: %s", exception)
+            for lane in lanes
+        ]
+        await asyncio.gather(*worker_tasks)
+        shutdown_reason = stop.reason
     except (IQOptionError, SettingsError, ValueError) as exc:
         failed = True
+        shutdown_reason = "error"
         LOGGER.error("lane failed: %s", exc)
         status.event("run_error", detail=str(exc))
     finally:
-        if heartbeat_task is not None:
-            heartbeat_task.cancel()
-        for task in (heartbeat_task, worker_task):
+        for task in [heartbeat_task, *worker_tasks]:
             if task is None:
                 continue
             if not task.done():
                 task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
-        if feed is not None:
-            feed.close()
-        last_tick_time = runtime.last_tick_time
-        if execution is not None:
+        for lane in lanes:
+            lane.feed.close()
+        failed_lanes = [lane.plan.symbol for lane in lanes if lane.failed]
+        if failed_lanes:
+            failed = True
+            if shutdown_reason == "finished":
+                shutdown_reason = "lane_failed"
+        for lane in lanes:
+            lane.last_tick_time = lane.runtime.last_tick_time
             try:
-                close_settlement = await execution.close(last_tick_time)
+                close_settlement = await lane.execution.close(lane.last_tick_time)
             except Exception:
-                LOGGER.exception("execution shutdown failed")
+                LOGGER.exception(
+                    "execution shutdown failed for %s", lane.plan.symbol
+                )
                 close_settlement = None
             if close_settlement is not None:
                 key = "settlements" if close_settlement.settled else "unresolved"
-                counters[key] += 1
+                lane.counters[key] += 1
         await client.close()
-        archive = runtime.shutdown(
-            last_tick_time if last_tick_time is not None else time.time()
-        )
-        tick_store.close()
+        archives: dict[str, Any] = {}
+        for lane in lanes:
+            archives[lane.plan.symbol] = lane.runtime.shutdown(
+                lane.last_tick_time
+                if lane.last_tick_time is not None
+                else time.time()
+            )
+            lane.tick_store.close()
+            for key, value in lane.counters.items():
+                counters[key] = counters.get(key, 0) + value
         session.finish(
             failed=failed,
-            archive=archive,
-            readiness=_readiness_fields(runtime),
+            archive=archives.get(primary.symbol),
+            readiness=_readiness_fields(lanes[0].runtime) if lanes else {},
+            shutdown_reason=shutdown_reason,
             extra={
-                "tick_store": {
-                    "root": str(settings.storage.tick_root),
-                    "written": tick_store.written,
-                    "skipped": tick_store.skipped,
-                },
-                "feed": feed.stats if feed is not None else {},
+                "lanes": _final_lane_blocks(lanes, run_payload, archives),
+                "failed_lanes": failed_lanes,
+                "portfolio": portfolio.status(),
             },
-            execution=execution,
+            execution=lanes[0].execution if lanes else None,
             broker_journal=broker_journal_path(settings),
         )
         LOGGER.info(
-            "[STOP] run=%s ticks=%s signals=%s trades=%s settlements=%s "
-            "unresolved=%s archive=%s",
+            "[STOP] run=%s reason=%s ticks=%s signals=%s trades=%s "
+            "settlements=%s unresolved=%s failed_lanes=%s archives=%s",
             run_id,
+            shutdown_reason,
             counters.get("ticks", 0),
             counters.get("signals", 0),
             counters.get("trades", 0),
             counters.get("settlements", 0),
             counters.get("unresolved", 0),
-            archive,
+            ",".join(failed_lanes) or "none",
+            archives,
+        )
+        _print_shutdown_summary(
+            session,
+            counters,
+            reason=shutdown_reason,
+            failed_lanes=failed_lanes,
         )
         session.close()
+        stop.restore()
     return 1 if failed else 0
 
 
 def _run_check(settings: Settings) -> int:
     settings.validate_for_mode()
-    lane = build_lane(settings)
-    calibration = lane.calibration
-    asset = settings.asset.symbol
-    package = lane.package
-    details = (
-        f"package={package.version} scope={package.promotion_scope}"
-        if package is not None
-        else "package=none (rule/manual mode)"
-    )
-    floor = getattr(calibration, "payout_floor", None)
-    floor_text = f" floor={float(floor):.4f}" if floor is not None else ""
-    effective_min = int(settings.execution.min_payout)
-    if floor is not None:
-        effective_min = max(effective_min, int(round(float(floor) * 100)))
+    plans = _build_plans(settings)
     adapter = (
         "paper"
         if settings.mode == "paper"
@@ -602,18 +1005,49 @@ def _run_check(settings: Settings) -> int:
     print(
         "check ok: "
         f"run_mode={settings.mode} adapter={adapter} "
-        f"engine={lane.engine} engine_mode={lane.mode} "
-        f"asset={asset} active_id={settings.asset.active_id} "
-        f"min_tick={tick_size(calibration, asset)}"
-        f"{floor_text} min_payout={effective_min} "
+        f"lanes={len(plans)} "
+        f"max_open_trades={settings.execution.max_open_trades} "
+        f"max_open_trades_per_asset={settings.execution.max_open_trades_per_asset} "
+        f"stake={settings.execution.stake:g} "
         f"payout={settings.execution.payout} "
-        f"kill_switch={settings.execution.kill_switch_path} "
-        f"{details}"
+        f"min_payout={int(settings.execution.min_payout)} "
+        f"kill_switch={settings.execution.kill_switch_path}"
     )
+    for plan in plans:
+        lane = plan.lane
+        calibration = plan.calibration
+        asset = plan.symbol
+        package = lane.package
+        details = (
+            f"package={package.version}/{package.promotion_scope} "
+            f"grid={getattr(package, 'observation_grid', 'tick')}"
+            if package is not None
+            else "package=none (rule/manual mode) grid=tick"
+        )
+        floor = getattr(calibration, "payout_floor", None)
+        floor_text = f" floor={float(floor):.4f}" if floor is not None else ""
+        effective_min = int(settings.execution.min_payout)
+        if floor is not None:
+            effective_min = max(effective_min, int(round(float(floor) * 100)))
+        print(
+            f"  lane {asset}: active_id={plan.settings.asset.active_id} "
+            f"engine={lane.engine} engine_mode={lane.mode} "
+            f"min_tick={tick_size(calibration, asset)}"
+            f"{floor_text} min_payout={effective_min} "
+            f"payout={plan.settings.execution.payout} "
+            f"stake={plan.settings.execution.stake:g} "
+            f"calibration={plan.settings.signal.calibration_path.name} "
+            f"{details}"
+        )
     if settings.mode == "demo":
         print(
             "warning: mode=demo places Blitz orders on the demo account; "
-            "one open position, fixed stake, demo balance only"
+            "one position per asset, fixed stake, demo balance only"
+        )
+    elif settings.mode == "live":
+        print(
+            "warning: mode=live sends REAL-MONEY orders on balance "
+            f"{settings.execution.live_balance_id}; no loss cap"
         )
     return 0
 
@@ -860,6 +1294,12 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     paper.add_argument("--settings", default="settings.json")
     paper.add_argument("--no-tick-journal", action="store_true")
     paper.add_argument(
+        "--seconds",
+        type=float,
+        default=0.0,
+        help="stop cleanly after N seconds; 0 runs until interrupted",
+    )
+    paper.add_argument(
         "--i-understand-live",
         action="store_true",
         help="required to start when settings.mode is 'live'",
@@ -903,11 +1343,17 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             return 2
         try:
             return asyncio.run(
-                _run_paper_async(settings, include_ticks=not args.no_tick_journal)
+                _run_paper_async(
+                    settings,
+                    include_ticks=not args.no_tick_journal,
+                    duration=args.seconds,
+                )
             )
         except KeyboardInterrupt:
-            LOGGER.info("Paper runner stopped.")
-            return 0
+            LOGGER.warning(
+                "%s runner forced to stop.", str(settings.mode).upper()
+            )
+            return 1
         except IQOptionError as exc:
             LOGGER.error("paper lane cannot start: %s", exc)
             return 1

@@ -14,7 +14,7 @@ Status: Current
 { "source": "IQ_CAPTURE", "direction": "in", "t": 1797103874123, "payload": "<raw broker frame>" }
 ```
 
-`iqoption_api/transport.py::ExtensionBridge` unwraps it, remembers the last 20,000 frames, and calls every attached sink. `iqoption_api/ticks.py` accepts a frame as a tick only when all of these hold:
+`iqoption_api/transport.py::ExtensionBridge` unwraps it, remembers the last 20,000 frames, and calls every attached sink. Every open IQ tab runs its own `content.js`, so the bridge receives **one interleaved stream from every chart that is open**; each client is assigned an id, and the bridge records which client last streamed each `active_id`. `iqoption_api/ticks.py` accepts a frame as a tick only when all of these hold:
 
 | Check | Rule |
 |---|---|
@@ -65,6 +65,10 @@ The broker `at` field is kept as `TickEvent.broker_at` for staleness and never u
 
 `engines/market/feed.py::BridgeFeed` subscribes to the configured symbol, normalizes each event, and emits ticks. Rejections increment a counter and are skipped; they do not reach the runtime. A closed subscription raises `FeedClosed`.
 
+One feed exists per lane, so five lanes hold five subscriptions over the same
+bridge stream. A subscription is a filter and a queue, not a broker request: a lane
+whose chart is closed simply receives nothing.
+
 ---
 
 ## 4. Engine Surface
@@ -101,6 +105,10 @@ from the broker's `position-changed`; `on_tick` only drains the completed
 settlement. Both are selected by `settings.mode` and write the same
 `TradeRecord` row.
 
+Each lane owns one engine. `engines/execution/portfolio.py::Portfolio` is shared by
+all of them and owns the single `ExecutionGuard`, the per-asset and account-wide
+exposure counts, and the live day ledger; a guard halt stops every lane.
+
 ---
 
 ## 6. Broker API Transport
@@ -112,7 +120,9 @@ class Transport(Protocol):
     async def frames(self) -> AsyncIterator[dict]: ...
 ```
 
-The implemented transport is the extension bridge. `iqoption_api/transport.py` also exposes `add_sink`, `send_frame`, `wait_for`, `last_price`, and `cursor`. See [IQ Option API](19_IQ_OPTION_API.md).
+The implemented transport is the extension bridge. `iqoption_api/transport.py` also exposes `add_sink`, `send_frame`, `send_one`, `send_all`, `client_for`, `wait_for`, `last_price`, and `cursor`. See [IQ Option API](19_IQ_OPTION_API.md).
+
+`send_frame` targets **exactly one** client: the one whose chart streams the frame's `active_id`, else a named client, else one arbitrary client. `send_all` is an explicit broadcast reserved for the history tool, which must page whichever chart is open. An `open-option` frame must never be broadcast: every open tab would inject the same frame into its own broker socket.
 
 ---
 

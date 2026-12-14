@@ -122,13 +122,13 @@ class RunnerDemoTest(unittest.IsolatedAsyncioTestCase):
             execution={
                 "stake": 10.0,
                 "demo_only": False,
-                "live_balance_id": 1178575504,
+                "live_balance_id": 900000001,
                 "min_payout": 86,
             },
         )
         client = FakeBrokerClient(order=make_order(), settlement=make_settlement())
         client.balance_value = Balance(
-            id=1178575504, amount=66.22, currency="USD", type=2
+            id=900000001, amount=66.22, currency="USD", type=2
         )
         with mock.patch.object(runner, "_build_client", return_value=client):
             with mock.patch.object(runner, "BridgeFeed", FakeFeed):
@@ -136,12 +136,12 @@ class RunnerDemoTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(0, code)
         self.assertEqual(1, len(client.buy_calls))
         self.assertEqual(False, client.buy_calls[0]["demo"])
-        self.assertEqual(1178575504, client.buy_calls[0]["balance_id"])
+        self.assertEqual(900000001, client.buy_calls[0]["balance_id"])
         runs = list((self.root / "data" / "runs").iterdir())
         payload = json.loads((runs[0] / "run.json").read_text(encoding="utf-8"))
         self.assertEqual("live", payload["mode"])
         self.assertEqual("blitz_live", payload["execution"]["adapter"])
-        self.assertEqual(1178575504, payload["execution"]["account"]["id"])
+        self.assertEqual(900000001, payload["execution"]["account"]["id"])
         self.assertEqual(10.0, payload["execution"]["stake"])
         ledger_dir = self.root / "data" / "trade" / "live-ledger"
         files = list(ledger_dir.glob("*.json"))
@@ -174,7 +174,7 @@ class LiveFlagTest(unittest.TestCase):
                 execution={
                     "stake": 10.0,
                     "demo_only": False,
-                    "live_balance_id": 1178575504,
+                    "live_balance_id": 900000001,
                     "min_payout": 86,
                 },
             )

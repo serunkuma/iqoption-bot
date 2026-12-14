@@ -1,0 +1,18 @@
+{
+  "mode": "manual",
+  "payout_floor": 0.86,
+  "min_tick_sizes": {
+    "US2000_N": 0.01,
+    "XAUUSD_op": 0.005,
+    "USSPX500_N": 0.005,
+    "USOUSD_op": 0.0005,
+    "DXY": 0.00001
+  },
+  "pip_sizes": {
+    "US2000_N": 1.0,
+    "XAUUSD_op": 0.1,
+    "USSPX500_N": 0.1,
+    "USOUSD_op": 0.01,
+    "DXY": 0.001
+  }
+}

@@ -12,10 +12,11 @@ Status: Current
 
 | Command | Purpose | Writes |
 |---|---|---|
-| `runner.py paper` | Subscribe to ticks, run the selected signal engine, execute at most one trade in the configured mode | `data/runs/{run_id}/`, ledger, `data/ticks/`, payout log, report |
-| `runner.py check` | Validate settings, calibration, executor, and package | nothing |
+| `runner.py paper` | Subscribe to ticks for **every configured lane**, run each lane's signal engine, execute at most one trade per asset in the configured mode | `data/runs/{run_id}/`, ledger, `data/ticks/`, payout log, report |
+| `runner.py paper --seconds N` | The same run, stopped cleanly after N seconds | the same |
+| `runner.py check` | Validate settings, every lane's calibration, executor, and packages | nothing |
 | `runner.py asset-discover` | Print observed `active_id` identities | nothing |
-| `runner.py replay` | Feed a JSONL tick fixture through the paper runtime | isolated `--data-root` |
+| `runner.py replay` | Feed a JSONL tick fixture through the paper runtime (primary lane) | isolated `--data-root` |
 | `tools history_data harvest` | Collect broker history by scrolling | `data/history/assets/` |
 | `tools history_data status` | Summarise stored candles, derived ticks, and the live tick corpus | nothing |
 | `tools signal report` | Bars-only cycle rule report | nothing |
@@ -47,28 +48,34 @@ Global flags:
 |---|---|---|
 | `--settings` | `settings.json` | Settings path |
 | `--no-tick-journal` | off | Skip the per-tick journal |
+| `--seconds` | `0` | Stop cleanly after N seconds; `0` runs until interrupted |
 
 Startup order:
 
-1. Validate settings and calibration; resolve the selected signal engine.
-2. Create the run directory, event/signal/trade/ticks journals, candidate ledger, runtime, and run log.
+1. Validate settings and every lane's calibration; resolve each lane's signal engine.
+2. Create the run directory, event/signal/trade/ticks journals, candidate ledger, run log, and the shared `Portfolio`.
 3. Connect the bridge and wait for the extension.
-4. Build the executor from `mode`: paper, or demo (sync time, demo balance, payout floor, adopt an open position).
-5. Subscribe to the configured asset (`BridgeFeed.open`).
-6. Start the heartbeat loop and the consumer loop.
-7. On shutdown: stop ticks, let `execution.close()` settle or mark unresolved, archive the session, write the report, finalise `run.json`.
+4. Build one plan per lane and open them in order: runtime, broker-history minute seed, executor (in demo/live: sync time, balance, payout floor, adopt an open position), and a tick subscription.
+5. Start the heartbeat loop and one consumer task per lane.
+6. On shutdown: stop ticks, let every `execution.close()` settle or mark unresolved, archive each lane, write one report, finalise `run.json`.
 
-The lane refuses to start if the extension never connects, settings are invalid, the package is invalid, the quote is below `execution.min_payout`, or an open position cannot be identified. In `paper` mode it never places a broker order.
+The lane refuses to start if the extension never connects, settings are invalid, any lane's package is invalid, a quote is below `execution.min_payout`, or an open position cannot be identified. In `paper` mode it never places a broker order.
+
+A lane whose feed or signal loop fails is recorded in `failed_lanes` and stops; the
+remaining lanes keep trading. An order failure halts the shared guard, which stops
+every lane.
 
 ---
 
 ## `check`
 
 ```text
-check ok: run_mode=demo adapter=blitz_demo engine=cycle_driven engine_mode=rule asset=BCHUSD_otc active_id=2148 min_tick=... min_payout=85 kill_switch=... package=none
+check ok: run_mode=paper adapter=paper lanes=5 max_open_trades=5 max_open_trades_per_asset=1 ...
+  lane US2000_N: active_id=1473 engine=event_driven engine_mode=trained min_tick=0.01 ...
+  lane XAUUSD_op: active_id=1912 engine=event_driven engine_mode=manual min_tick=0.005 ...
 ```
 
-Exit `2` means a settings, calibration, executor, or package error. Use it as the pre-flight before `paper`. In `demo` mode it also prints a warning that the run will place Blitz demo orders.
+One line per lane. Exit `2` means a settings, calibration, executor, or package error. Use it as the pre-flight before `paper`. In `demo` and `live` it also prints what the run will send and on which balance.
 
 ---
 
@@ -92,9 +99,24 @@ It binds the same bridge as `paper`, so never run both at once. Copy the id into
 | `--data-root` | required | Isolated data root |
 | `--settings` | `settings.json` | Settings path |
 
-Replay remaps every storage root under `--data-root`, so a replay cannot pollute a live run. It prints ticks, signals, trades, settlements, unresolved count, and the archive path.
+Replay remaps every storage root under `--data-root`, so a replay cannot pollute a live run. It prints ticks, signals, trades, settlements, unresolved count, and the archive path. Replay uses the **primary** lane (the first entry in `assets`) and ignores the others.
 
 Replay is a validation tool. It is not a production warmup path.
+
+---
+
+## Shutdown
+
+The first SIGINT/SIGTERM sets a shared stop event. Lanes stop taking signals,
+the runner waits for every open trade (bounded by the contract plus
+`execution.shutdown_settle_seconds`), then writes `run.json`, a final
+`status.json`, `summary.json`, and the report. The console prints the stop
+reason, report paths, trades, win rate, net PnL, runtime, and the day ledger.
+A second signal forces exit.
+
+A feed with no ticks for 90s is logged as `feed_stalled`; 180s with an open
+trade or 300s flat stops the run with that reason. Completed broker settlements
+are drained by the heartbeat, so counters and cooldown do not wait for a tick.
 
 ---
 
@@ -104,7 +126,7 @@ Replay is a validation tool. It is not a production warmup path.
 2. `iqoption_api/` owns the socket and the frame shapes; `engines/` consumes ticks and never opens a socket.
 3. Components exchange dataclasses, never private state.
 4. Every write goes under `settings.storage` or the replay `--data-root`.
-5. A failure in one task cancels the others and finalises the run.
+5. A runtime failure in one lane stops that lane and is recorded; an order failure halts the whole account.
 
 ---
 

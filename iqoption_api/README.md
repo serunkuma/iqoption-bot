@@ -29,7 +29,7 @@ async with client:
 
 | Module | Responsibility |
 |---|---|
-| `transport.py` | Local bridge on `ws://127.0.0.1:8766`: receive frames, send frames, fan out to sinks, wait for a predicate |
+| `transport.py` | Local bridge on `ws://127.0.0.1:8766`: receive frames from every tab, send a frame to **one** client, fan out to sinks, wait for a predicate |
 | `ticks.py` | Per-asset tick subscriptions over that one stream: `received_at`, staleness guard, bounded queues |
 | `protocol.py` | Frame builders and parsers, one per captured shape |
 | `session.py` | Balance discovery and demo/real selection |
@@ -42,6 +42,26 @@ async with client:
 
 `tools/history_data` imports `transport.py` too, so capture and trading share one
 socket and cannot fight over the port.
+
+---
+
+## Command routing
+
+Each open IQ tab runs its own `content.js` and therefore its own WebSocket to the
+bridge. The bridge gives every connection a client id and remembers which client last
+streamed each `active_id`, because a tab only pushes `candle-generated` for the chart
+it has open.
+
+```python
+await bridge.send_frame(frame, active_id=1912)   # the gold tab, and only it
+await bridge.send_frame(frame)                   # one arbitrary client
+await bridge.send_all(message)                   # explicit broadcast (history tool)
+```
+
+An order must be addressed: broadcasting `open-option` would inject the same frame
+into every open chart, and each page would send it to the broker on its own socket.
+Verified against a real server with two connected clients — the addressed tab receives
+the frame and the other receives nothing.
 
 ---
 

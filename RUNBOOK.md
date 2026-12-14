@@ -47,6 +47,30 @@ What the lane refuses:
 
 While running: `data/runs/{run_id}/run.json` records `mode: live`, the account id, the stake, and the day-ledger snapshot. Every settlement is folded into `data/trade/live-ledger/{UTC-day}.json`; a restart reads the same file, so the day's record is never reset. There is **no daily-loss cap**: create `data/trade/KILL` to stop new orders.
 
+### Stopping the lane
+
+Press Ctrl+C once. The runner:
+
+1. stops taking new signals in every lane;
+2. lets an open trade settle, bounded by the contract plus `execution.shutdown_settle_seconds`;
+3. closes the feed, client, journals, and tick stores;
+4. writes `run.json`, `status.json`, `summary.json`, and the report;
+5. prints the reason, report paths, trade count, win rate, net PnL, runtime, and the day ledger.
+
+A second Ctrl+C forces the process to exit immediately; the trade may remain unresolved in the broker journal.
+
+What the stop reason means:
+
+| Reason | Meaning |
+|---|---|
+| `ctrl_c` / `sigterm` | A signal asked the run to stop |
+| `feed_stalled` | No ticks for 90s warned; 180s with an open trade or 300s flat stopped the run |
+| `lane_failed` | One lane failed; the others kept trading until the stop |
+| `error` | Startup or a fatal lane error |
+| `finished` | The lane set ended on its own |
+
+If the console shows `feed_stalled`, check that the asset's chart is still open and streaming; the extension cannot revive a dead page socket.
+
 ---
 
 ## Data Collection (Active)
@@ -152,15 +176,23 @@ Test-Path .\.venv\Scripts\python.exe
 .\.venv\Scripts\python.exe tools\install_hooks.py --status
 ```
 
-### 2. Discover the asset
+### 2. Discover the assets
 
 Do not run this alongside the paper lane; both bind the bridge. On Windows, a bridge socket has one owner: `paper`, `trade`, and `asset-discover` are mutually exclusive.
 
 ```powershell
-.\.venv\Scripts\python.exe runner.py asset-discover
+.\.venv\Scripts\python.exe runner.py asset-discover --seconds 60
 ```
 
-This prints each observed `active_id` with a count and whatever identity fields the payload carried. Copy the `active_id` for your instrument into `settings.json` as `asset.active_id`. For `mode: paper`, set `execution.payout`; for `mode: demo`, set `execution.min_payout` and leave `payout` null.
+Open **every** chart you intend to trade first. Each tab forwards its own stream, so
+this lists each observed `active_id` with a count and whatever identity fields the
+payload carried. Copy each `active_id` into its lane in `settings.json`. For
+`mode: paper`, set `execution.payout`; for `mode: demo`, set `execution.min_payout` and
+leave `payout` null. Confirm the broker quotes Blitz on each instrument:
+
+```powershell
+.\.venv\Scripts\python.exe -m tools trade quote --asset XAUUSD_op
+```
 
 `asset_names.json` is generated from the captured instrument catalogue during `history_data harvest`.
 
@@ -173,12 +205,14 @@ This prints each observed `active_id` with a count and whatever identity fields 
 Expected output:
 
 ```text
-check ok: run_mode=paper adapter=paper engine=event_driven engine_mode=trained asset=US2000_N active_id=1473 min_tick=0.01 floor=0.8600 min_payout=86 payout=0.86 kill_switch=... package=v0 scope=paper
+check ok: run_mode=paper adapter=paper lanes=5 max_open_trades=5 max_open_trades_per_asset=1 stake=1 payout=0.86 min_payout=86 kill_switch=...
+  lane US2000_N: active_id=1473 engine=event_driven engine_mode=trained min_tick=0.01 floor=0.8600 min_payout=86 payout=0.86 stake=1 calibration=... package=v0/paper grid=ohlc4-5s-v1
+  lane XAUUSD_op: active_id=1912 engine=event_driven engine_mode=manual min_tick=0.005 floor=0.8600 min_payout=86 payout=0.86 stake=1 calibration=event_driven.manual.json package=none (rule/manual mode) grid=tick
 ```
 
-For `mode: demo` the adapter is `blitz_demo` and the command prints a warning that the run will place Blitz demo orders.
+One line per lane. For `mode: demo` the adapter is `blitz_demo` and the command prints a warning that the run will place Blitz demo orders.
 
-A failure here means settings, calibration, executor, or the event package is wrong. Fix it before starting the lane. Exit code `2` is a settings or calibration error.
+A failure here means settings, calibration, executor, or a lane's package is wrong. Fix it before starting the lane. Exit code `2` is a settings or calibration error.
 
 ### 4. Start the lane
 
@@ -186,24 +220,51 @@ A failure here means settings, calibration, executor, or the event package is wr
 .\.venv\Scripts\python.exe runner.py paper
 ```
 
+For a bounded session — useful for a smoke test or a fixed window — add `--seconds`:
+
+```powershell
+.\.venv\Scripts\python.exe runner.py paper --seconds 600
+```
+
+The run stops cleanly after that many seconds: open trades settle, journals flush, the report and `summary.json` are written, and the metrics print. The reason is recorded as `shutdown_reason: duration`.
+
 Expected log lines in `paper` mode:
 
 ```text
 [MODE] paper — local settlement only; no broker order is sent
-[START] run=<run_id> asset=US2000_N engine=event_driven mode=paper adapter=paper calibration=...
+[START] run=<run_id> lanes=US2000_N,XAUUSD_op,USSPX500_N,USOUSD_op,DXY mode=paper adapter=paper max_open=5 per_asset=1
+[LANE] US2000_N engine=event_driven grid=ohlc4-5s-v1 seed=75 calibration=...
+[LANE] XAUUSD_op engine=event_driven grid=tick seed=75 calibration=...
 listening on ws://127.0.0.1:8766
-extension connected (1)
+extension connected (client=1, 1 total)
+extension connected (client=2, 2 total)
 ```
 
 In `demo` mode the banner is `[MODE] demo - broker demo orders WILL be sent ...`.
 Then open or reload the IQ Option Traderoom with the extension enabled.
 
-For the active US 2000 lane, open the `US2000:N` chart before starting: the
-extension only forwards the chart that is open. The lane logs
-`observation grid ohlc4-5s-v1` and aggregates raw ticks into 5s bars before the
-engine. Expect roughly 8 minutes of ticks before the profiles are ready and
-about an hour before the hour-control tier is warm; no signal is expected
-before then. Raw ticks are written to `data/ticks/US2000_N/{day}.csv`.
+For the configured lanes, open **one chart per asset** before starting: the
+extension only forwards the chart that is open in each tab, and each lane subscribes
+to its own `active_id`. The US 2000 lane logs `observation grid ohlc4-5s-v1` and
+aggregates raw ticks into 5s bars before the engine; the manual lanes run on ticks.
+Raw ticks are written to `data/ticks/{asset}/{day}.csv`, one file per lane.
+
+Warm-up is wall clock, not tick count. Measured on five live charts at roughly one
+tick per second per asset:
+
+| Tier | Needs | Realistically |
+|---|---|---|
+| `snapshot_ready` / `market_ready` | a market snapshot | seconds |
+| `tick_profiles_ready` | 7 completed 1-minute candles | **~7 minutes** — no signal exists before this |
+| `hour_control_ready` / `hour_edges_ready` | an hour of profiles | ~1 hour |
+
+So a bounded run shorter than about eight minutes produces ticks and stores but
+**zero signals**. That is warm-up, not a fault. Warm-up is live only: never replay
+historical ticks to fake readiness.
+
+The `-op` and `:N` instruments only stream during exchange hours. Outside them, swap
+the lane's symbol for its `-OTC` twin (a settings edit, not a code change) and check
+that the twin's tick size is in the calibration overlay.
 
 ### 4b. Demo-only checks
 
@@ -213,17 +274,20 @@ Before switching `mode` to `demo`:
 - [ ] `execution.kill_switch_path` is known; create the file to stop orders.
 - [ ] `execution.min_payout` is at least the payout you are willing to take.
 - [ ] `execution.stake` is the fixed amount you intend; there is no martingale.
+- [ ] `execution.max_open_trades` and `execution.max_open_trades_per_asset` are what you accept.
 - [ ] No position is open, or you accept that it will be adopted and settled first.
+- [ ] Every configured chart is open in its own tab.
+- [ ] `tools trade quote --asset <symbol>` returns a payout at or above the floor for each lane.
 
-The demo lane refuses to start on a non-demo balance, a quote below the floor,
-or an open position whose option id cannot be resolved. Ctrl+C during an open
-trade waits for the broker settlement (bounded by the contract plus
+The lane refuses to start on a non-demo balance, a quote below the floor, or an open
+position whose option id cannot be resolved. Ctrl+C during an open trade waits for the
+broker settlement of every lane (bounded by the contract plus
 `execution.shutdown_settle_seconds`). If it still has not settled, the trade is
 written `unresolved_broker`; reconcile with `tools trade positions`.
 
 ### 5. Verify ticks
 
-The bridge logs each accepted tick at DEBUG as `asset=... active_id=... price=... age=...`. At INFO the run reports counters instead: `feed` in `run.json` carries `accepted`, `subscription_received`, and `bridge_received`.
+The bridge logs each accepted tick at DEBUG as `asset=... active_id=... price=... age=...`. At INFO the run reports counters instead: each lane's `feed` in `run.json` carries `accepted`, `subscription_received`, and `bridge_received`.
 
 If nothing arrives:
 
@@ -233,7 +297,15 @@ If nothing arrives:
 | Connected but no ticks | Correct `active_id`? Is the asset actually ticking? |
 | `stale` counter rising | The extension replayed old frames; the 5-second guard dropped them |
 | `asset_mismatch` in feed stats | The registry maps that id to a different instrument |
-| Ticks arrive only for one asset | The page streams only the chart it is showing |
+| Ticks arrive only for some assets | Each lane needs its own open chart; the page streams only what it shows |
+| A lane shows `ticks=0` while others tick | That chart is closed, the `-op`/`:N` session has not opened, or the tab is throttled. The lane is marked `stalled` in `status.json`; the run keeps going |
+| `shutdown_reason: feed_stalled` | **Every** lane went silent: the page socket is dead. Reload the Traderoom |
+| `the broker quoted no payout for active_id ...` at startup | One lane is not tradable right now; the run fails closed. Drop that lane or use its `-OTC` twin |
+| `execution.payout ... is below the ... payout floor` | A lane's paper payout is below the calibration floor; set it at or above the floor |
+
+Every open chart forwards to the same bridge, so `runner.py asset-discover` with all
+charts open should list every `active_id` you configured. If one is missing, that tab
+is not streaming.
 
 ### 6. Confirm readiness
 
@@ -252,13 +324,13 @@ historical ticks to fake readiness.
 ### 7. Read the journals and report
 
 ```text
-data/runs/{run_id}/run.json        metadata, execution config, counters, report paths
-data/runs/{run_id}/status.json     latest heartbeat
+data/runs/{run_id}/run.json        metadata, lanes, execution config, counters, report paths
+data/runs/{run_id}/status.json     latest heartbeat (with a per-lane block)
 data/runs/{run_id}/events.jsonl    lifecycle events
-data/runs/{run_id}/signals.jsonl   one line per candidate signal
-data/runs/{run_id}/trades.jsonl    open and settlement events
+data/runs/{run_id}/signals.jsonl   one line per candidate signal, with its asset
+data/runs/{run_id}/trades.jsonl    open and settlement events, with their asset
 data/runs/{run_id}/ticks.jsonl     per-tick journal (disable with --no-tick-journal)
-data/runs/{run_id}/report.json     summary and reconciliation
+data/runs/{run_id}/report.json     summary, per-asset breakdown, reconciliation
 data/runs/{run_id}/report.md       human-readable report
 data/runs/{run_id}/report.html     static report
 data/runs/{run_id}/run.log         full file log

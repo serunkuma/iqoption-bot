@@ -43,6 +43,7 @@ Use these terms exactly. Do not invent synonyms in individual documents.
 | **Data Engine** | Ticks → candles, tick profiles, market snapshot. Concept borrowed; absorbed into `engines/data/`. | "Pocket Auto 3" |
 | **Signal Engine** | Context → candidate events and signals. Concept borrowed; absorbed into `engines/signal/`. | the whole bot |
 | **Execution Engine** | Blitz order placement, position tracking, settlement. Unique to this repository. | paper bookkeeping only |
+| **Lane** | One configured asset plus the signal engine that trades it: its own tick subscription, runtime, observation grid, and execution engine. The account (bridge, client, guard, ledger) is shared. | a separate account or a second bridge |
 | **IQ Option API** | The private in-repo package `iqoption_api/`: the extension bridge, tick subscriptions, and Blitz order placement. | the donor project |
 | **Bridge** | The one local socket on `ws://127.0.0.1:8766` that receives every broker frame and can send frames back. | a second session |
 | **Tick subscription** | A filter and queue over that one stream for one `active_id`. Does not ask the broker for anything. | a broker subscribe request |
@@ -61,9 +62,14 @@ Four layers, in order:
 1. **Tick ingress** — a Chrome extension forwards IQ Option WebSocket frames to one bridge, which validates the envelope, stamps `received_at`, and fans ticks out to per-asset subscriptions. Unique to this repository.
 2. **Data Engine** — `engines/data/` turns ticks into clock-aligned candles, tick profiles, and a market snapshot. Concept borrowed from the donor project.
 3. **Signal Engine** — `engines/signal/` evaluates the snapshot and proposes candidate events. Concept borrowed from the donor project.
-4. **Execution Engine** — `iqoption_api/` places demo Blitz orders through the extension bridge; `engines/execution/` selects paper or demo settlement.
+4. **Execution Engine** — `iqoption_api/` places Blitz orders through the extension bridge, one per lane; `engines/execution/` selects paper, demo, or live settlement and holds the shared portfolio guard.
 
-**Implemented but unproven:** a real-money Blitz path on a pinned account with a fixed stake, one open trade, a payout floor, a kill switch, and a persistent day ledger. **Not implemented:** a complete risk manager (the owner disabled the loss cap), multi-instrument rotation, and any demonstrated edge on real data. Never describe this as a working trading bot.
+A run is a set of **lanes**, one per asset in `settings.assets`. Each lane owns a tick
+subscription, a signal runtime, an observation grid, and an execution engine; the
+account is shared. A command — an order, an account request — is sent to exactly one
+tab: the one whose chart streams that `active_id`.
+
+**Implemented but unproven:** a real-money Blitz path on a pinned account with a fixed stake, one position per asset, a payout floor, a kill switch, and a persistent day ledger. **Not implemented:** a complete risk manager (the owner disabled the loss cap), instrument *rotation* (adding a lane is a config edit, removing one mid-run is not), and any demonstrated edge on real data. Never describe this as a working trading bot.
 
 Trading is **Blitz only**: a rolling contract that expires `created + expiration_size` seconds after the broker accepts it. Start on the demo account.
 
@@ -74,14 +80,15 @@ Trading is **Blitz only**: a rolling contract that expires `created + expiration
 ```text
 iqoption-bot/
 ├── runner.py                       # paper | check | asset-discover | replay
-├── settings.py                     # Typed settings loader
-├── settings.json                   # Asset, signal, bridge, execution, storage, telemetry
+├── settings.py                     # Typed settings loader: lanes, execution, storage
+├── settings.json                   # assets (one lane each), bridge, execution, storage, telemetry
 ├── asset_names.json                # Generated asset registry: active_id -> name + metadata
 ├── config/
-│   ├── cycle_driven.bch.rule.json      # Cycle rule lane (kept as dead code)
-│   └── event_driven.us2000.trained.json # Event trained lane (US2000 5s package)
+│   ├── cycle_driven.bch.rule.json        # Cycle rule lane (kept as dead code)
+│   ├── event_driven.us2000.trained.json  # US 2000 lane (5s trained package)
+│   └── event_driven.manual.json          # Manual lane overlay: tick sizes for the other four
 ├── iqoption_api/                   # Bridge, tick subscriptions, protocol shapes, Blitz orders
-│   ├── transport.py                # ws 8766 bridge, shared with the history tool
+│   ├── transport.py                # ws 8766 bridge, per-tab client ids, command routing
 │   ├── ticks.py                    # per-asset tick subscriptions over that one stream
 │   ├── protocol.py                 # frame builders and parsers
 │   ├── client.py                   # IQClient facade
@@ -93,7 +100,7 @@ iqoption-bot/
 │   ├── events/                     # Event primitives
 │   ├── market/                     # Asset registry, subscription -> TickData feed
 │   ├── signal/                     # Calibration, package preflight, runtime, lanes
-│   ├── execution/                  # Execution protocol, paper engine, settlement
+│   ├── execution/                  # Protocol, paper engine, portfolio, guard, settlement
 │   ├── risk/                       # Fixed stake
 │   ├── runtime/                    # RunSession identity/journals/report, provenance
 │   ├── storage/                    # Runs, journals, candidates, tick store, dataset writer
@@ -187,24 +194,27 @@ A trade run and the paper lane both want the bridge, so a live order and a live 
 ### Execution lanes (paper or demo)
 
 ```powershell
-# Discover the IQ active_id; do not run alongside any other bridge user
-.\.venv\Scripts\python.exe runner.py asset-discover
+# Discover every active_id; open ALL the charts you trade first
+.\.venv\Scripts\python.exe runner.py asset-discover --seconds 60
 
-# Validate settings, calibration, executor, and the selected engine
+# Validate settings, every lane's calibration, executor, and packages
 .\.venv\Scripts\python.exe runner.py check
 
-# Deterministic fixture replay, no browser (always paper)
+# Deterministic fixture replay, no browser (always paper, primary lane)
 .\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
 
-# Lane; settings.mode = paper | demo | live (live needs the flag)
+# Lane set; settings.mode = paper | demo | live (live needs the flag)
 .\.venv\Scripts\python.exe runner.py paper
+
+# Bounded session: stops cleanly (settles, reports, prints metrics) after 10 minutes
+.\.venv\Scripts\python.exe runner.py paper --seconds 600
 
 # Real-money start (account and stake come from settings.execution)
 .\.venv\Scripts\python.exe runner.py paper --settings settings.live.json --i-understand-live
 
-# Confirm the real account and the live quote before starting
+# Confirm the real account and the live quote per lane before starting
 .\.venv\Scripts\python.exe -m tools trade balance --settings settings.live.json
-.\.venv\Scripts\python.exe -m tools trade quote --asset US2000_N --settings settings.live.json
+.\.venv\Scripts\python.exe -m tools trade quote --asset XAUUSD_op --settings settings.live.json
 
 # Bars-only cycle rule report (no browser, no artifact)
 .\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.86
@@ -227,13 +237,18 @@ A trade run and the paper lane both want the bridge, so a live order and a live 
 .\.venv\Scripts\python.exe -m tools report --run latest --write
 ```
 
-`mode: demo` sends Blitz demo orders; the banner and `run.json` say so. `replay` forces paper. Ctrl+C during an open demo trade waits for the broker settlement, bounded by the contract plus `execution.shutdown_settle_seconds`.
+`mode: demo` sends Blitz demo orders; the banner and `run.json` say so. `replay` forces paper and uses the primary lane. Ctrl+C waits for the broker settlement of every open lane, bounded by the contract plus `execution.shutdown_settle_seconds`.
 
 Training defaults to a payout of 0.86. The break-even win rate is `1 / (1 + 0.86) = 53.76%`; a package below that gate on held-out sessions is not an edge. `signal evaluate` scores a frozen package on a dataset — it is not a live result.
 
-US2000 is served on a **5s ohlc4 observation grid**: each broker 5s bar becomes four observations at 0/25/50/75% of the bar. The package manifest pins `observation_grid: ohlc4-5s-v1`, and the live lane aggregates raw ticks into clock-aligned 5s bars before the signal engine sees them. Ticks remain the live source and the tick store still records every raw tick.
+US2000 is served on a **5s ohlc4 observation grid**: each broker 5s bar becomes four observations at 0/25/50/75% of the bar. The package manifest pins `observation_grid: ohlc4-5s-v1`, and the live lane aggregates raw ticks into clock-aligned 5s bars before the signal engine sees them. Ticks remain the live source and the tick store still records every raw tick. `manual` lanes have no package, so their grid is `tick`.
 
-Every live paper or demo run appends normalized ticks to `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`). That store is the training corpus; derived ticks never enter it. `history_data status` reports its row counts.
+Every live paper or demo run appends normalized ticks to `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`), one file per lane. That store is the training corpus; derived ticks never enter it. `history_data status` reports its row counts.
+
+Adding an asset is a config edit plus a chart: put a lane in `settings.assets`, make sure its
+calibration overlay defines `min_tick_sizes` and `pip_sizes` for that symbol, and keep its
+chart open. The tick size must be measured from that asset's own corpus — a guessed value
+silently changes the tick-profile bin floor.
 
 ### Tests and documentation
 
@@ -287,30 +302,34 @@ signal        -> (future) broker order -> live Blitz (demo proven first)
 
 | Section | Key | Meaning |
 |---------|-----|---------|
-| — | `schema_version` | Settings schema version; currently `3` |
+| — | `schema_version` | Settings schema version; currently `4` (`3` still loads as a one-lane document) |
 | — | `mode` | `paper` (local settlement), `demo` (Blitz demo orders), or `live` (real orders on the pinned account) |
-| `asset` | `active_id` | Optional override; resolved from the asset registry when null |
-| `asset` | `symbol` | **Primary identity**, e.g. `US2000_N` (broker name `US2000:N`) |
-| `asset` | `display_name` | Human-readable label |
-| `signal` | `engine` | `cycle_driven` or `event_driven`; exactly one runs |
+| `assets[]` | `symbol` | **Primary identity**, e.g. `US2000_N` (broker name `US2000:N`). One lane per entry; the first entry is the primary lane |
+| `assets[]` | `active_id` | Optional override; resolved from the asset registry when null |
+| `assets[]` | `display_name`, `stake`, `payout` | Label, optional per-lane stake, optional per-lane paper payout |
+| `assets[]` | `signal` | Optional per-lane `{engine, calibration_path}`; falls back to the top-level `signal` |
+| `signal` | `engine` | `cycle_driven` or `event_driven`; exactly one runs per lane |
 | `signal` | `calibration_path` | That engine's calibration overlay |
 | `bridge` | `host`, `port` | Extension bridge bind address and port (default `127.0.0.1:8766`) |
 | `execution` | `stake` | Fixed stake; no martingale |
 | `execution` | `payout` | Paper only; required for paper settlement |
 | `execution` | `min_payout` | Demo percent floor; the live quote must meet it |
-| `execution` | `max_open_trades` | One open trade |
+| `execution` | `max_open_trades` | Account-wide concurrent positions; `1 .. number of lanes` |
+| `execution` | `max_open_trades_per_asset` | Concurrent positions on one asset; default `1` |
 | `execution` | `settlement_grace_seconds` | Lateness allowed before `late_estimate` |
 | `execution` | `cooldown_seconds` | Pause after a resolved trade |
 | `execution` | `settlement_timeout_seconds`, `shutdown_settle_seconds` | Broker settlement waits |
-| `execution` | `demo_only`, `kill_switch_path`, `payout_refresh_seconds` | Demo safety and quote refresh |
-| `execution` | `live_balance_id`, `live_journal_path`, `live_ledger_root` | Real path: pinned account id, order journal, and the persistent UTC-day ledger |
+| `execution` | `demo_only`, `kill_switch_path`, `payout_refresh_seconds`, `payout_max_age_seconds` | Demo safety and quote refresh |
+| `execution` | `live_balance_id`, `live_journal_path`, `live_ledger_root` | Real path: pinned account id, order journal, and the persistent UTC-day ledger (`by_asset` breakdown) |
 | `reporting` | `enabled`, `markdown`, `html` | Run report outputs |
 | `storage` | `data_root`, `run_root`, `ledger_root`, `model_root`, `manifest_root`, `history_root`, `datasets_root`, `tick_root`, `payout_root` | Local artifact roots |
 | `telemetry` | `heartbeat_seconds` | Heartbeat interval |
 
 Bridge host and port may be overridden per run; the staleness window (`STALE_AFTER_SECONDS = 5`) and queue depth (`DEFAULT_QUEUE = 4096`) are fixed in `iqoption_api/ticks.py` and deliberately not configurable.
 
-The symbol is the identity; `active_id` is a wire detail. The registry at `asset_names.json` is resolved from the captured instrument catalogue during `history_data harvest`, and `AssetRegistry` resolves id ↔ name at runtime. A frame whose id does not resolve to the configured symbol is rejected, never silently attributed to it.
+The symbol is the identity; `active_id` is a wire detail. The registry at `asset_names.json` is resolved from the captured instrument catalogue during `history_data harvest`, and `AssetRegistry` resolves id ↔ name at runtime. A frame whose id does not resolve to a configured symbol is rejected, never silently attributed to it.
+
+A lane is validated at startup like the whole document: a duplicate symbol or `active_id`, a missing calibration file, or a calibration without that lane's `min_tick_sizes`/`pip_sizes` refuses the run before the bridge opens.
 
 ---
 
@@ -318,9 +337,13 @@ The symbol is the identity; `active_id` is a wire detail. The registry at `asset
 
 | Concept | Definition |
 |---------|------------|
+| Lane | One asset plus its signal engine: subscription, runtime, observation grid, execution engine. The account is shared |
 | Tick event | One accepted live price update forwarded by the extension; not an exchange trade print |
 | Tick subscription | A filter and bounded queue for one `active_id` over the shared bridge stream |
 | `active_id` | Primary instrument key in the tick payload |
+| Client id | The bridge's id for one connected tab; each tab forwards its own chart's frames |
+| Command routing | Sending a frame to exactly one client: the tab whose chart streams the `active_id` |
+| Portfolio | Account-wide exposure: the shared guard, the open-trade registry, and the day ledger |
 | Whole-minute bucket | Clock-aligned 60-second interval built from ticks |
 | Forming bar | The current, incomplete minute; never enters a profile |
 | TPO | Time-Price Opportunity: tick count per price bin, a volume proxy |
@@ -396,6 +419,20 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 | 2026-12-14 | Real money is enabled on one pinned real account whose id lives only in the gitignored `settings.live.json`; $10 fixed stake, `promotion_scope: live` package | Explicit owner decision. The pinned id is mandatory because two real balances are visible and the first non-demo is not stable. Every real order now names the account |
 | 2026-12-14 | Live has **no loss cap**; a persistent UTC-day ledger records trades and PnL | Owner decision. The ledger survives restarts so the daily record cannot be erased, and a cap can be added later without changing the settlement path |
 | 2026-12-14 | Live requires `--i-understand-live`, an absent kill switch, a real balance holding at least one stake, and scope `live` in the manifest | Startup must be impossible to do by accident or with the wrong account; the gate is deliberately louder than demo |
+| 2026-12-14 | Ctrl+C sets a shared stop event; it never cancels the shutdown block | `asyncio.run` cancellation would skip the broker settlement wait and journal flushes. The event lets lanes exit before a new order and the shutdown awaits run to completion; a second Ctrl+C forces exit |
+| 2026-12-14 | Shutdown writes a final `status.json`, `summary.json`, and the report, then prints paths and metrics | Leaving `status.json` as `running` and printing nothing made a clean stop look like a crash. The summary is the stable artifact for dashboards |
+| 2026-12-14 | A feed with no ticks for 90s warns per lane; the run stops as `feed_stalled` only when **every** lane is silent (a dead bridge). With several lanes, one closed chart marks its own lane `stalled` and the others keep trading | A silent page socket idled a single-asset run for 35 minutes after the last trade, so a dead bridge must end the session. But a quiet asset is normal — its chart may be closed or its session over — and it must not end four healthy lanes |
+| 2026-12-14 | The heartbeat drains completed broker settlements without waiting for a tick | A settlement that arrived while the feed was dead sat in the queue until shutdown, so counters and cooldown disagreed with the ledger |
+| 2026-12-14 | `settings.assets` is a list of **lanes**; schema 4. `Settings.asset`/`signal` remain the primary lane so single-asset tools keep working, and schema 3 still loads as one lane | Five assets must run together without rewriting every engine: a lane view via `dataclasses.replace` reuses the existing single-asset code path unchanged |
+| 2026-12-14 | One process runs every lane: one bridge, one `IQClient`, one `Portfolio`, one run record | Two runners cannot both bind 8766, and a second bridge would be a second broker session. Sharing the client also makes the account-level position count a real gate |
+| 2026-12-14 | Commands are routed to **one** client; `send_all` is an explicit broadcast only the history tool uses | Every open tab receives every frame, so `send_all` would inject an `open-option` into each page and could double the order. Routing keys on `active_id` because the bridge already knows which tab streams it |
+| 2026-12-14 | `max_open_trades` is account-wide and `max_open_trades_per_asset` is per asset (default 1) | The owner wants independent slots: one position per asset, several assets at once, but never two on the same instrument |
+| 2026-12-14 | The guard and the live day ledger are shared; a halt stops every lane; the ledger records a `by_asset` breakdown | Exposure and kill-switch state are account facts, not per-asset facts. Per-lane guards would each believe the account is flat |
+| 2026-12-14 | A lane that fails is recorded in `failed_lanes` and stops; the other lanes keep trading. An order failure halts everything | One flaky instrument must not silently end the session, but an uncertain order means the account state is unknown, which does stop everything |
+| 2026-12-14 | Five lanes configured: `US2000_N` (1473, trained v0), `XAUUSD_op` (1912), `USSPX500_N` (1470), `USOUSD_op` (1914), `DXY` (2325); the four manual lanes share `config/event_driven.manual.json` | The owner trades these five. Manual mode is the plumbing target; each asset gets its own trained package later |
+| 2026-12-14 | `min_tick_size` is the smallest positive step measured in that asset's own live tick store, never coarser; `pip_size` is a round label scale on top of it | The value is a bin *floor* in `max(atr/20, min_tick)`: too coarse distorts profiles, too fine is inert. Live measurement replaced three provisional values — `DXY` was 100× too coarse at 0.001 (it quotes 6 decimals, 0.00001) and `USOUSD_op` 2× at 0.001 (it steps 0.0005) |
+| 2026-12-14 | A paper trade id includes its lane symbol (`{run_id}-{asset}-paper-NNNN`) | Five lanes share one run and each engine counts from 1, so identical ids made the report's `trade_id` de-duplication collapse six trades into two |
+| 2026-12-14 | Warm-up is ~7 minutes of wall clock on a live chart (7 completed 1-minute profiles), not a tick count | Measured on five live charts at ~1 tick/s: a bounded run shorter than that produces ticks and stores but no signals, which otherwise looks like a broken engine |
 
 ### Known Limitations
 
@@ -404,13 +441,16 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 - Scrollback depth is whatever the platform serves; the report shows the oldest bar reached.
 - Demo and live execution exist: a signal can place one Blitz order and settle from the broker. Live is pinned to `execution.live_balance_id`; the owner chose no loss cap, so the persistent day ledger is the only daily record.
 - The live `positions` reply has not been captured with an open entry; adoption depends on `external_id` or the nested raw event and halts if it cannot resolve one.
-- Awaiting `buy` pauses the tick loop for roughly the confirmation latency; the gap is logged but not yet compensated.
+- Awaiting `buy` pauses that lane's tick loop for roughly the confirmation latency; the other lanes keep running, and the gap is logged but not compensated.
 - Blitz has a 30-second expiry floor; a one-second contract is not offered by this broker.
 - A dataset, training, and evaluation pipeline exists (`tools signal dataset|train|evaluate`), but no IQ-trained artifact has been validated on held-out live ticks.
 - No introduced-model edge on real data has been demonstrated. The shipped cycle package is a wiring and gate check, not evidence.
 - The cycle rule report is a baseline with bar-close settlement; it is not a tick-path backtest and not evidence of an edge.
-- Single instrument per capture; the lane filters to one `active_id`.
-- The page is only observed to stream `candle-generated` for the chart that is open; several subscriptions are supported but live multi-asset streaming is unverified.
+- Every traded asset needs its own open chart; the page streams `candle-generated` only for the chart it shows. A lane whose chart is closed idles.
+- A lane that cannot be quoted refuses the whole run (`start()` fails closed), so a demo or live start needs every lane tradable at that moment. Outside an instrument's session, drop that lane from `settings.assets` or swap it for its `-OTC` twin.
+- `-op` and `:N` instruments stream only during exchange hours; the `-OTC` twins are a settings edit away but need their own tick sizes.
+- Tick sizes were measured from each asset's own live tick store; a new asset still needs its own measurement before its lane can start.
+- Five simultaneous positions on one balance has never been observed, so the account-level exposure path is unproven in production.
 
 See [Limitations and Backlog](docs/system/10_LIMITATIONS_AND_BACKLOG.md).
 
@@ -532,9 +572,12 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 | 2026-12-14 | Extracted `engines/runtime/` (`RunSession`, provenance), decoupled `engines/storage/candidates.py` from signal feature modules, trimmed the donor-only contracts, added the architecture boundary test, and ported the chain-free event decision/calibration/package tests | Implementation agent |
 | 2026-12-14 | Switched the active asset to US 2000: cleaned donor data/models/frames, deleted four unimported event modules and the BCH manual config, added the 5s ohlc4 dataset route, the live 5s aggregator, `observation_grid` in the package manifest, and trained/evaluated event package v0 | Implementation agent |
 | 2026-12-14 | Enabled the real-money lane: `mode: live`, pinned balance selection, `BlitzExecutionEngine` demo flag, solvency floor, persistent UTC-day ledger, live-scope manifest promotion, `--i-understand-live`, `tools trade quote`, and live tests | Implementation agent |
+| 2026-12-14 | Multi-asset lanes: settings schema 4 (`assets[]`), per-lane calibration views, bridge client ids with `active_id` command routing, shared `Portfolio` guard and account/per-asset caps, per-lane tick stores and counters, `by_asset` report and ledger sections, five configured lanes | Implementation agent |
+| 2026-12-14 | Multi-asset verification on live charts: a quiet lane warns and idles instead of ending the session (the run stops only when every lane is silent), `run.json`/`status.json` keep per-lane provenance through shutdown, paper trade ids carry the lane symbol (five lanes sharing one sequence collapsed trades in the report), measured tick sizes replaced the three provisional values, `--seconds` bounded runs | Implementation agent |
+| 2026-12-14 | Graceful shutdown: stop event on SIGINT/SIGTERM, bounded settlement wait, `shutdown_reason`, final `status.json`, `summary.json`, report paths and metrics printed; feed watchdog (`feed_stalled`) and tick-independent settlement drain | Implementation agent |
 
 ---
 
 ## 13. Last Updated
 
-**2026-12-14 — real-money lane enabled on a pinned real account at $10, live-scope package v0-live, persistent day ledger, no loss cap; US 2000 event lane on a 5s grid**
+**2026-12-14 — multi-asset lanes (schema 4, per-asset caps, routed commands) plus graceful shutdown: stop event, final status and summary, reports printed, feed watchdog, settlement drain.**
