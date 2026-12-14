@@ -40,7 +40,7 @@ without hour features, filter schema 3.0.0 without proxies, a directional model
 trained on win-of-rule-direction, and a calibrated filter with an EV threshold
 and 120s signal cooldown. Holdout Dec 11 with placement simulation: 654 placed
 (30.1/h), 50.46% win rate, CI [46.64%, 54.28%], EV -0.061. Frequency target met;
-no demonstrated edge.
+no demonstrated edge. v2 on synthetic ticks: 812 placed at 37.4/h, 52.59% win, EV -0.022.
 
 The cycle engine uses the same four commands against the broker candle corpus
 (`--engine cycle_driven`, `tools signal report` for the rule baseline). Cycle

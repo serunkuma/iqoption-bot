@@ -460,6 +460,17 @@ def _build_event_dataset(args: argparse.Namespace, settings) -> int:
     )
     ticks = list(args.ticks or [])
     if ticks:
+        source = "live_ticks"
+        try:
+            import csv as _csv
+            with Path(ticks[0]).open("r", encoding="utf-8", newline="") as handle:
+                reader = _csv.DictReader(handle)
+                if "provenance" in (reader.fieldnames or []):
+                    first = next(reader, None)
+                    if first and "synthetic" in str(first.get("provenance", "")):
+                        source = "synthetic_ticks"
+        except OSError:
+            pass
         stats = build_event_dataset(
             [Path(path) for path in ticks],
             output,
@@ -470,7 +481,7 @@ def _build_event_dataset(args: argparse.Namespace, settings) -> int:
                 2.0 if args.max_tick_delay is None else args.max_tick_delay
             ),
             provenance={
-                "source": "live_ticks",
+                "source": source,
                 "files": [str(path) for path in ticks],
                 "observation_grid": "tick",
             },

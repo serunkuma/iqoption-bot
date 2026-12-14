@@ -58,7 +58,10 @@ class ToolsHubTest(unittest.TestCase):
 
 class HistoryCommandSurfaceTest(unittest.TestCase):
     def test_only_harvest_and_status_exist(self) -> None:
-        self.assertEqual({"harvest", "status"}, set(history_cli.HANDLERS))
+        self.assertEqual(
+            {"harvest", "status", "synthesize-ticks"},
+            set(history_cli.HANDLERS),
+        )
 
     def test_removed_commands_are_rejected(self) -> None:
         for command in ("record", "listen", "mark", "review", "assets", "fetch", "probe"):

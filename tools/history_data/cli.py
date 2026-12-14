@@ -167,6 +167,21 @@ def _build_parser() -> argparse.ArgumentParser:
     status = sub.add_parser("status", help="show stored candles and derived rows")
     status.add_argument("--settings", default="settings.json")
 
+    synth = sub.add_parser(
+        "synthesize-ticks",
+        help="fill 5s candles with synthetic ticks calibrated from live ticks",
+    )
+    synth.add_argument("--asset", default="US2000_N")
+    synth.add_argument("--bars", default=None, help="candle CSV; defaults to stored 5s")
+    synth.add_argument(
+        "--live-ticks", default=None, help="live tick CSV used for density calibration"
+    )
+    synth.add_argument("--output", default=None)
+    synth.add_argument("--size", type=int, default=5)
+    synth.add_argument("--tick-size", type=float, default=0.01)
+    synth.add_argument("--seed", type=int, default=42)
+    synth.add_argument("--settings", default="settings.json")
+
     return parser
 
 
@@ -739,6 +754,59 @@ def _harvest(args: argparse.Namespace) -> int:
     return 0 if report.candles else 1
 
 
+def _synthesize(args: argparse.Namespace) -> int:
+    from engines.data.tick_synth import (
+        default_synthetic_path,
+        write_synthetic_ticks,
+    )
+    from engines.storage.history_csv import candles_path, safe_asset_name
+
+    settings = load_settings(args.settings, repo_root=ROOT)
+    from engines.market.assets import AssetRegistry, default_registry_path
+
+    registry = AssetRegistry.load(default_registry_path(ROOT))
+    entry = registry.find(args.asset)
+    broker_name = entry.name if entry is not None else args.asset
+    bars = (
+        Path(args.bars)
+        if args.bars
+        else candles_path(
+            settings.storage.history_root, broker_name, args.size
+        )
+    )
+    live = Path(args.live_ticks) if args.live_ticks else (
+        settings.storage.tick_root / safe_asset_name(args.asset) / "2026-12-14.csv"
+    )
+    output = (
+        Path(args.output)
+        if args.output
+        else default_synthetic_path(
+            settings.storage.history_root, broker_name, args.size
+        )
+    )
+    report = write_synthetic_ticks(
+        bars,
+        live,
+        output,
+        size=args.size,
+        tick_size=args.tick_size,
+        seed=args.seed,
+    )
+    profile = report["profile"]
+    print(f"wrote    : {report['output']}")
+    print(
+        f"bars     : {report['bars']}  ticks={report['ticks']}  "
+        f"mean/bar={report['mean_ticks_per_bar']:.2f}  "
+        f"min={report['min_ticks']} max={report['max_ticks']}"
+    )
+    print(
+        f"profile  : base_ticks={profile.base_ticks:.2f} "
+        f"median_range={profile.median_range:.3f} "
+        f"median_volume={profile.median_volume:.1f}"
+    )
+    return 0
+
+
 def _status(args: argparse.Namespace) -> int:
     settings = load_settings(args.settings, repo_root=ROOT)
     for line in describe(settings.storage.history_root):
@@ -751,6 +819,7 @@ def _status(args: argparse.Namespace) -> int:
 HANDLERS = {
     "harvest": _harvest,
     "status": _status,
+    "synthesize-ticks": _synthesize,
 }
 
 

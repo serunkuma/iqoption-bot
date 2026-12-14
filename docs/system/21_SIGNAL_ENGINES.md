@@ -128,19 +128,14 @@ The same command group owns both engines' corpora:
 
 ## The Observation Grid
 
-History has bars, not ticks. The event route therefore expands each broker 5s
-bar to one observation at its close (`close-5s-v1`) and labels the dataset
-`provenance.source=broker_5s`. The live lane buckets raw ticks into
-clock-aligned 5s bars and makes one decision per bar close, so a package
-trained on history is served on the grid it learned. The hour-context feature
-block was removed with schema 6.0.0. The manifest records
-`observation_grid`, and the runner logs it in `run.json`.
+The active US 2000 package `v2` uses grid `tick`: live raw ticks are evaluated
+one per tick. History has bars, not ticks, so the training corpus is synthetic
+ticks generated from the stored 5s bars (`tools history_data synthesize-ticks`,
+`provenance=synthetic_5s`): tick count scales with candle range and volume,
+timestamps sit inside the bar, and every bar's exact OHLC is preserved. That is
+structure, not observation; synthetic rows are never `live`.
 
-The tick file route (`--ticks`) still exists for the live corpus
-(`received_at_ms`, `bid`, `ask`, optional `sequence`), and is the honest source
-once enough live ticks exist. Labels are the forward 60-second price delta from
-the recorded entry; `tie_rule=push` drops exact ties rather than inventing a
-side.
+The close-5s experiment (`v1`, `close-5s-v1`) is kept only for comparison.
 
 Training pins the payout it was fitted at (default 0.86) and writes a manifest
 with `promotion_scope` matching the lane (paper or live). The lane resolves
