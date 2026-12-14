@@ -239,7 +239,7 @@ See [Configuration](03_CONFIGURATION.md).
 
 ## Out of Scope
 
-- Real-money order placement; only the demo account is exercised.
+- A loss cap or session cap in live; the owner disabled both.
 - Martingale, sequence tracking, bust budgets, daily loss limits.
 - Multi-asset rotation.
 - Model training and artifact promotion.

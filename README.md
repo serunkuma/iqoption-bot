@@ -2,7 +2,7 @@
 
 Status: Current
 
-> **Rebuild in progress.** The previous `engine/` package and `config/default.toml` were removed. This repository trades **IQ Option** and is not Pocket Auto v3 — Pocket Auto v3 is a concept donor only. The runnable path is the demo account plus the paper lane.
+> **Rebuild in progress.** The previous `engine/` package and `config/default.toml` were removed. This repository trades **IQ Option** and is not Pocket Auto v3 - Pocket Auto v3 is a concept donor only. The runnable paths are paper, demo, and a pinned real account.
 
 ## What This Is
 
@@ -13,12 +13,12 @@ Four layers:
 | **Tick ingress** | Chrome extension → `iqoption_api/transport.py` → per-asset tick subscriptions | unique to this repository |
 | **Data Engine** | Ticks → candles, tick profiles, market snapshot | concept borrowed, absorbed into `engines/` |
 | **Signal Engine** | Snapshot → candidate events | concept borrowed, absorbed into `engines/` |
-| **Execution Engine** | Demo Blitz orders through `iqoption_api/`; paper settlement alongside | unique to this repository |
+| **Execution Engine** | Blitz orders through `iqoption_api/`; paper, demo, and live settlement | unique to this repository |
 
 IQ trains **its own models on its own data**. No Pocket-trained artifact is imported.
 
 > [!WARNING]
-> Not a working trading bot. There is a demo order path with hard caps and a kill switch, but no real-money path, no complete risk manager, and no demonstrated edge on real data.
+> Not a working trading bot. The live path is an owner-authorized trial: $10 fixed stake on one pinned real account, no loss cap, a kill switch, and a persistent day ledger. There is no demonstrated edge on real data.
 
 ## Data Collection (Active)
 
@@ -160,11 +160,8 @@ iqoption-bot/
 
 ## What It Does Not Do Yet
 
-- No real-money order path; the demo account is the boundary.
-- Demo orders are automated from an admitted signal, but there is no real-money promotion path.
-- No complete risk manager beyond fixed stake, one open position, payout floor, and a kill switch; no session or daily-loss caps yet.
-- No IQ-trained model artifact yet.
-- No dataset export or training pipeline yet.
+- No complete risk manager beyond fixed stake, one open position, payout floor, a kill switch, and a day ledger; the owner disabled daily-loss and session caps.
+- No second real account, no fallback: live is pinned to `execution.live_balance_id`.
 - Single instrument at a time.
 - No evidence of positive expected value after payout.
 
@@ -181,8 +178,9 @@ iqoption-bot/
 
 - Research project, not financial advice.
 - Automated trading may violate IQ Option's terms or local regulations. Verify before any live use.
-- Real-money trading is not supported by the current code.
-- Live execution requires the gate in [Model Validation](docs/system/09_MODEL_VALIDATION.md), a risk layer, and a kill switch.
+- The live lane requires `--i-understand-live`, an absent kill switch, a pinned real balance, and a `promotion_scope: live` package.
+- Live has no daily-loss cap; the persistent ledger at `data/trade/live-ledger/` is the daily record.
+- The validation gate in [Model Validation](docs/system/09_MODEL_VALIDATION.md) is **not met**; live is an explicit owner override.
 - Never commit credentials, SSIDs, or account data.
 
 ## Requirements

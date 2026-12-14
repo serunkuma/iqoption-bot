@@ -25,6 +25,9 @@
     "min_payout": 86,
     "demo_only": true,
     "kill_switch_path": "data/trade/KILL",
+    "live_balance_id": null,
+    "live_journal_path": "data/trade/live-orders.jsonl",
+    "live_ledger_root": "data/trade/live-ledger",
     "payout_refresh_seconds": 30.0,
     "payout_max_age_seconds": 90.0
   },

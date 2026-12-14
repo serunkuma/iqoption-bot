@@ -1,9 +1,12 @@
-"""Demo Blitz execution through the IQ Option bridge.
+"""Blitz execution through the IQ Option bridge.
 
 The engine turns one admitted ``Signal`` into at most one broker order, then
 settles it from the broker's ``position-changed`` event. It never retries a
-``buy`` frame, never trades outside the demo balance, and blocks new orders
-while a position is open or adopted.
+``buy`` frame, never trades outside the configured balance, and blocks new
+orders while a position is open or adopted.
+
+Paper settles locally; demo and live use this engine. Live is pinned to
+``execution.live_balance_id`` and requires ``--i-understand-live``.
 
 The tick loop keeps running: settlement arrives on a background task and is
 handed back through ``on_tick`` so the runner stays tick-driven.
@@ -58,6 +61,9 @@ class BlitzExecutionEngine:
         event_sink: Optional[Callable[[str, Mapping[str, Any]], None]] = None,
         min_payout: Optional[int] = None,
         payout_logger: Optional[PayoutLogger] = None,
+        demo: bool = True,
+        balance_id: Optional[int] = None,
+        live_ledger: Optional[Any] = None,
     ) -> None:
         self.settings = settings
         self.client = client
@@ -68,6 +74,9 @@ class BlitzExecutionEngine:
         self._event_sink = event_sink
         self._payout_logger = payout_logger
         self.execution = settings.execution
+        self.demo = bool(demo)
+        self.balance_id = int(balance_id) if balance_id is not None else None
+        self._live_ledger = live_ledger
         self.min_payout = int(
             min_payout if min_payout is not None else settings.execution.min_payout
         )
@@ -78,6 +87,11 @@ class BlitzExecutionEngine:
                 kill_switch_path=settings.execution.kill_switch_path,
                 cooldown_seconds=settings.execution.cooldown_seconds,
                 min_payout_percent=self.min_payout,
+                # Solvency floor only: never send an order the balance cannot
+                # cover. This is not a loss cap.
+                min_balance=(
+                    None if self.demo else float(settings.execution.stake)
+                ),
             )
         )
         self._active: Optional[TradeRecord] = None
@@ -94,10 +108,25 @@ class BlitzExecutionEngine:
 
     async def start(self) -> None:
         await self.client.sync_time()
-        self._balance = await self.client.balance(demo=True)
-        if not self._balance.is_demo and self.execution.demo_only:
+        self._balance = await self.client.balance(
+            demo=self.demo, balance_id=self.balance_id
+        )
+        if self.demo and not self._balance.is_demo:
             raise NotDemo(
                 f"balance {self._balance.id} is not a demo balance; refusing to trade"
+            )
+        if not self.demo and self._balance.is_demo:
+            raise NotDemo(
+                f"balance {self._balance.id} is a demo balance; the live lane "
+                "requires a real account"
+            )
+        if not self.demo and float(self._balance.amount) < float(
+            self.execution.stake
+        ):
+            raise IQOptionError(
+                f"live balance {self._balance.id} holds "
+                f"{self._balance.amount:g}, below the {self.execution.stake:g} "
+                "stake; refusing to start"
             )
         payout = await self.client.payout(self.active_id)
         if payout is None:
@@ -122,7 +151,9 @@ class BlitzExecutionEngine:
     async def _adopt_open_position(self) -> None:
         positions = [
             position
-            for position in await self.client.positions(timeout=3.0)
+            for position in await self.client.positions(
+                balance_id=self.balance_id, timeout=3.0
+            )
             if position.active_id == self.active_id
         ]
         if not positions:
@@ -321,7 +352,8 @@ class BlitzExecutionEngine:
                 stake=float(self.execution.stake),
                 expiration_size=duration,
                 payout=payout_percent,
-                demo=True,
+                demo=self.demo,
+                balance_id=self.balance_id,
                 min_payout=int(self.min_payout),
             )
         except (PayoutBelowFloor, Rejected, CapExceeded, KillSwitch) as exc:
@@ -340,8 +372,8 @@ class BlitzExecutionEngine:
 
         self._sequence += 1
         trade = TradeRecord(
-            trade_id=f"{self.run_id}-demo-{order.option_id}",
-            mode="demo",
+            trade_id=f"{self.run_id}-{'demo' if self.demo else 'live'}-{order.option_id}",
+            mode="demo" if self.demo else "live",
             asset=signal.asset,
             direction=direction,
             signal_entry_price=float(signal.entry_price),
@@ -431,6 +463,18 @@ class BlitzExecutionEngine:
             exit_price=trade.exit_price,
         )
         self._guard.on_settlement(trade.profit or 0.0, at=now)
+        if not self.demo and self._live_ledger is not None:
+            try:
+                self._live_ledger.record(
+                    trade_id=trade.trade_id,
+                    outcome=trade.outcome or "unknown",
+                    profit=float(trade.profit or 0.0),
+                    stake=float(trade.stake),
+                    at=now,
+                )
+            except Exception:
+                LOGGER.exception("live day ledger failed")
+        await self._refresh_balance()
         self._active = None
         self.state.active_trade = None
         self.state.martingale_level = 1
@@ -558,18 +602,37 @@ class BlitzExecutionEngine:
         return self._guard
 
     def status(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "payout_percent": self._payout_percent,
             "balance": self.balance_amount,
             "open_trade": self._active is not None,
             "guard": self._guard.to_dict(),
+            "account": {
+                "id": self._balance.id if self._balance is not None else self.balance_id,
+                "type": self._balance.type if self._balance is not None else None,
+                "demo": self.demo,
+            },
         }
+        if self._live_ledger is not None and not self.demo:
+            try:
+                payload["live_day"] = self._live_ledger.snapshot()
+            except Exception:
+                LOGGER.exception("live day ledger snapshot failed")
+        return payload
 
     def _halt(self, reason: str) -> None:
         self._guard.halt(reason)
         self.state.trading_halted = True
         self.state.halt_reason = reason
         self._event("halt", reason=reason)
+
+    async def _refresh_balance(self) -> None:
+        try:
+            self._balance = await self.client.balance(
+                demo=self.demo, balance_id=self.balance_id
+            )
+        except Exception:
+            LOGGER.exception("balance refresh failed")
 
     def _write(self, trade: TradeRecord, *, event: str) -> None:
         if self.journal is None:

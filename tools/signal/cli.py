@@ -644,6 +644,48 @@ def _write_event_manifest(
     return target
 
 
+def _promote(args: argparse.Namespace, settings) -> int:
+    package_dir = Path(args.package)
+    metadata_path = package_dir / "metadata.json"
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"cannot read {metadata_path}: {exc}") from exc
+    asset = args.asset or (metadata.get("assets") or [None])[0]
+    if not asset:
+        raise SystemExit("promote needs --asset; metadata names no asset")
+    if args.scope not in ("paper", "live"):
+        raise SystemExit("promote --scope must be paper or live")
+    manifest = {
+        "manifest_schema_version": 1,
+        "engine": "event_driven",
+        "asset": asset,
+        "version": args.version,
+        "artifact_path": str(package_dir.resolve()),
+        "promotion_scope": args.scope,
+        "feature_schema_version": metadata.get("feature_schema_version"),
+        "payout_rate": float(args.payout),
+        "observation_grid": args.grid,
+        "training_dataset": str(Path(args.dataset).resolve()) if args.dataset else None,
+        "promotion_reason": args.reason,
+        "sample_limited": metadata.get("sample_limited"),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    target = (
+        Path(settings.storage.manifest_root) / asset / f"{args.version}.json"
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    print(
+        f"manifest {target}\n"
+        f"asset={asset} version={args.version} scope={args.scope} "
+        f"grid={args.grid}"
+    )
+    return 0
+
+
 def _evaluate(args: argparse.Namespace, settings) -> int:
     if args.engine != "event_driven":
         raise SystemExit(
@@ -766,10 +808,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     evaluate.add_argument("--settings", default="settings.json")
     evaluate.add_argument("--json", action="store_true")
 
+    promote = sub.add_parser(
+        "promote", help="Write a manifest for an existing package at a new scope"
+    )
+    promote.add_argument("--package", required=True)
+    promote.add_argument("--version", required=True)
+    promote.add_argument("--scope", default="paper")
+    promote.add_argument("--asset", default=None)
+    promote.add_argument("--grid", required=True)
+    promote.add_argument("--dataset", default=None)
+    promote.add_argument("--reason", required=True)
+    promote.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
+    promote.add_argument("--settings", default="settings.json")
+
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.command == "inspect":
         return _inspect(args)
-    if args.command not in ("report", "dataset", "train", "evaluate"):
+    if args.command not in ("report", "dataset", "train", "evaluate", "promote"):
         parser.print_help()
         return 2
     settings = load_settings(args.settings, repo_root=Path.cwd())
@@ -790,6 +845,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _build_dataset(args, settings)
     if args.command == "evaluate":
         return _evaluate(args, settings)
+    if args.command == "promote":
+        return _promote(args, settings)
     return _train(args, settings)
 
 

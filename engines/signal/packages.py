@@ -69,10 +69,11 @@ def _resolve_event(
             f"{expected_asset!r}"
         )
     scope = str(manifest.get("promotion_scope", ""))
-    if scope != "paper":
+    expected_scope = "live" if settings.mode == "live" else "paper"
+    if scope != expected_scope:
         raise SettingsError(
-            "This paper slice requires promotion_scope='paper'; "
-            f"got {scope!r}"
+            f"{settings.mode} mode requires promotion_scope={expected_scope!r}; "
+            f"got {scope!r}. Promote the package before starting this lane."
         )
     artifact_value = manifest.get("artifact_path")
     if not isinstance(artifact_value, str) or not artifact_value:

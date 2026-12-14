@@ -42,3 +42,6 @@ ssid.env
 
 # Documentation migration staging (should not exist in the repo)
 /docs-driven/
+
+# Local live account settings (never commit account ids)
+settings.live.json

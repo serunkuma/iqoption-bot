@@ -2,13 +2,14 @@
 
 Status: Current
 
-> The system has a demo broker order path. This document covers what must stay true before a real-money path exists.
+> The system has paper, demo, and a pinned real-money lane. This document covers what must stay true for all three.
 
 ---
 
 ## Secrets
 
 - `.env`, credentials, and account data stay local and gitignored.
+- The live account id lives only in `settings.live.json`, which is gitignored. Never put it in the tracked `settings.json`, docs, fixtures, or logs.
 - No `ssid`, session token, balance id, or account identifier belongs in `settings.json`, `asset_names.json`, docs, fixture files, or logs.
 - Captured frames are sensitive: they can contain account context. Treat `data/` and any fixture as private until reviewed.
 - Broker credentials come from the live browser session or an OS secret store, never from the repository.
@@ -25,23 +26,27 @@ A leak checklist before any commit touching `data/`, fixtures, or docs:
 ## Trading Safety
 
 `settings.mode` selects the lane. `paper` cannot move money. `demo` sends Blitz
-orders to the **demo** balance only; real-money execution is rejected.
+orders to the **demo** balance only. `live` sends real orders to the balance id
+pinned in `settings.live.json` and refuses to start without
+`--i-understand-live`.
 
-Demo controls in place:
+Controls in place:
 
 | Control | Implementation |
 |---|---|
-| Kill switch | `execution.kill_switch_path`, checked by the guard and the client |
-| Journal-before-send | `IQClient` fsyncs the intent before the frame leaves |
+| Kill switch | `execution.kill_switch_path`, checked by the guard, the client, and the runner before connect |
+| Journal-before-send | `IQClient` fsyncs the intent before the frame leaves (live writes `data/trade/live-orders.jsonl`) |
 | At-most-once | No retry of a `buy`; a timeout halts the lane |
-| Caps | Fixed stake, one open position, payout floor |
+| Caps | Fixed stake, one open position, payout floor, solvency floor |
+| Pinned account | `execution.live_balance_id` must match exactly; a demo or wrong-type balance is refused |
 | Reconcile on start | An open position is adopted; an unidentifiable one halts |
-| Demo first | Balance type 4 only; `demo_only` is required |
-| Audit log | Broker journal, run events, trades, report |
+| Live scope | The package manifest must say `promotion_scope: live` in live mode |
+| Audit log | Broker journal, run events, trades, report, persistent UTC-day ledger |
 
-There is no daily-loss or session cap in the first demo lane; that is a
-deliberate default, not a gap to fill silently. Do not add a real-money path
-without the validation gate, a daily loss limit, and an explicit review.
+There is **no daily-loss or session cap** in live; that is an explicit owner
+decision, not a default. `data/trade/live-ledger/{UTC-day}.json` records every
+settlement and survives restarts. Do not add a second account, a fallback
+balance, or an automatic retry.
 
 ---
 

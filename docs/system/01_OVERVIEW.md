@@ -22,7 +22,7 @@ IQ Option Traderoom
   -> run journals, telemetry, report, run store
 ```
 
-Two execution modes. `paper` settles locally; `demo` places and settles Blitz demo orders. Real money is out of scope.
+Three execution modes. `paper` settles locally; `demo` places and settles Blitz demo orders; `live` places real orders on one pinned account behind `--i-understand-live`.
 
 ---
 
@@ -54,7 +54,7 @@ The absorbed code is ordinary IQ-owned source. The one-off absorption is recorde
 
 **In scope now:** one asset, tick capture, signal evaluation, paper settlement, demo Blitz placement and settlement, journals, reports, replay.
 
-**Out of scope:** real-money orders, multi-asset rotation, martingale, session/loss caps, live promotion.
+**Out of scope:** multi-asset rotation, martingale, session/loss caps (owner disabled the loss cap), and a validated edge.
 
 ---
 

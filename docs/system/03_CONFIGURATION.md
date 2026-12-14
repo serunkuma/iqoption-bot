@@ -22,7 +22,7 @@ There are no environment-variable overrides. `Settings.settings_hash()` produces
 | Key | Values | Meaning |
 |---|---|---|
 | `schema_version` | `3` | Settings schema version |
-| `mode` | `paper` or `demo` | `paper` is local simulation; `demo` places Blitz orders on the demo account. `live` is rejected. |
+| `mode` | `paper`, `demo`, or `live` | `paper` is local simulation; `demo` places Blitz orders on the demo account; `live` places real orders on `execution.live_balance_id` and needs `--i-understand-live`. |
 
 ---
 
@@ -74,7 +74,10 @@ Only one process can bind the bridge, so the paper lane, `tools trade`, and `too
 | `settlement_timeout_seconds` | `180.0` | Positive; broker settlement wait after the contract |
 | `shutdown_settle_seconds` | `180.0` | Positive; extra wait on shutdown |
 | `min_payout` | `85` | Percent, `1..99`; the live quote must meet it in demo |
-| `demo_only` | `true` | Must be `true`; real-money trading is unsupported |
+| `demo_only` | `true` | Must be `true` in demo, `false` in live |
+| `live_balance_id` | `null` | Required in live mode; the exact real account id |
+| `live_journal_path` | `data/trade/live-orders.jsonl` | Real order journal |
+| `live_ledger_root` | `data/trade/live-ledger` | Persistent UTC-day settlement ledger |
 | `kill_switch_path` | `data/trade/KILL` | Required; presence blocks every demo send |
 | `payout_refresh_seconds` | `30.0` | Non-negative; `0` disables the refresh |
 
@@ -133,7 +136,7 @@ The dataset store gets its own root under `data/dataset/`; run journals stay run
 ## Validation Rules
 
 1. Unknown keys and wrong types fail.
-2. `mode` must be `paper` or `demo`; `live` is rejected.
+2. `mode` is `paper`, `demo`, or `live`; live requires a pinned balance id and `demo_only: false`.
 3. `execution.payout` must be present for paper; demo uses the live quote.
 4. `execution.demo_only` must be `true`; `min_payout` must be a percent.
 5. `asset.active_id` may be `null`; it is resolved from `asset_names.json`, and ticks are rejected when neither the registry nor an override identifies the instrument.

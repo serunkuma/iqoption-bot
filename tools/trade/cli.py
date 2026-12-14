@@ -58,6 +58,12 @@ def _build_parser() -> argparse.ArgumentParser:
     positions.add_argument("--host", default=common["--host"])
     positions.add_argument("--port", type=int, default=common["--port"], help="bridge port; defaults to settings.bridge.port")
 
+    quote = sub.add_parser("quote", help="show the live payout quote for an asset")
+    quote.add_argument("--settings", default=common["--settings"])
+    quote.add_argument("--host", default=common["--host"])
+    quote.add_argument("--port", type=int, default=common["--port"], help="bridge port; defaults to settings.bridge.port")
+    quote.add_argument("--asset", required=True, help="symbol, e.g. US2000_N")
+
     buy = sub.add_parser("buy", help="place one Blitz order")
     buy.add_argument("--settings", default=common["--settings"])
     buy.add_argument("--host", default=common["--host"])
@@ -189,6 +195,26 @@ def _balance(args) -> int:
     return 0
 
 
+def _quote(args) -> int:
+    active_id, name = _resolve_active_id(args.asset)
+    settings = load_settings(args.settings, repo_root=ROOT)
+
+    async def action(client: IQClient):
+        return await client.payout(active_id)
+
+    payout = asyncio.run(_run(args, action))
+    floor = int(settings.execution.min_payout)
+    if payout is None:
+        print(f"payout   : none quoted for {name} ({active_id})")
+        return 1
+    state = "passes" if int(payout) >= floor else "BELOW FLOOR"
+    print(
+        f"payout   : {int(payout)}% for {name} ({active_id}); "
+        f"floor {floor}% -> {state}"
+    )
+    return 0
+
+
 def _positions(args) -> int:
     async def action(client: IQClient):
         return await client.positions(timeout=3.0)
@@ -291,6 +317,7 @@ def _inspect(args) -> int:
 HANDLERS = {
     "balance": _balance,
     "positions": _positions,
+    "quote": _quote,
     "buy": _buy,
     "watch": _watch,
     "inspect": _inspect,

@@ -10,7 +10,7 @@ Status: Current
 
 | Limitation | Consequence |
 |---|---|
-| Real-money execution does not exist | Demo only; a live path still needs the validation gate |
+| Live has no loss cap | The owner chose it; the persistent day ledger is the only daily record. A bad run can exhaust the account |
 | No validated IQ-trained artifact | v0 (US2000 5s) scored 53.87% on the Dec 11 holdout at the 53.76% gate - inside noise, AUC 0.53. It is a candidate for paper testing, not an edge |
 | 5s bars are structure, not ticks | The event corpus expands broker bars to ohlc4 points; it cannot show intrabar path or real tick density. Live ticks are collected separately |
 | Live tick corpus is fresh | `data/ticks` starts when a lane first runs; nothing before that can be recovered |

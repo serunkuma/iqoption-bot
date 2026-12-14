@@ -237,8 +237,12 @@ class IQClient:
                 found.extend(protocol.parse_balances(frame))
         return merge_balances(found)
 
-    async def balance(self, *, demo: bool = True) -> Balance:
-        return select_balance(await self.balances(), demo=demo)
+    async def balance(
+        self, *, demo: bool = True, balance_id: Optional[int] = None
+    ) -> Balance:
+        return select_balance(
+            await self.balances(), demo=demo, balance_id=balance_id
+        )
 
     async def payout(
         self,
@@ -382,13 +386,14 @@ class IQClient:
         expiration_size: int = 30,
         payout: Optional[int] = 85,
         demo: bool = True,
+        balance_id: Optional[int] = None,
         dry_run: bool = False,
         expired_in: Optional[int] = None,
         min_payout: Optional[int] = None,
     ) -> Any:
         """Place one Blitz order, or return the frame a dry run would send."""
 
-        balance = await self.balance(demo=demo)
+        balance = await self.balance(demo=demo, balance_id=balance_id)
         price = self.last_price(active_id, max_age=PRICE_MAX_AGE)
         if price is None:
             raise NoPrice(

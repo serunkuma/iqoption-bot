@@ -16,6 +16,7 @@ from __future__ import annotations
 from . import inspect, protocol, ticks
 from .client import IQClient
 from .errors import (
+    BalanceMismatch,
     CapExceeded,
     IQOptionError,
     KillSwitch,
@@ -37,6 +38,7 @@ from .ticks import AssetResolver, TickEvent, TickFeed, TickSubscription
 __all__ = [
     "AssetResolver",
     "Balance",
+    "BalanceMismatch",
     "CapExceeded",
     "IQClient",
     "IQOptionError",

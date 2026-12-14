@@ -24,6 +24,7 @@ from typing import Any, Iterable, Mapping, Optional
 
 from engines.execution.payout_log import PayoutLogger
 from engines.execution.blitz import BlitzExecutionEngine
+from engines.execution.live_ledger import LiveDayLedger
 from engines.execution.paper import PaperExecutionEngine
 from engines.data.bars import BarAggregator, bar_size_from_grid, bar_ticks
 from engines.market.assets import AssetRegistry, default_registry_path
@@ -342,6 +343,16 @@ def _build_execution(
             settings.storage.payout_root,
             source=settings.mode,
         ),
+        demo=settings.mode != "live",
+        balance_id=settings.execution.live_balance_id,
+        live_ledger=(
+            LiveDayLedger(
+                settings.execution.live_ledger_root,
+                stake=settings.execution.stake,
+            )
+            if settings.mode == "live"
+            else None
+        ),
     )
 
 
@@ -351,6 +362,13 @@ async def _run_paper_async(
     include_ticks: bool,
 ) -> int:
     settings.validate_for_mode()
+    if settings.mode == "live":
+        kill_switch = Path(settings.execution.kill_switch_path)
+        if kill_switch.exists():
+            raise SettingsError(
+                f"kill switch present at {kill_switch}; refusing to start the "
+                "live lane"
+            )
     lane = build_lane(settings)
     calibration = lane.calibration
     package = lane.package
@@ -415,15 +433,23 @@ async def _run_paper_async(
 
     if settings.mode == "demo":
         LOGGER.warning(
-            "[MODE] demo — broker demo orders WILL be sent via ws://%s:%d; "
+            "[MODE] demo - broker demo orders WILL be sent via ws://%s:%d; "
             "kill switch %s",
             settings.bridge.host,
             settings.bridge.port,
             settings.execution.kill_switch_path,
         )
+    elif settings.mode == "live":
+        LOGGER.warning(
+            "[MODE] LIVE - REAL-MONEY orders WILL be sent on balance %s at "
+            "%s per trade; no loss cap; kill switch %s",
+            settings.execution.live_balance_id,
+            settings.execution.stake,
+            settings.execution.kill_switch_path,
+        )
     else:
         LOGGER.info(
-            "[MODE] paper — local settlement only; no broker order is sent"
+            "[MODE] paper - local settlement only; no broker order is sent"
         )
 
     try:
@@ -566,7 +592,13 @@ def _run_check(settings: Settings) -> int:
     effective_min = int(settings.execution.min_payout)
     if floor is not None:
         effective_min = max(effective_min, int(round(float(floor) * 100)))
-    adapter = "paper" if settings.mode == "paper" else "blitz_demo"
+    adapter = (
+        "paper"
+        if settings.mode == "paper"
+        else "blitz_live"
+        if settings.mode == "live"
+        else "blitz_demo"
+    )
     print(
         "check ok: "
         f"run_mode={settings.mode} adapter={adapter} "
@@ -827,6 +859,11 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     )
     paper.add_argument("--settings", default="settings.json")
     paper.add_argument("--no-tick-journal", action="store_true")
+    paper.add_argument(
+        "--i-understand-live",
+        action="store_true",
+        help="required to start when settings.mode is 'live'",
+    )
 
     check = sub.add_parser("check", help="Validate paper settings and the selected engine")
     check.add_argument("--settings", default="settings.json")
@@ -858,6 +895,12 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         return 2
 
     if args.command == "paper":
+        if settings.mode == "live" and not getattr(args, "i_understand_live", False):
+            LOGGER.error(
+                "settings.mode is 'live' but --i-understand-live was not "
+                "passed; refusing to start real-money trading"
+            )
+            return 2
         try:
             return asyncio.run(
                 _run_paper_async(settings, include_ticks=not args.no_tick_journal)

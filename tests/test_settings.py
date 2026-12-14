@@ -43,8 +43,6 @@ class SettingsTest(unittest.TestCase):
 
     def test_rejects_invalid_values(self) -> None:
         with self.assertRaises(SettingsError):
-            write_settings(self.root, mode="live")
-        with self.assertRaises(SettingsError):
             write_settings(self.root, execution={"stake": 0})
         with self.assertRaises(SettingsError):
             write_settings(self.root, execution={"payout": 0})
@@ -54,6 +52,30 @@ class SettingsTest(unittest.TestCase):
             write_settings(self.root, bridge={"port": 0})
         with self.assertRaises(SettingsError):
             write_settings(self.root, execution={"min_payout": 0})
+
+    def test_live_mode_requires_pinned_balance_and_no_demo_only(self) -> None:
+        calibration = self.root / "config" / "test_event.json"
+        calibration.parent.mkdir(parents=True)
+        calibration.write_text("{}\n", encoding="utf-8")
+        base = {"demo_only": False, "live_balance_id": 1178575504}
+        settings = write_settings(
+            self.root, mode="live", payout=None, execution=base
+        )
+        settings.validate_for_mode()
+        self.assertEqual(1178575504, settings.execution.live_balance_id)
+        missing = write_settings(
+            self.root, mode="live", payout=None, execution={"demo_only": False}
+        )
+        with self.assertRaises(SettingsError):
+            missing.validate_for_mode()
+        still_demo = write_settings(
+            self.root,
+            mode="live",
+            payout=None,
+            execution={"demo_only": True, "live_balance_id": 1178575504},
+        )
+        with self.assertRaises(SettingsError):
+            still_demo.validate_for_mode()
 
     def test_demo_mode_needs_no_paper_payout(self) -> None:
         calibration = self.root / "config" / "test_event.json"

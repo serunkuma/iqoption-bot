@@ -11,6 +11,7 @@ from unittest import mock
 
 import runner
 from engines.contracts import TickData
+from iqoption_api.models import Balance
 from tests.paper_helpers import write_settings
 from tests.test_execution_blitz import (
     FakeBrokerClient,
@@ -109,6 +110,77 @@ class RunnerDemoTest(unittest.IsolatedAsyncioTestCase):
         trades = (run_dir / "trades.jsonl").read_text(encoding="utf-8")
         self.assertIn('"mode": "demo"', trades)
         self.assertIn('"outcome": "win"', trades)
+
+    async def test_live_lane_uses_pinned_balance_and_day_ledger(self) -> None:
+        settings = write_settings(
+            self.root,
+            mode="live",
+            payout=None,
+            active_id=2148,
+            engine="cycle_driven",
+            calibration_path=str(self.settings.signal.calibration_path),
+            execution={
+                "stake": 10.0,
+                "demo_only": False,
+                "live_balance_id": 1178575504,
+                "min_payout": 86,
+            },
+        )
+        client = FakeBrokerClient(order=make_order(), settlement=make_settlement())
+        client.balance_value = Balance(
+            id=1178575504, amount=66.22, currency="USD", type=2
+        )
+        with mock.patch.object(runner, "_build_client", return_value=client):
+            with mock.patch.object(runner, "BridgeFeed", FakeFeed):
+                code = await runner._run_paper_async(settings, include_ticks=False)
+        self.assertEqual(0, code)
+        self.assertEqual(1, len(client.buy_calls))
+        self.assertEqual(False, client.buy_calls[0]["demo"])
+        self.assertEqual(1178575504, client.buy_calls[0]["balance_id"])
+        runs = list((self.root / "data" / "runs").iterdir())
+        payload = json.loads((runs[0] / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual("live", payload["mode"])
+        self.assertEqual("blitz_live", payload["execution"]["adapter"])
+        self.assertEqual(1178575504, payload["execution"]["account"]["id"])
+        self.assertEqual(10.0, payload["execution"]["stake"])
+        ledger_dir = self.root / "data" / "trade" / "live-ledger"
+        files = list(ledger_dir.glob("*.json"))
+        self.assertEqual(1, len(files))
+        ledger = json.loads(files[0].read_text(encoding="utf-8"))
+        self.assertEqual(1, ledger["trades"])
+        self.assertAlmostEqual(0.86, ledger["net_pnl"])
+
+
+class LiveFlagTest(unittest.TestCase):
+    def test_live_start_refuses_without_the_confirmation_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            calibration = root / "config" / "cycle.json"
+            calibration.parent.mkdir(parents=True)
+            calibration.write_text(
+                json.dumps(
+                    {"mode": "rule", "trigger_mode": "bar", "payout_floor": 0.86}
+                ),
+                encoding="utf-8",
+            )
+            settings_path = root / "settings.json"
+            write_settings(
+                root,
+                mode="live",
+                payout=None,
+                active_id=2148,
+                engine="cycle_driven",
+                calibration_path=str(calibration),
+                execution={
+                    "stake": 10.0,
+                    "demo_only": False,
+                    "live_balance_id": 1178575504,
+                    "min_payout": 86,
+                },
+            )
+            code = runner.main(["paper", "--settings", str(root / "settings.json")])
+            self.assertEqual(2, code)
+            self.assertTrue(settings_path.is_file())
 
 
 if __name__ == "__main__":

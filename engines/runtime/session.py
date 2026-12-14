@@ -48,6 +48,8 @@ def file_hash(path: Path) -> str:
 
 
 def broker_journal_path(settings: Settings) -> Path:
+    if settings.mode == "live":
+        return Path(settings.execution.live_journal_path)
     return settings.storage.data_root / "trade" / "orders.jsonl"
 
 
@@ -64,7 +66,13 @@ def run_metadata(
 ) -> Dict[str, Any]:
     calibration_path = settings.resolve(settings.signal.calibration_path)
     package = lane.package
-    adapter = "paper" if settings.mode == "paper" else "blitz_demo"
+    adapter = (
+        "paper"
+        if settings.mode == "paper"
+        else "blitz_live"
+        if settings.mode == "live"
+        else "blitz_demo"
+    )
     return {
         "run_id": run_id,
         "mode": settings.mode,

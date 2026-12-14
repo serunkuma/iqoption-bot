@@ -53,6 +53,9 @@ class ExecutionSettings:
     kill_switch_path: Path
     payout_refresh_seconds: float
     payout_max_age_seconds: float
+    live_balance_id: Optional[int]
+    live_journal_path: Path
+    live_ledger_root: Path
 
 
 @dataclass(frozen=True)
@@ -109,11 +112,26 @@ class Settings:
         if self.mode == "demo":
             if not self.execution.demo_only:
                 raise SettingsError(
-                    "execution.demo_only must be true; real-money trading is "
-                    "not supported"
+                    "execution.demo_only must be true in demo mode"
                 )
             if self.execution.min_payout < 1:
                 raise SettingsError("execution.min_payout must be a percent")
+        if self.mode == "live":
+            if self.execution.demo_only:
+                raise SettingsError(
+                    "execution.demo_only must be false in live mode"
+                )
+            if self.execution.live_balance_id is None:
+                raise SettingsError(
+                    "execution.live_balance_id is required in live mode; "
+                    "real orders must name the exact balance"
+                )
+            if self.execution.stake <= 0:
+                raise SettingsError("execution.stake must be positive")
+            if self.execution.min_payout < 1:
+                raise SettingsError("execution.min_payout must be a percent")
+            if not str(self.execution.kill_switch_path):
+                raise SettingsError("execution.kill_switch_path is required in live mode")
         calibration = self.resolve(self.signal.calibration_path)
         if not calibration.is_file():
             raise SettingsError(f"signal.calibration_path is missing: {calibration}")
@@ -137,9 +155,12 @@ class Settings:
         payload["source_path"] = str(self.source_path)
         for key in ("calibration_path",):
             payload["signal"][key] = str(payload["signal"][key])
-        payload["execution"]["kill_switch_path"] = str(
-            payload["execution"]["kill_switch_path"]
-        )
+        for key in (
+            "kill_switch_path",
+            "live_journal_path",
+            "live_ledger_root",
+        ):
+            payload["execution"][key] = str(payload["execution"][key])
         for key, value in payload["storage"].items():
             payload["storage"][key] = str(value)
         return payload
@@ -181,10 +202,9 @@ def load_settings(
     if schema_version != 3:
         raise SettingsError("settings.schema_version must be 3")
     mode = str(payload.get("mode", "")).strip()
-    if mode not in ("paper", "demo"):
+    if mode not in ("paper", "demo", "live"):
         raise SettingsError(
-            "settings.mode must be 'paper' or 'demo'; real-money trading is "
-            "not supported"
+            "settings.mode must be 'paper', 'demo', or 'live'"
         )
 
     asset_raw = _mapping(payload.get("asset"), "asset")
@@ -261,6 +281,24 @@ def load_settings(
     demo_only = execution_raw.get("demo_only", True)
     if not isinstance(demo_only, bool):
         raise SettingsError("execution.demo_only must be a boolean")
+    live_balance_raw = execution_raw.get("live_balance_id")
+    if live_balance_raw is None:
+        live_balance_id = None
+    else:
+        try:
+            live_balance_id = int(live_balance_raw)
+        except (TypeError, ValueError) as exc:
+            raise SettingsError(
+                "execution.live_balance_id must be an integer"
+            ) from exc
+        if live_balance_id <= 0:
+            raise SettingsError("execution.live_balance_id must be positive")
+    live_journal_value = str(
+        execution_raw.get("live_journal_path", "data/trade/live-orders.jsonl")
+    ).strip()
+    live_ledger_value = str(
+        execution_raw.get("live_ledger_root", "data/trade/live-ledger")
+    ).strip()
     kill_switch_value = str(
         execution_raw.get("kill_switch_path", "data/trade/KILL")
     ).strip()
@@ -332,6 +370,11 @@ def load_settings(
             kill_switch_path=storage_path_like(kill_switch_value, root),
             payout_refresh_seconds=payout_refresh,
             payout_max_age_seconds=payout_max_age,
+            live_balance_id=live_balance_id,
+            live_journal_path=storage_path_like(
+                live_journal_value, root
+            ),
+            live_ledger_root=storage_path_like(live_ledger_value, root),
         ),
         storage=StorageSettings(
             data_root=storage_path("data_root"),

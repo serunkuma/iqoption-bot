@@ -10,8 +10,10 @@ from pathlib import Path
 
 from engines.contracts import RuntimeState
 from engines.execution.blitz import BlitzExecutionEngine, PositionUnmanaged
+from engines.execution.live_ledger import LiveDayLedger
 from engines.execution.models import TradeRecord
 from iqoption_api import (
+    IQOptionError,
     KillSwitch,
     NotDemo,
     PayoutBelowFloor,
@@ -44,6 +46,7 @@ class FakeBrokerClient:
             id=108121381, amount=10.0, currency="USD", type=balance_type
         )
         self.buy_calls: list[dict] = []
+        self.balance_calls: list[tuple[bool, int | None]] = []
         self.closed = False
 
     async def sync_time(self) -> int:
@@ -52,7 +55,10 @@ class FakeBrokerClient:
     async def connect(self) -> None:
         return None
 
-    async def balance(self, *, demo: bool = True) -> Balance:
+    async def balance(
+        self, *, demo: bool = True, balance_id: int | None = None
+    ) -> Balance:
+        self.balance_calls.append((demo, balance_id))
         return self.balance_value
 
     async def payout(self, active_id: int):
@@ -338,6 +344,99 @@ class BlitzExecutionTest(unittest.IsolatedAsyncioTestCase):
         assert settlement is not None
         self.assertFalse(settlement.settled)
         self.assertEqual("unresolved_broker", settlement.trade.status)
+
+
+class LiveExecutionTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.events: list[tuple[str, dict]] = []
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _settings(self):
+        return write_settings(
+            self.root,
+            mode="live",
+            payout=None,
+            active_id=1473,
+            engine="cycle_driven",
+            execution={
+                "stake": 10.0,
+                "demo_only": False,
+                "live_balance_id": 1178575504,
+                "min_payout": 86,
+            },
+        )
+
+    def _engine(self, client, ledger):
+        self.state = RuntimeState(
+            asset="US2000_N",
+            is_running=True,
+            run_id="live-test",
+            run_source="live",
+        )
+        return BlitzExecutionEngine(
+            self._settings(),
+            client,
+            self.state,
+            active_id=1473,
+            run_id="live-test",
+            event_sink=lambda kind, fields: self.events.append((kind, dict(fields))),
+            demo=False,
+            balance_id=1178575504,
+            live_ledger=ledger,
+        )
+
+    def _live_client(self, **overrides) -> FakeBrokerClient:
+        client = FakeBrokerClient(
+            payout=86, order=make_order(), settlement=make_settlement(), **overrides
+        )
+        client.balance_value = Balance(
+            id=1178575504, amount=66.22, currency="USD", type=2
+        )
+        return client
+
+    async def test_live_order_uses_the_pinned_real_balance(self) -> None:
+        client = self._live_client()
+        ledger = LiveDayLedger(self.root / "live-ledger", stake=10.0)
+        engine = self._engine(client, ledger)
+        await engine.start()
+        self.assertEqual([(False, 1178575504)], client.balance_calls)
+        trade = await engine.on_signal(
+            make_signal(signal_expires_at=10_000.0), 100.0, 100.0
+        )
+        self.assertIsNotNone(trade)
+        self.assertEqual(False, client.buy_calls[0]["demo"])
+        self.assertEqual(1178575504, client.buy_calls[0]["balance_id"])
+        self.assertEqual(10.0, client.buy_calls[0]["stake"])
+
+        await engine._settle_task
+        settlement = await engine.on_tick(160.0, 101.0)
+        self.assertIsNotNone(settlement)
+        snapshot = ledger.snapshot()
+        self.assertEqual(1, snapshot["trades"])
+        self.assertEqual(1, snapshot["wins"])
+        self.assertAlmostEqual(0.86, snapshot["net_pnl"])
+
+    async def test_live_refuses_a_demo_balance(self) -> None:
+        client = self._live_client()
+        client.balance_value = Balance(
+            id=108121381, amount=9986.24, currency="USD", type=4
+        )
+        engine = self._engine(client, LiveDayLedger(self.root / "ledger", stake=10.0))
+        with self.assertRaises(NotDemo):
+            await engine.start()
+
+    async def test_live_refuses_a_balance_below_the_stake(self) -> None:
+        client = self._live_client()
+        client.balance_value = Balance(
+            id=1178575504, amount=9.99, currency="USD", type=2
+        )
+        engine = self._engine(client, LiveDayLedger(self.root / "ledger", stake=10.0))
+        with self.assertRaises(IQOptionError):
+            await engine.start()
 
 
 if __name__ == "__main__":

@@ -35,6 +35,10 @@ class NotDemo(IQOptionError):
     """The requested balance is not a demo balance."""
 
 
+class BalanceMismatch(IQOptionError):
+    """A pinned balance id exists but its account type is not the expected one."""
+
+
 class Rejected(IQOptionError):
     """The broker declined the order."""
 

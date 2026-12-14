@@ -11,8 +11,10 @@ from pathlib import Path
 from iqoption_api import protocol
 from iqoption_api.client import IQClient, parse_positions_strict
 from iqoption_api.errors import (
+    BalanceMismatch,
     CapExceeded,
     KillSwitch,
+    NoBalance,
     NotDemo,
     PayoutBelowFloor,
     PositionUnreadable,
@@ -456,6 +458,32 @@ class BalanceSelectionTest(unittest.TestCase):
         with self.assertRaises(NotDemo):
             select_balance([Balance(id=1, amount=1.0, type=1)], demo=True)
 
+    def test_pinned_id_selects_the_exact_real_account(self) -> None:
+        balances = [
+            Balance(id=12633665, amount=0.0, currency="USD", type=1),
+            Balance(id=1178575504, amount=66.22, currency="USD", type=2),
+            Balance(id=108121381, amount=9986.24, currency="USD", type=4),
+        ]
+        chosen = select_balance(
+            balances, demo=False, balance_id=1178575504
+        )
+        self.assertEqual(1178575504, chosen.id)
+        self.assertEqual(66.22, chosen.amount)
+
+    def test_pinned_id_with_the_wrong_type_raises(self) -> None:
+        balances = [
+            Balance(id=108121381, amount=9986.24, currency="USD", type=4),
+        ]
+        with self.assertRaises(BalanceMismatch):
+            select_balance(balances, demo=False, balance_id=108121381)
+
+    def test_pinned_id_that_is_absent_raises(self) -> None:
+        balances = [
+            Balance(id=12633665, amount=0.0, currency="USD", type=1),
+        ]
+        with self.assertRaises(NoBalance):
+            select_balance(balances, demo=False, balance_id=1178575504)
+
 
 class LimitsTest(unittest.TestCase):
     def balance(self, type_: int = 4) -> Balance:
@@ -573,7 +601,7 @@ class PayoutFloorTest(unittest.IsolatedAsyncioTestCase):
     async def test_below_floor_raises_before_send(self) -> None:
         client = IQClient()
 
-        async def fake_balance(*, demo: bool = True) -> Balance:
+        async def fake_balance(*, demo: bool = True, balance_id=None) -> Balance:
             return Balance(id=1, amount=10.0, currency="USD", type=4)
 
         client.balance = fake_balance
@@ -591,7 +619,7 @@ class PayoutFloorTest(unittest.IsolatedAsyncioTestCase):
     async def test_above_floor_stops_before_the_bridge(self) -> None:
         client = IQClient()
 
-        async def fake_balance(*, demo: bool = True) -> Balance:
+        async def fake_balance(*, demo: bool = True, balance_id=None) -> Balance:
             return Balance(id=1, amount=10.0, currency="USD", type=4)
 
         client.balance = fake_balance

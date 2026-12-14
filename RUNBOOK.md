@@ -2,18 +2,50 @@
 
 Status: Current
 
-> Two runnable lanes, one command. `settings.mode: paper` simulates locally and never sends an order; `settings.mode: demo` places Blitz orders on the **demo** balance and settles from the broker. Real money is not supported.
+> Three runnable lanes, one command. `settings.mode: paper` simulates locally and never sends an order; `settings.mode: demo` places Blitz orders on the **demo** balance; `settings.mode: live` places real Blitz orders on the pinned real balance and requires `--i-understand-live`.
 
 ---
 
 ## Core Rules
 
 1. **Documentation is authority.** Read `AGENTS.md` before changing or operating the system.
-2. **Do not trade real money.** Only the demo balance is wired; there is no real-money adapter, no daily-loss cap, and no promotion gate passed.
+2. **Live is an explicit owner decision.** It is pinned to `execution.live_balance_id`, has no loss cap, and records every settlement in `data/trade/live-ledger/`. Never start it without the flag, and never widen the pin.
 3. **Check the status label.** Only follow docs marked `Status: Current`.
 4. **Use the virtual environment.** Never run bare `python`.
 5. **Keep this runbook current** when commands or behaviour change.
 6. **Treat captured data as sensitive.** Do not publish raw account or session data.
+
+---
+
+## Real-Money Lane
+
+Before starting:
+
+```powershell
+# See every balance; confirm the pinned account has US dollars
+.\.venv\Scripts\python.exe -m tools trade balance --settings settings.live.json
+
+# Confirm the live quote clears the 86% floor
+.\.venv\Scripts\python.exe -m tools trade quote --asset US2000_N --settings settings.live.json
+
+# Validate the package, account, and stake without connecting
+.\.venv\Scripts\python.exe runner.py check --settings settings.live.json
+```
+
+Start:
+
+```powershell
+.\.venv\Scripts\python.exe runner.py paper --settings settings.live.json --i-understand-live
+```
+
+What the lane refuses:
+
+- a kill switch present at `data/trade/KILL`
+- a balance id that is missing, demo, or holds less than one stake
+- a package whose manifest is not `promotion_scope: live`
+- a payout quote below `execution.min_payout`
+
+While running: `data/runs/{run_id}/run.json` records `mode: live`, the account id, the stake, and the day-ledger snapshot. Every settlement is folded into `data/trade/live-ledger/{UTC-day}.json`; a restart reads the same file, so the day's record is never reset. There is **no daily-loss cap**: create `data/trade/KILL` to stop new orders.
 
 ---
 
@@ -299,12 +331,14 @@ the same client and safety limits:
 
 Run it only when the automated lane is stopped: both bind the bridge.
 
-Sequence to a real-money decision (not yet available):
+Sequence to a real-money decision (now available, still unproven):
 
 1. Collect enough live ticks and export a dataset.
 2. Train an IQ artifact and pass the validation gate.
 3. Measure demo parity over many sessions.
 4. Add a daily loss limit and an explicit promotion review.
+
+The live lane currently runs without steps 2-4 completed; that is the recorded owner override.
 
 ---
 

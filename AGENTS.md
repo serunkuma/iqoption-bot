@@ -16,7 +16,7 @@ The current runnable path is **paper or demo**, selected by `settings.mode`:
 - `runner.py paper` consumes a subscription, runs the selected signal engine in `engines/`, and either settles locally (`paper`) or places and settles a Blitz order on the demo account (`demo`).
 - `runner.py` exposes `paper`, `check`, `asset-discover`, and `replay`.
 
-The active build target is the **history pipeline**: scroll the chart, harvest candles, derive ticks, and train IQ-owned models on them. A demo broker order path now exists; a real-money path remains a later target and still has no package scaffold.
+The active build target is the **US 2000 event lane**: 5s bars for training, ticks for live, a trained package, and a real-money path pinned to one account.
 
 ### IQ Option Bot is not Pocket Auto v3
 
@@ -63,7 +63,7 @@ Four layers, in order:
 3. **Signal Engine** — `engines/signal/` evaluates the snapshot and proposes candidate events. Concept borrowed from the donor project.
 4. **Execution Engine** — `iqoption_api/` places demo Blitz orders through the extension bridge; `engines/execution/` selects paper or demo settlement.
 
-**Not implemented:** real-money order placement, a complete risk manager (no session or daily-loss caps), multi-instrument rotation, a trained IQ artifact, and any demonstrated edge on real data. Never describe this as a working trading bot.
+**Implemented but unproven:** a real-money Blitz path on a pinned account with a fixed stake, one open trade, a payout floor, a kill switch, and a persistent day ledger. **Not implemented:** a complete risk manager (the owner disabled the loss cap), multi-instrument rotation, and any demonstrated edge on real data. Never describe this as a working trading bot.
 
 Trading is **Blitz only**: a rolling contract that expires `created + expiration_size` seconds after the broker accepts it. Start on the demo account.
 
@@ -196,8 +196,15 @@ A trade run and the paper lane both want the bridge, so a live order and a live 
 # Deterministic fixture replay, no browser (always paper)
 .\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
 
-# Live lane; settings.mode = paper | demo
+# Lane; settings.mode = paper | demo | live (live needs the flag)
 .\.venv\Scripts\python.exe runner.py paper
+
+# Real-money start (account and stake come from settings.execution)
+.\.venv\Scripts\python.exe runner.py paper --settings settings.live.json --i-understand-live
+
+# Confirm the real account and the live quote before starting
+.\.venv\Scripts\python.exe -m tools trade balance --settings settings.live.json
+.\.venv\Scripts\python.exe -m tools trade quote --asset US2000_N --settings settings.live.json
 
 # Bars-only cycle rule report (no browser, no artifact)
 .\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.86
@@ -281,7 +288,7 @@ signal        -> (future) broker order -> live Blitz (demo proven first)
 | Section | Key | Meaning |
 |---------|-----|---------|
 | — | `schema_version` | Settings schema version; currently `3` |
-| — | `mode` | `paper` (local settlement) or `demo` (Blitz demo orders); `live` is rejected |
+| — | `mode` | `paper` (local settlement), `demo` (Blitz demo orders), or `live` (real orders on the pinned account) |
 | `asset` | `active_id` | Optional override; resolved from the asset registry when null |
 | `asset` | `symbol` | **Primary identity**, e.g. `US2000_N` (broker name `US2000:N`) |
 | `asset` | `display_name` | Human-readable label |
@@ -296,6 +303,7 @@ signal        -> (future) broker order -> live Blitz (demo proven first)
 | `execution` | `cooldown_seconds` | Pause after a resolved trade |
 | `execution` | `settlement_timeout_seconds`, `shutdown_settle_seconds` | Broker settlement waits |
 | `execution` | `demo_only`, `kill_switch_path`, `payout_refresh_seconds` | Demo safety and quote refresh |
+| `execution` | `live_balance_id`, `live_journal_path`, `live_ledger_root` | Real path: pinned account id, order journal, and the persistent UTC-day ledger |
 | `reporting` | `enabled`, `markdown`, `html` | Run report outputs |
 | `storage` | `data_root`, `run_root`, `ledger_root`, `model_root`, `manifest_root`, `history_root`, `datasets_root`, `tick_root`, `payout_root` | Local artifact roots |
 | `telemetry` | `heartbeat_seconds` | Heartbeat interval |
@@ -385,13 +393,16 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 | 2026-12-14 | Training and backtesting run on a 5s ohlc4 grid; live ticks are aggregated to the same grid | History has no ticks, but a model trained on 5s bars and served on raw ticks would see different microstructure features. One observation unit keeps train and serve aligned; the tick subscription remains the live source |
 | 2026-12-14 | US2000 event lane runs `mode: trained` only; no manual config | The user's target is a trained event model. Manual weights were only a wiring check and are now dead code |
 | 2026-12-14 | v0 event package: trained on Dec 7-10 5s data, holdout Dec 11 = 53.87% at 0.86 (EV +0.002, AUC 0.53, 323 trades) | It technically clears the 53.76% gate but the margin is inside noise and the internal folds are weaker (48-54%). It is not evidence of an edge; paper live is the honest test |
+| 2026-12-14 | Real money is enabled on one pinned real account whose id lives only in the gitignored `settings.live.json`; $10 fixed stake, `promotion_scope: live` package | Explicit owner decision. The pinned id is mandatory because two real balances are visible and the first non-demo is not stable. Every real order now names the account |
+| 2026-12-14 | Live has **no loss cap**; a persistent UTC-day ledger records trades and PnL | Owner decision. The ledger survives restarts so the daily record cannot be erased, and a cap can be added later without changing the settlement path |
+| 2026-12-14 | Live requires `--i-understand-live`, an absent kill switch, a real balance holding at least one stake, and scope `live` in the manifest | Startup must be impossible to do by accident or with the wrong account; the gate is deliberately louder than demo |
 
 ### Known Limitations
 
 - History is **bars, not ticks**: no tick density, no real POC, no volume (`volume` is `0` on every frame).
 - Training features from history are structure-only; 5s ohlc4 rows are `broker_5s`, derived 60s ticks are `candle_derived`, and neither is an observation.
 - Scrollback depth is whatever the platform serves; the report shows the oldest bar reached.
-- Demo execution exists: a signal can place one Blitz order and settle from the broker; there is no real-money path and no complete risk manager (no session or daily-loss caps).
+- Demo and live execution exist: a signal can place one Blitz order and settle from the broker. Live is pinned to `execution.live_balance_id`; the owner chose no loss cap, so the persistent day ledger is the only daily record.
 - The live `positions` reply has not been captured with an open entry; adoption depends on `external_id` or the nested raw event and halts if it cannot resolve one.
 - Awaiting `buy` pauses the tick loop for roughly the confirmation latency; the gap is logged but not yet compensated.
 - Blitz has a 30-second expiry floor; a one-second contract is not offered by this broker.
@@ -456,7 +467,7 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 ## 11. Agent Rules
 
 1. **Keep this file current.** Update it when architecture, commands, or decisions change.
-2. **Do not overstate the system.** Demo Blitz orders work; a validated edge and a real-money path do not.
+2. **Do not overstate the system.** Demo and live Blitz orders work; a validated edge does not. The live path is an owner-authorized trial without a loss cap.
 3. **Preserve the tick/candle distinction.** Events are captured; candles are derived.
 4. **Record decisions.** Add a row to the decision log and a change-log entry; mark superseded rows rather than deleting them.
 5. **Use copy-paste-ready PowerShell** with the virtual environment path.
@@ -481,7 +492,7 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 24. **Wait for live warmup.** Do not replay historical ticks to fake readiness.
 25. **Keep `broker_seed` and `candle_derived` distinct** in every dataset and artifact.
 26. **Pin the feature schema in every model manifest.** A schema or engine change invalidates old artifacts.
-27. **Blitz only, demo first.** No real-money order path until the validation gate and kill switch exist.
+27. **Blitz only, demo first.** The live path exists behind a pinned balance id and `--i-understand-live`; it still has no validated edge and no loss cap. Never weaken those checks.
 
 ---
 
@@ -520,9 +531,10 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 | 2026-12-14 | Added `tools signal` dataset, train, evaluate, and inspect for both engines, the event-package manifest writer (`data/models/{asset}/{version}.json`), and cycle asset identity in package metadata | Implementation agent |
 | 2026-12-14 | Extracted `engines/runtime/` (`RunSession`, provenance), decoupled `engines/storage/candidates.py` from signal feature modules, trimmed the donor-only contracts, added the architecture boundary test, and ported the chain-free event decision/calibration/package tests | Implementation agent |
 | 2026-12-14 | Switched the active asset to US 2000: cleaned donor data/models/frames, deleted four unimported event modules and the BCH manual config, added the 5s ohlc4 dataset route, the live 5s aggregator, `observation_grid` in the package manifest, and trained/evaluated event package v0 | Implementation agent |
+| 2026-12-14 | Enabled the real-money lane: `mode: live`, pinned balance selection, `BlitzExecutionEngine` demo flag, solvency floor, persistent UTC-day ledger, live-scope manifest promotion, `--i-understand-live`, `tools trade quote`, and live tests | Implementation agent |
 
 ---
 
 ## 13. Last Updated
 
-**2026-12-14 — US 2000 event lane on a 5s ohlc4 grid: donor data and dead modules removed, US2000_N identity, 45,766-sample dataset, v0 holdout 53.87% at the 53.76% gate, live bar aggregation wired**
+**2026-12-14 — real-money lane enabled on a pinned real account at $10, live-scope package v0-live, persistent day ledger, no loss cap; US 2000 event lane on a 5s grid**
