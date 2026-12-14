@@ -39,7 +39,7 @@ No test touches the network, a browser, or an account.
 | `test_storage.py` | Run store, journals, candidate ledger paths |
 | `test_dataset.py` | CSV parts, header, rotation, atomic rename, dedupe, status, manifest |
 | `test_tick_store.py` | Canonical live tick corpus: schema, dedupe, status, event replay read |
-| `test_bars.py` | 5s bar aggregation, ohlc4 offsets, offline/live grid parity |
+| `test_bars.py` | 5s bar aggregation, close grid, offline/live grid parity |
 | `test_runner_bar_grid.py` | Runner aggregates raw ticks into 5s observations before the engine |
 | `test_live_ledger.py` | Persistent UTC-day live settlement ledger |
 | `test_packages.py` | Paper/live package scope enforcement |

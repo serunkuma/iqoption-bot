@@ -36,6 +36,7 @@ class EventDrivenCalibration:
     detector: EventDetectorConfig = field(default_factory=EventDetectorConfig)
     expiry_seconds: int = 60
     signal_valid_for_seconds: int = 8
+    signal_cooldown_seconds: float = 120.0
     min_delta_pips: float = 0.0
     decision: DecisionSettings = field(default_factory=DecisionSettings)
     evidence_caps: EvidenceCaps = field(default_factory=EvidenceCaps)
@@ -67,6 +68,8 @@ class EventDrivenCalibration:
             or not 0.0 < float(self.payout_floor) < 1.0
         ):
             raise ValueError("event calibration payout_floor must be between 0 and 1")
+        if not math.isfinite(float(self.signal_cooldown_seconds)) or self.signal_cooldown_seconds < 0:
+            raise ValueError("event calibration signal_cooldown_seconds must be finite and non-negative")
         if not 1 <= int(self.signal_valid_for_seconds) <= int(self.expiry_seconds):
             raise ValueError(
                 "event calibration signal_valid_for_seconds must be between 1 and expiry"
@@ -119,6 +122,7 @@ class EventDrivenCalibration:
             "mode": self.mode,
             "expiry_seconds": self.expiry_seconds,
             "signal_valid_for_seconds": self.signal_valid_for_seconds,
+            "signal_cooldown_seconds": self.signal_cooldown_seconds,
             "min_delta_pips": self.min_delta_pips,
             "detector": {
                 name: getattr(self.detector, name)
@@ -218,6 +222,7 @@ class EventDrivenCalibration:
             "mode",
             "expiry_seconds",
             "signal_valid_for_seconds",
+            "signal_cooldown_seconds",
             "min_delta_pips",
             "detector",
             "decision",
@@ -288,6 +293,7 @@ class EventDrivenCalibration:
             detector=EventDetectorConfig.from_mapping(detector_raw),
             expiry_seconds=int(config.get("expiry_seconds", 60)),
             signal_valid_for_seconds=int(config.get("signal_valid_for_seconds", 8)),
+            signal_cooldown_seconds=float(config.get("signal_cooldown_seconds", 120.0)),
             min_delta_pips=float(config.get("min_delta_pips", 0.0)),
             decision=DecisionSettings(**decision_values),
             evidence_caps=EvidenceCaps(**dict(caps_raw)),

@@ -29,7 +29,7 @@ from engines.execution.blitz import BlitzExecutionEngine
 from engines.execution.live_ledger import LiveDayLedger
 from engines.execution.paper import PaperExecutionEngine
 from engines.execution.portfolio import Portfolio
-from engines.data.bars import BarAggregator, bar_size_from_grid, bar_ticks
+from engines.data.bars import BarAggregator, bar_close_ticks, bar_size_from_grid
 from engines.market.assets import AssetRegistry, default_registry_path
 from engines.market.feed import BridgeFeed
 from engines.market.ticks import TickRejected, normalize_tick
@@ -356,6 +356,11 @@ def _final_lane_blocks(
                     "skipped": lane.tick_store.skipped,
                 },
                 "feed": lane.feed.stats,
+                "rejection": getattr(getattr(lane.runtime, "trigger", None), "last_rejection", None),
+                "pipeline": dict(getattr(lane.runtime.state, "pipeline", {}) or {}),
+                "event_funnel": dict(
+                    getattr(lane.runtime.state, "event_funnel", {}) or {}
+                ),
                 **_readiness_fields(lane.runtime),
             }
         )
@@ -415,6 +420,11 @@ def _heartbeat_payload(
             "payout": getattr(lane.runtime.state, "payout_rate", None),
             "observation_grid": _observation_grid(lane.plan),
             "feed": lane.feed.stats,
+            "rejection": getattr(getattr(lane.runtime, "trigger", None), "last_rejection", None),
+            "pipeline": dict(getattr(lane.runtime.state, "pipeline", {}) or {}),
+            "event_funnel": dict(
+                getattr(lane.runtime.state, "event_funnel", {}) or {}
+            ),
             **_readiness_fields(lane.runtime),
         }
         for lane in lanes
@@ -629,7 +639,7 @@ async def _consume(
         if bar is None:
             continue
         counters["bars"] += 1
-        for pseudo in bar_ticks(
+        for pseudo in bar_close_ticks(
             bar,
             size=bar_size,
             asset=raw.asset,

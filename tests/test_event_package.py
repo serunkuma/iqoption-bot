@@ -24,18 +24,22 @@ from tests.event_helpers import (
 
 class FakePackage:
     version = "pkg-1"
-    dead_band = 0.05
     filter_threshold = 0.50
+    payout_rate = 0.86
 
-    def __init__(self, *, filter_score: float = 0.9, margin: float = 0.2) -> None:
+    def __init__(self, *, filter_score: float = 0.7, margin: float = 0.2) -> None:
         self.filter_score = filter_score
         self.margin = margin
 
     def predict_direction(self, features, asset, **kwargs):
-        return SimpleNamespace(side=1, up_score=0.7, margin=self.margin)
+        side = int(kwargs.get("side", 1))
+        return SimpleNamespace(side=side, up_score=self.filter_score, margin=self.margin)
 
     def predict_filter(self, features, **kwargs):
         return self.filter_score
+
+    def calibrate_filter(self, raw_score: float) -> float:
+        return float(raw_score)
 
     def location_adjustment(self, features, reading):
         return 0.0
@@ -103,6 +107,7 @@ class EventPackageTest(unittest.TestCase):
             rows=rows,
             active_trade=None,
             martingale_level=1,
+            payout_rate=0.86,
         )
 
     def test_package_emits_signal_and_ledger_row(self) -> None:
@@ -113,7 +118,7 @@ class EventPackageTest(unittest.TestCase):
         self.assertIsNotNone(signal)
         assert signal is not None
         self.assertEqual(60, signal.duration_seconds)
-        self.assertAlmostEqual(0.9, signal.context_snapshot["filter_score"])
+        self.assertAlmostEqual(0.7, signal.context_snapshot["filter_calibrated_probability"])
         self.assertTrue(signal.context_snapshot["trained_package"])
         self.assertTrue(state.rows and state.rows[0]["admitted"] is True)
 
@@ -123,20 +128,19 @@ class EventPackageTest(unittest.TestCase):
         state = self._state(snapshot)
         signal = trigger._generate_package_signal([event], snapshot, state)
         self.assertIsNone(signal)
-        self.assertEqual("filter_veto", trigger.last_rejection["gate"])
+        self.assertEqual("below_threshold", trigger.last_rejection["gate"])
         self.assertTrue(state.rows and state.rows[0]["admitted"] is False)
-        self.assertEqual("filter_veto", state.rows[0]["reason"])
+        self.assertEqual("below_threshold", state.rows[0]["reason"])
 
-    def test_dead_band_abstains(self) -> None:
+    def test_cooldown_suppresses_a_repeated_signal(self) -> None:
         snapshot, event = snapshot_and_event()
-        trigger = self._trigger(FakePackage(margin=0.0))
+        trigger = self._trigger(FakePackage())
         state = self._state(snapshot)
-        signal = trigger._generate_package_signal([event], snapshot, state)
-        self.assertIsNone(signal)
-        self.assertTrue(state.rows)
-        self.assertEqual(
-            "below_directional_dead_band", state.rows[0]["reason"]
-        )
+        first = trigger._generate_package_signal([event], snapshot, state)
+        self.assertIsNotNone(first)
+        second = trigger._generate_package_signal([event], snapshot, state)
+        self.assertIsNone(second)
+        self.assertEqual("cooldown", trigger.last_rejection["gate"])
 
 
 if __name__ == "__main__":

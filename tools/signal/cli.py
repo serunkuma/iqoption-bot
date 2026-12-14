@@ -26,7 +26,7 @@ from engines.signal.cycle_driven.features import (
     FEATURE_SCHEMA_VERSION as CYCLE_FEATURE_SCHEMA_VERSION,
 )
 from engines.signal.cycle_driven.package_training import train_cycle_package
-from engines.signal.event_driven.bar_stream import bar_ticks, grid_name
+from engines.signal.event_driven.bar_stream import close_ticks, grid_name
 from engines.signal.event_driven.calibration import EventDrivenCalibration
 from engines.signal.event_driven.package_training import train_two_model_package
 from engines.signal.event_driven.replay import build_event_dataset
@@ -466,7 +466,9 @@ def _build_event_dataset(args: argparse.Namespace, settings) -> int:
             asset,
             pip_size,
             min_tick,
-            max_tick_delay_seconds=args.max_tick_delay,
+            max_tick_delay_seconds=(
+                2.0 if args.max_tick_delay is None else args.max_tick_delay
+            ),
             provenance={
                 "source": "live_ticks",
                 "files": [str(path) for path in ticks],
@@ -484,7 +486,7 @@ def _build_event_dataset(args: argparse.Namespace, settings) -> int:
             raise SystemExit(
                 "no bars to expand; pass --bars FILE or harvest the asset first"
             )
-        stream = bar_ticks(candles, size=size)
+        stream = close_ticks(candles, size=size)
         source_name = f"{paths[0].stem}" if len(paths) == 1 else f"bars-{size}s"
         grid = grid_name(size)
         stats = build_event_dataset(
@@ -492,7 +494,11 @@ def _build_event_dataset(args: argparse.Namespace, settings) -> int:
             asset=asset,
             pip_size=pip_size,
             min_tick_size=min_tick,
-            max_tick_delay_seconds=args.max_tick_delay,
+            max_tick_delay_seconds=(
+                size + 0.5
+                if args.max_tick_delay is None
+                else args.max_tick_delay
+            ),
             provenance={
                 "source": "broker_5s" if size == 5 else f"broker_{size}s",
                 "bar_size": size,
@@ -700,6 +706,8 @@ def _evaluate(args: argparse.Namespace, settings) -> int:
         [Path(args.dataset)],
         assets=assets,
         payout_rate=float(args.payout),
+        cooldown_seconds=float(args.cooldown_seconds),
+        simulate=bool(args.simulate_execution),
     )
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True))
@@ -708,7 +716,6 @@ def _evaluate(args: argparse.Namespace, settings) -> int:
     gate = 1.0 / (1.0 + float(payload["payout_rate"]))
     print(f"package            {payload['artifact']} ({payload['version']})")
     print(f"payout             {payload['payout_rate']:.2f} (gate {gate:.4f})")
-    print(f"dead_band          {payload['dead_band']}")
     print(f"filter_threshold   {payload['filter_threshold']}")
     print(f"candidates         {overall['directional_candidates']}")
     print(f"filter_passed      {overall['filter_passed']}")
@@ -717,6 +724,26 @@ def _evaluate(args: argparse.Namespace, settings) -> int:
         value = overall.get(name)
         print(f"{name:<18} {'n/a' if value is None else value}")
     print(f"sessions           {', '.join(payload['sessions']) or 'none'}")
+    placement = payload.get("placement")
+    if placement:
+        ci = placement.get("placed_ci95")
+        print("placement")
+        print(f"  passed           {placement['passed']}")
+        print(f"  distinct_ts      {placement['distinct_timestamps']}")
+        print(f"  placed           {placement['placed']} ({placement['placed_per_hour']}/h)")
+        print(f"  skipped_open     {placement['skipped_open']}")
+        print(f"  skipped_cooldown {placement['skipped_cooldown']}")
+        rate = placement.get("placed_win_rate")
+        print(f"  placed_win_rate  {'n/a' if rate is None else f'{rate * 100:.2f}%'}")
+        if ci:
+            print(f"  placed_ci95      [{ci[0] * 100:.2f}%, {ci[1] * 100:.2f}%]")
+        print(f"  placed_ev        {placement.get('placed_expected_value')}")
+        print(f"  placed_pnl_$1    {placement.get('placed_pnl_stake1')}")
+        for day, row in (placement.get("by_day") or {}).items():
+            print(
+                f"  {day} placed={row['placed']} wins={row['wins']} "
+                f"win_rate={row['win_rate']} pnl_$1={row['pnl_stake1']}"
+            )
     print(
         "note               dataset evaluation, not a live result; "
         "payout is fixed at the configured rate"
@@ -777,8 +804,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     dataset.add_argument(
         "--max-tick-delay",
         type=float,
-        default=2.0,
-        help="event_driven: maximum label tick delay",
+        default=None,
+        help="event_driven: maximum label tick delay (default: bar size + 0.5 for bars, 2.0 for ticks)",
     )
 
     train = sub.add_parser("train", help="Train a cycle package")
@@ -807,6 +834,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     evaluate.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
     evaluate.add_argument("--settings", default="settings.json")
     evaluate.add_argument("--json", action="store_true")
+    evaluate.add_argument(
+        "--simulate-execution",
+        action="store_true",
+        help="apply one-open 60s and cooldown rules to passed candidates",
+    )
+    evaluate.add_argument("--cooldown-seconds", type=float, default=120.0)
 
     promote = sub.add_parser(
         "promote", help="Write a manifest for an existing package at a new scope"

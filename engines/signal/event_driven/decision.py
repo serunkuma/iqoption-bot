@@ -513,30 +513,8 @@ class WeightedDecisionEngine:
         direction: int,
     ) -> Optional[str]:
         """Rules that apply to both manual and trained decisions."""
-        settings = self.settings
-        control = event.features.get("control_z_1h")
-        if control is not None:
-            if (
-                abs(control) >= settings.leader_z
-                and direction * control < 0
-            ):
-                return "against_hour_leader"
-
-        outside = float(event.features["outside_value_3_atr"])
-        if reading == "rotation" and outside != 0.0:
-            if outside > 0:
-                rate = event.features.get("edge_hold_above_1h")
-                visits = int(event.features["edge_visits_above_1h"])
-            else:
-                rate = event.features.get("edge_hold_below_1h")
-                visits = int(event.features["edge_visits_below_1h"])
-            if (
-                rate is not None
-                and visits >= settings.min_edge_visits
-                and rate < settings.min_edge_hold
-            ):
-                return "edge_not_holding"
-
+        # The one-hour control and edge rules were removed with the hour
+        # feature block; only location rules remain.
         return None
 
     def reading_for_direction(self, event: EventSnapshot, direction: int) -> str:
@@ -602,19 +580,6 @@ class WeightedDecisionEngine:
                 against = max(0.0, -float(control) * direction)
                 evidence["spell"] = _ratio(against, caps.leader) * _ratio(
                     abs(float(spell)), caps.spell
-                )
-
-        if reading == "rotation" and outside != 0.0:
-            above = outside > 0
-            rate = features.get(
-                "edge_hold_above_1h" if above else "edge_hold_below_1h"
-            )
-            visits = float(
-                features["edge_visits_above_1h" if above else "edge_visits_below_1h"]
-            )
-            if rate is not None:
-                evidence["edge_hold"] = float(rate) * _ratio(
-                    visits, caps.edge_visits
                 )
 
         return evidence

@@ -1,15 +1,23 @@
 """Offline training for the event two-model package.
 
-Model 1 is a directional classifier. Model 2 is a regime filter trained only on
-out-of-fold Model 1 predictions and graded against the 60-second contract
-outcome. The output is one package:
+Both models are trained on the rule-chosen direction of each candidate reading
+(``candidate_direction``):
 
-    data/signal_models/{asset}/{version}/
+* Model 1 (directional) predicts the probability that the rule side wins the
+  60-second contract.
+* Model 2 (filter) predicts a calibrated win probability from the candidate
+  evidence, market state, and Model 1's probability.
+
+Admission is by calibrated probability against an EV threshold derived from the
+payout. There is no manual weighted-score gate, no dead band, and no disabled
+regime: the one-hour context block was removed together with those gates.
+
+The output is one package::
+
+    {output_root}/{asset}/{version}/
         metadata.json
         directional_60s.joblib
         filter.joblib
-
-Nothing here touches the runtime. Serving the package is a separate contract.
 """
 
 from __future__ import annotations
@@ -19,11 +27,10 @@ import math
 import os
 import shutil
 import tempfile
-import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from statistics import mean, median
+from statistics import median
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .contract import (
@@ -48,28 +55,9 @@ from .location_features import (
     direction_location_values,
     filter_location_values,
 )
-from .regimes import (
-    ACTIVITY_BUCKETS,
-    ACTIVITY_FEATURE,
-    REGIME_SCHEMA_VERSION,
-    WEEKEND_PREFIX,
-    activity_thresholds,
-    is_weekend,
-    regime_key,
-)
 from .trade_classification import candidate_direction
 
 TIE_RULES: Tuple[str, ...] = ("loss", "push", "win")
-DEFAULT_DEAD_BAND_GRID: Tuple[float, ...] = (0.0, 0.02, 0.05, 0.08)
-DEFAULT_FILTER_GRID: Tuple[float, ...] = (0.0, 0.50, 0.55, 0.60, 0.65)
-LOCATION_PENALTIES: Tuple[float, ...] = (0.0, 0.05, 0.10, 0.15, 0.20)
-LOCATION_BOOSTS: Tuple[float, ...] = (0.0, 0.05, 0.10)
-DEFAULT_LOCATION_POLICY: Dict[str, float] = {
-    "continuation_penalty": 0.0,
-    "rotation_boost": 0.0,
-    "extension_min": 0.10,
-    "rotation_max": 0.25,
-}
 MIN_META_SAMPLES = 10
 TICK_WINDOW_FEATURES = (
     "velocity_5s",
@@ -83,7 +71,7 @@ TICK_WINDOW_FEATURES = (
     "tick_burstiness_5s_30s",
     "realized_vol_ratio_5s_30s",
 )
-MODEL1_FEATURE_COLUMNS = ("m1_side", "m1_up_score", "m1_margin")
+MODEL1_FEATURE_COLUMNS = ("m1_side", "m1_win_probability", "m1_margin")
 
 
 @dataclass(frozen=True)
@@ -97,6 +85,17 @@ class PackageTrainingResult:
     dead_band: float
     filter_threshold: float
     metrics: Mapping[str, object]
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    event_index: int
+    reading: str
+    side: int
+    timestamp: float
+    asset: str
+    win: bool
+    is_tie: bool
 
 
 @dataclass(frozen=True)
@@ -127,14 +126,12 @@ def train_two_model_package(
     min_samples: int = 100,
     allow_small_dataset: bool = False,
     min_filter_coverage: float = 0.05,
-    regime_min_samples: int = 200,
-    regime_weekend: bool = True,
     outer_test_starts: Sequence[float] = (0.60, 0.80),
     random_state: int = 42,
     payout_rate: float = 0.86,
     purge_seconds: Optional[float] = None,
 ) -> PackageTrainingResult:
-    """Train one pooled directional + filter package for the given assets."""
+    """Train one directional + calibrated filter package for the given assets."""
     if not assets:
         raise ValueError("At least one asset is required")
     if len(set(assets)) != len(assets):
@@ -148,8 +145,6 @@ def train_two_model_package(
         raise ValueError(f"tie_rule must be one of {TIE_RULES}")
     if not 0.0 < min_filter_coverage <= 1.0:
         raise ValueError("min_filter_coverage must be in (0, 1]")
-    if regime_min_samples < 4:
-        raise ValueError("regime_min_samples must be at least 4")
     starts = tuple(float(value) for value in outer_test_starts)
     if not starts or any(not 0.0 < value < 1.0 for value in starts):
         raise ValueError("outer_test_starts must be fractions in (0, 1)")
@@ -188,6 +183,7 @@ def train_two_model_package(
             HistGradientBoostingClassifier,
             RandomForestClassifier,
         )
+        from sklearn.isotonic import IsotonicRegression
         from sklearn.metrics import balanced_accuracy_score, roc_auc_score
     except ImportError as exc:
         raise RuntimeError(
@@ -196,26 +192,34 @@ def train_two_model_package(
 
     import numpy as np
 
-    timestamps = np.asarray(
-        [float(row["timestamp"]) for row in usable], dtype=float
-    )
     deltas = np.asarray(
-        [float(row["delta_pips_by_expiry"][str(EVENT_EXPIRY_SECONDS)]) for row in usable],
+        [
+            float(row["delta_pips_by_expiry"][str(EVENT_EXPIRY_SECONDS)])
+            for row in usable
+        ],
         dtype=float,
     )
-    y_direction = np.asarray(
-        [1 if delta > 0 else 0 if delta < 0 else -1 for delta in deltas],
-        dtype=int,
+    candidates = _build_candidates(usable, deltas, tie_rule)
+    if len(candidates) < minimum:
+        raise ValueError(
+            f"Insufficient candidates for {assets}: {len(candidates)} < {minimum}"
+        )
+    timestamps = np.asarray([c.timestamp for c in candidates], dtype=float)
+    y_win = np.asarray(
+        [1 if (c.win and not c.is_tie) else 0 for c in candidates], dtype=int
     )
-    direction_medians_all = _direction_medians(
-        usable,
-        [index for index in range(len(usable)) if y_direction[index] != -1],
-        np,
-    )
+    non_tie = [index for index, c in enumerate(candidates) if not c.is_tie]
+    if len(non_tie) < minimum or len(set(int(y_win[i]) for i in non_tie)) < 2:
+        raise ValueError("Directional training needs both outcomes on non-tie rows")
     purge_seconds = (
-        max(300.0, float(EVENT_EXPIRY_SECONDS) + max(
-            float(row.get("max_tick_delay_seconds", 0.0) or 0.0) for row in usable
-        ))
+        max(
+            300.0,
+            float(EVENT_EXPIRY_SECONDS)
+            + max(
+                float(row.get("max_tick_delay_seconds", 0.0) or 0.0)
+                for row in usable
+            ),
+        )
         if purge_seconds is None
         else float(purge_seconds)
     )
@@ -240,28 +244,27 @@ def train_two_model_package(
             n_jobs=-1,
         )
 
-    folds = _fold_bounds(len(usable), starts)
+    folds = _fold_bounds(len(candidates), starts)
     fold_metrics: List[Dict[str, object]] = []
-    pooled_rows: List[Dict[str, object]] = []
-    chosen_bands: List[float] = []
-    chosen_thresholds: List[float] = []
-    chosen_policies: List[Dict[str, float]] = []
     evaluation_rows: List[_MetaRow] = []
-    evaluation_scores: List[float] = []
+    evaluation_raw_scores: List[float] = []
 
     for test_start, test_end in folds:
-        test_first_ts = timestamps[test_start]
+        test_first_ts = float(timestamps[test_start])
         train_indices = [
             index
-            for index in range(test_start)
-            if timestamps[index] + purge_seconds <= test_first_ts
+            for index in non_tie
+            if index < test_start
+            and float(timestamps[index]) + purge_seconds <= test_first_ts
         ]
-        train_non_tie = [index for index in train_indices if y_direction[index] != -1]
-        if len(train_non_tie) < minimum or len(set(y_direction[train_non_tie])) < 2:
+        if len(train_indices) < minimum or len(
+            set(int(y_win[i]) for i in train_indices)
+        ) < 2:
             continue
-        oof = _oof_probabilities(
+        train_oof = _oof_probabilities(
             usable,
-            y_direction,
+            candidates,
+            y_win,
             timestamps,
             train_indices,
             purge_seconds,
@@ -269,177 +272,74 @@ def train_two_model_package(
             asset_columns,
             np,
         )
-        if len(oof) < MIN_META_SAMPLES // 2:
+        meta_train = _build_meta_rows(train_oof, candidates, usable)
+        if len(meta_train) < MIN_META_SAMPLES // 2:
             continue
-        meta_all = _build_meta_rows(
-            oof,
-            usable,
-            deltas,
-            tie_rule=tie_rule,
-        )
-        if len(meta_all) < MIN_META_SAMPLES // 2:
-            continue
-
         direction_model = new_directional()
         train_matrix, train_medians = _direction_matrix(
-            usable, train_non_tie, asset_columns, np
+            usable, candidates, train_indices, asset_columns, np
         )
-        direction_model.fit(
-            train_matrix, y_direction[train_non_tie]
-        )
-        test_indices = list(range(test_start, test_end))
+        direction_model.fit(train_matrix, y_win[train_indices])
+        test_indices = [
+            index
+            for index in range(test_start, test_end)
+            if not candidates[index].is_tie
+        ]
         if not test_indices:
             continue
         test_matrix = _direction_matrix_with_medians(
-            usable, test_indices, train_medians, asset_columns, np
+            usable, candidates, test_indices, train_medians, asset_columns, np
         )
-        up_scores = direction_model.predict_proba(test_matrix)[:, 1]
-
-        dead_band, filter_threshold, location_policy = _select_thresholds(
-            meta_all,
-            min_coverage=min_filter_coverage,
-            allow_small=allow_small_dataset,
-            new_filter=new_filter,
-            asset_columns=asset_columns,
-            np=np,
-            payout_rate=payout_rate,
-        )
-        chosen_bands.append(dead_band)
-        chosen_thresholds.append(filter_threshold)
-        chosen_policies.append(location_policy)
-        filter_model, preprocessor = _fit_filter(
-            meta_all, new_filter, asset_columns, np
-        )
-
-        # Evaluate the frozen fold models on the untouched test block.
-        test_meta = _meta_for_test(
-            test_indices,
-            up_scores,
+        test_prob = direction_model.predict_proba(test_matrix)[:, 1]
+        test_meta = _build_meta_rows(
+            dict(zip(test_indices, (float(v) for v in test_prob))),
+            candidates,
             usable,
-            deltas,
-            tie_rule,
         )
-        test_filter_scores = _score_meta_rows(
-            filter_model, preprocessor, test_meta, np
+        filter_model, preprocessor = _fit_filter(
+            meta_train, new_filter, asset_columns, np
         )
+        raw_scores = _score_meta_rows(filter_model, preprocessor, test_meta, np)
         evaluation_rows.extend(test_meta)
-        evaluation_scores.extend(float(score) for score in test_filter_scores)
-        test_adjusted_scores = [
-            float(score)
-            + _location_adjustment(
-                row,
-                location_policy["continuation_penalty"],
-                location_policy["rotation_boost"],
-            )
-            for row, score in zip(test_meta, test_filter_scores)
-        ]
+        evaluation_raw_scores.extend(float(value) for value in raw_scores)
         fold_metrics.append(
-            _evaluate(
-                test_meta,
-                test_adjusted_scores,
-                dead_band=dead_band,
-                threshold=filter_threshold,
-            )
+            {
+                "test_rows": len(test_meta),
+                "wins": sum(1 for row in test_meta if row.win),
+                "raw_score_mean": float(np.mean(raw_scores)) if raw_scores else None,
+            }
         )
-        for meta_row, filter_score in zip(test_meta, test_adjusted_scores):
-            pooled_rows.append(
-                {
-                    "timestamp": meta_row.timestamp,
-                    "asset": meta_row.asset,
-                    "side": meta_row.side,
-                    "margin": meta_row.margin,
-                    "filter_score": float(filter_score),
-                    "win": meta_row.win,
-                }
-            )
 
-    training_end = max(1, int(len(usable) * 0.60))
-    training_activity_values = [
-        float(row["features"].get(ACTIVITY_FEATURE))
-        for row in usable[:training_end]
-        if ACTIVITY_FEATURE in row["features"]
+    training_slice = non_tie[: max(4, int(len(usable) * 0.60))]
+    activity_values = [
+        float(usable[candidates[i].event_index]["features"].get("atr_7_pct_price"))
+        for i in training_slice
+        if "atr_7_pct_price"
+        in usable[candidates[i].event_index]["features"]
     ]
-    activity_cutoffs = activity_thresholds(training_activity_values)
-    weekend_enabled = False
-    if regime_weekend and activity_cutoffs is not None:
-        weekend_rows = sum(
-            1 for row in usable[:training_end] if is_weekend(row["timestamp"])
-        )
-        weekday_rows = training_end - weekend_rows
-        weekend_enabled = (
-            weekend_rows >= regime_min_samples
-            and weekday_rows >= regime_min_samples
-        )
-    regime_profiles = _build_regime_profiles(
-        evaluation_rows,
-        evaluation_scores,
-        thresholds=activity_cutoffs,
-        weekend_enabled=weekend_enabled,
-        min_samples=regime_min_samples,
-        min_coverage=min_filter_coverage,
-        allow_small=allow_small_dataset,
-        payout_rate=payout_rate,
-    )
+    _ = activity_values  # retained for diagnostics only; no regime policy
 
-    dead_band = _conservative_snap(chosen_bands, DEFAULT_DEAD_BAND_GRID, 0.0)
-    location_policy = _median_location_policy(chosen_policies)
-    if evaluation_rows:
-        adjusted_evaluation = [
-            float(score)
-            + _location_adjustment(
-                row,
-                location_policy["continuation_penalty"],
-                location_policy["rotation_boost"],
-            )
-            for row, score in zip(evaluation_rows, evaluation_scores)
-        ]
-        filter_threshold = _select_global_threshold(
-            evaluation_rows,
-            adjusted_evaluation,
-            dead_band=dead_band,
-            min_coverage=min_filter_coverage,
-            allow_small=allow_small_dataset,
-            payout_rate=payout_rate,
-        )
-    else:
-        filter_threshold = _conservative_snap(
-            chosen_thresholds, DEFAULT_FILTER_GRID, 0.5
-        )
-
-    # Final models: directional on all labelled rows, filter on full-history OOF.
-    final_direction_indices = [
-        index for index in range(len(usable)) if y_direction[index] != -1
-    ]
-    if len(final_direction_indices) < minimum or len(
-        set(y_direction[final_direction_indices])
-    ) < 2:
-        raise ValueError(
-            "Directional training needs at least two classes and enough rows"
-        )
+    # Final models: directional on every non-tie candidate, filter on full OOF.
+    final_medians = _direction_medians(usable, candidates, non_tie, np)
     final_direction = new_directional()
     final_direction.fit(
         _direction_matrix_with_medians(
-            usable,
-            final_direction_indices,
-            direction_medians_all,
-            asset_columns,
-            np,
+            usable, candidates, non_tie, final_medians, asset_columns, np
         ),
-        y_direction[final_direction_indices],
+        y_win[non_tie],
     )
     full_oof = _oof_probabilities(
         usable,
-        y_direction,
+        candidates,
+        y_win,
         timestamps,
-        list(range(len(usable))),
+        non_tie,
         purge_seconds,
         new_directional,
         asset_columns,
         np,
     )
-    final_meta = _build_meta_rows(
-        full_oof, usable, deltas, tie_rule=tie_rule
-    )
+    final_meta = _build_meta_rows(full_oof, candidates, usable)
     if len(final_meta) < MIN_META_SAMPLES // 2:
         raise ValueError(
             f"Insufficient meta-labelled rows for {assets}: {len(final_meta)}"
@@ -447,25 +347,52 @@ def train_two_model_package(
     final_filter, preprocessor = _fit_filter(
         final_meta, new_filter, asset_columns, np
     )
-
-    pooled = _aggregate_pooled(
-        pooled_rows,
-        dead_band=dead_band,
-        threshold=filter_threshold,
+    oof_meta, oof_raw_scores = _oof_filter_scores(
+        final_meta, new_filter, asset_columns, np
+    )
+    if oof_meta and len(set(1 if r.win else 0 for r in oof_meta)) >= 2:
+        calibration = _fit_calibration(
+            oof_raw_scores,
+            [1 if row.win else 0 for row in oof_meta],
+            IsotonicRegression,
+            np,
+        )
+        calibrated_for_threshold = _calibrate(oof_raw_scores, calibration, np)
+        threshold_rows = oof_meta
+    elif evaluation_rows and len(set(1 if r.win else 0 for r in evaluation_rows)) >= 2:
+        calibration = _fit_calibration(
+            evaluation_raw_scores,
+            [1 if row.win else 0 for row in evaluation_rows],
+            IsotonicRegression,
+            np,
+        )
+        calibrated_for_threshold = _calibrate(evaluation_raw_scores, calibration, np)
+        threshold_rows = evaluation_rows
+    else:
+        calibration = {"x": [0.0, 1.0], "y": [0.0, 1.0]}
+        calibrated_for_threshold = [0.5 for _ in final_meta]
+        threshold_rows = final_meta
+    filter_threshold, pooled = _select_threshold(
+        threshold_rows,
+        calibrated_for_threshold,
+        payout_rate=float(payout_rate),
+        min_coverage=float(min_filter_coverage),
+        allow_small=allow_small_dataset,
         roc_auc_score=roc_auc_score,
+        np=np,
     )
 
     directional_metrics = _directional_metrics(
-        full_oof, y_direction, balanced_accuracy_score, roc_auc_score
+        full_oof, y_win, balanced_accuracy_score, roc_auc_score
     )
     directional_metrics["by_asset"] = {
         asset: _directional_metrics(
             {
                 index: probability
                 for index, probability in full_oof.items()
-                if str(usable[index]["asset"]) == asset
+                if str(candidates[index].asset) == asset
             },
-            y_direction,
+            y_win,
             balanced_accuracy_score,
             roc_auc_score,
         )
@@ -504,10 +431,10 @@ def train_two_model_package(
         "version": version,
         "pip_sizes": pip_sizes,
         "fixed_expiry_seconds": EVENT_EXPIRY_SECONDS,
-        "target": "two_reading_filter_with_location_geometry",
+        "target": "rule_direction_win_probability",
         "label_rule": {
-            "directional": "sign_of_60s_price_delta_from_entry; exact_ties_excluded_from_fit",
-            "filter": "rotation_and_continuation_candidates_win_the_60s_contract",
+            "directional": "win_of_candidate_direction_over_60s; exact_ties_excluded_from_fit",
+            "filter": "candidate_direction_wins_the_60s_contract",
             "tie_rule": tie_rule,
             "entry_delay_seconds": entry_delay_seconds,
             "settlement_source": "replay_proxy_entry_price_plus_measured_delay",
@@ -517,11 +444,10 @@ def train_two_model_package(
         },
         "directional": {
             "estimator": "HistGradientBoostingClassifier",
-            "direction_rule": "argmax_class_scores",
-            "dead_band": dead_band,
+            "direction_rule": "candidate_direction(reading,event_direction,price,poc_3)",
             "derived_features": list(DIRECTION_LOCATION_FEATURES),
             "preprocessor": {
-                "medians": direction_medians_all,
+                "medians": final_medians,
                 "feature_columns": _direction_columns(asset_columns),
                 "missing_policy": "median_with_availability_indicator",
                 "asset_columns": list(asset_columns),
@@ -531,28 +457,27 @@ def train_two_model_package(
         },
         "filter": {
             "estimator": "RandomForestClassifier",
-            "threshold": filter_threshold,
-            "threshold_selection": "expected_value_with_coverage_floor",
+            "threshold": float(filter_threshold),
+            "threshold_selection": "calibrated_ev_with_coverage_floor",
             "payout_rate": float(payout_rate),
             "min_filter_coverage": float(min_filter_coverage),
-            "location_policy": location_policy,
+            "calibration": calibration,
             "preprocessor": preprocessor,
             "metrics": pooled,
         },
-        "regime_profiles": regime_profiles,
         "validation": {
             "purge_seconds": purge_seconds,
             "outer_test_starts": list(starts),
             "folds": fold_metrics,
             "pooled": pooled,
-            "regime_summary": regime_profiles.get("summary", {}),
         },
         "training_samples": {
             "dataset_rows": total_rows,
             "usable_rows": len(usable),
-            "directional_fit": len(final_direction_indices),
+            "candidates": len(candidates),
+            "directional_fit": len(non_tie),
             "meta_labelled": len(final_meta),
-            "excluded_exact_ties": int((y_direction == -1).sum()),
+            "excluded_exact_ties": int(sum(1 for c in candidates if c.is_tie)),
         },
         "sessions": sessions,
         "session_count": len(sessions),
@@ -566,7 +491,6 @@ def train_two_model_package(
 
     base_temp = output_root / ".package-build"
     base_temp.mkdir(parents=True, exist_ok=True)
-
     with tempfile.TemporaryDirectory(prefix=f".{version}.", dir=base_temp) as temp_dir:
         template = Path(temp_dir) / "template"
         template.mkdir()
@@ -599,10 +523,10 @@ def train_two_model_package(
         version=version,
         artifact_path=artifact_paths[0],
         artifact_paths=tuple(artifact_paths),
-        directional_samples=len(final_direction_indices),
+        directional_samples=len(non_tie),
         meta_samples=len(final_meta),
-        dead_band=dead_band,
-        filter_threshold=filter_threshold,
+        dead_band=0.0,
+        filter_threshold=float(filter_threshold),
         metrics={"directional": directional_metrics, "filter": pooled},
     )
 
@@ -638,22 +562,44 @@ def _fold_bounds(count: int, starts: Sequence[float]) -> List[Tuple[int, int]]:
     return bounds
 
 
-def _snap_to_grid(
-    values: Sequence[float], grid: Sequence[float], fallback: float
-) -> float:
-    if not values:
-        return float(fallback)
-    center = float(median(values))
-    return float(min(grid, key=lambda candidate: abs(candidate - center)))
+def _build_candidates(
+    rows: Sequence[Mapping[str, object]],
+    deltas,
+    tie_rule: str,
+) -> List[_Candidate]:
+    candidates: List[_Candidate] = []
+    for index, row in enumerate(rows):
+        delta = float(deltas[index])
+        price = float(row["event_price"])
+        levels = row["levels"]
+        event_id = int(row["event_id"])
+        event_direction = int(row["event_direction"])
+        trigger_level = str(row["trigger_level"])
+        poc_3 = float(levels["poc_3"])
+        for reading in READINGS_BY_EVENT.get(event_id, ()):
+            side = candidate_direction(reading, event_direction, price, poc_3)
+            if side == 0:
+                continue
+            win = _contract_win(delta, side, tie_rule)
+            candidates.append(
+                _Candidate(
+                    event_index=index,
+                    reading=reading,
+                    side=int(side),
+                    timestamp=float(row["timestamp"]),
+                    asset=str(row["asset"]),
+                    win=bool(win),
+                    is_tie=(delta == 0.0),
+                )
+            )
+    candidates.sort(key=lambda item: (item.timestamp, item.event_index, item.reading))
+    return candidates
 
 
-def _conservative_snap(
-    values: Sequence[float], grid: Sequence[float], fallback: float
-) -> float:
-    if not values:
-        return float(fallback)
-    target = float(min(values))
-    return float(min(grid, key=lambda candidate: abs(candidate - target)))
+def _contract_win(delta: float, side: int, tie_rule: str) -> bool:
+    if delta == 0:
+        return tie_rule == "win"
+    return (side > 0 and delta > 0) or (side < 0 and delta < 0)
 
 
 def _direction_columns(asset_columns: Sequence[str]) -> List[str]:
@@ -665,7 +611,9 @@ def _direction_columns(asset_columns: Sequence[str]) -> List[str]:
     )
 
 
-def _direction_location_values(row: Mapping[str, object]) -> Dict[str, float]:
+def _candidate_location_values(
+    row: Mapping[str, object], candidate: _Candidate
+) -> Dict[str, float]:
     return direction_location_values(
         features=row["features"],
         levels=row["levels"],
@@ -674,79 +622,99 @@ def _direction_location_values(row: Mapping[str, object]) -> Dict[str, float]:
         event_direction=int(row["event_direction"]),
         trigger_level=str(row["trigger_level"]),
         timestamp=float(row["timestamp"]),
+        reading=candidate.reading,
+        side=int(candidate.side),
     )
 
 
-def _direction_medians(rows, indices: Sequence[int], np) -> Dict[str, float]:
+def _direction_medians(
+    rows: Sequence[Mapping[str, object]],
+    candidates: Sequence[_Candidate],
+    indices: Sequence[int],
+    np,
+) -> Dict[str, float]:
     medians: Dict[str, float] = {}
     for name in FEATURE_NAMES:
         values = [
-            float(rows[index]["features"][name])
-            for index in indices
-            if name in rows[index]["features"]
+            float(rows[candidates[i].event_index]["features"][name])
+            for i in indices
+            if name in rows[candidates[i].event_index]["features"]
         ]
         medians[name] = float(median(values)) if values else 0.0
     for name in DIRECTION_LOCATION_FEATURES:
         values = [
-            float(_direction_location_values(rows[index])[name])
-            for index in indices
+            float(
+                _candidate_location_values(
+                    rows[candidates[i].event_index], candidates[i]
+                )[name]
+            )
+            for i in indices
         ]
         medians[name] = float(median(values)) if values else 0.0
     return medians
 
 
 def _direction_matrix_with_medians(
-    rows, indices: Sequence[int], medians, asset_columns: Sequence[str], np
+    rows: Sequence[Mapping[str, object]],
+    candidates: Sequence[_Candidate],
+    indices: Sequence[int],
+    medians: Mapping[str, float],
+    asset_columns: Sequence[str],
+    np,
 ):
     matrix = []
     for index in indices:
-        row = rows[index]
+        candidate = candidates[index]
+        row = rows[candidate.event_index]
         features = row["features"]
-        location = _direction_location_values(row)
+        location = _candidate_location_values(row, candidate)
         vector = []
         for name in FEATURE_NAMES:
             if name in features:
                 vector.append(float(features[name]))
             else:
-                vector.append(float(medians[name]))
+                vector.append(float(medians.get(name, 0.0)))
         for name in DIRECTION_LOCATION_FEATURES:
-            vector.append(float(location[name]))
-        vector.extend(
-            1.0 if name in features else 0.0 for name in FEATURE_NAMES
-        )
+            vector.append(float(location.get(name, medians.get(name, 0.0))))
+        vector.extend(1.0 if name in features else 0.0 for name in FEATURE_NAMES)
         asset = str(row["asset"])
-        vector.extend(
-            1.0 if asset == column else 0.0 for column in asset_columns
-        )
+        vector.extend(1.0 if asset == column else 0.0 for column in asset_columns)
         matrix.append(vector)
     return np.asarray(matrix, dtype=float)
 
 
-def _direction_matrix(rows, indices: Sequence[int], asset_columns, np):
-    medians = _direction_medians(rows, indices, np)
+def _direction_matrix(
+    rows: Sequence[Mapping[str, object]],
+    candidates: Sequence[_Candidate],
+    indices: Sequence[int],
+    asset_columns: Sequence[str],
+    np,
+):
+    medians = _direction_medians(rows, candidates, indices, np)
     return (
         _direction_matrix_with_medians(
-            rows, indices, medians, asset_columns, np
+            rows, candidates, indices, medians, asset_columns, np
         ),
         medians,
     )
 
 
 def _oof_probabilities(
-    rows,
-    y,
+    rows: Sequence[Mapping[str, object]],
+    candidates: Sequence[_Candidate],
+    y: Sequence[int],
     timestamps,
     indices: Sequence[int],
     purge_seconds: float,
     new_model,
-    asset_columns,
+    asset_columns: Sequence[str],
     np,
 ) -> Dict[int, float]:
-    block = [index for index in indices]
+    block = sorted(int(i) for i in indices)
     if len(block) < 4:
         return {}
     result: Dict[int, float] = {}
-    splits = (0.40, 0.60, 0.80)
+    splits = (0.50, 0.80)
     for position, fraction in enumerate(splits):
         val_start = int(len(block) * fraction)
         val_end = (
@@ -757,24 +725,24 @@ def _oof_probabilities(
         val_indices = block[val_start:val_end]
         if not val_indices:
             continue
-        val_first_ts = timestamps[val_indices[0]]
+        val_first_ts = float(timestamps[val_indices[0]])
         fit_indices = [
             index
             for index in block[:val_start]
-            if y[index] != -1 and timestamps[index] + purge_seconds <= val_first_ts
+            if not candidates[index].is_tie
+            and float(timestamps[index]) + purge_seconds <= val_first_ts
         ]
-        if len(fit_indices) < 4:
-            continue
-        classes = set(int(value) for value in y[fit_indices])
-        if len(classes) < 2:
+        if len(fit_indices) < 4 or len(
+            set(int(y[i]) for i in fit_indices)
+        ) < 2:
             continue
         model = new_model()
         X_fit, medians = _direction_matrix(
-            rows, fit_indices, asset_columns, np
+            rows, candidates, fit_indices, asset_columns, np
         )
-        model.fit(X_fit, y[fit_indices])
+        model.fit(X_fit, [int(y[i]) for i in fit_indices])
         X_val = _direction_matrix_with_medians(
-            rows, val_indices, medians, asset_columns, np
+            rows, candidates, val_indices, medians, asset_columns, np
         )
         probabilities = model.predict_proba(X_val)[:, 1]
         for index, probability in zip(val_indices, probabilities):
@@ -784,128 +752,57 @@ def _oof_probabilities(
 
 def _build_meta_rows(
     oof: Mapping[int, float],
+    candidates: Sequence[_Candidate],
     rows: Sequence[Mapping[str, object]],
-    deltas,
-    *,
-    tie_rule: str,
 ) -> List[_MetaRow]:
     meta: List[_MetaRow] = []
-    for index, up_score in sorted(
-        oof.items(), key=lambda item: float(rows[item[0]]["timestamp"])
+    for index, probability in sorted(
+        oof.items(), key=lambda item: (candidates[item[0]].timestamp, item[0])
     ):
-        row = rows[index]
-        delta = float(deltas[index])
-        price = float(row["event_price"])
-        levels = row["levels"]
+        candidate = candidates[index]
+        if candidate.is_tie:
+            continue
+        row = rows[candidate.event_index]
         event_id = int(row["event_id"])
         event_direction = int(row["event_direction"])
         trigger_level = str(row["trigger_level"])
-        poc_3 = float(levels["poc_3"])
-        for reading in READINGS_BY_EVENT.get(event_id, ()):
-            side = candidate_direction(reading, event_direction, price, poc_3)
-            if side == 0:
-                continue
-            filter_values = dict(row["filter_features"])
-            filter_values.update(
-                filter_location_values(
-                    event_features=row["features"],
-                    levels=levels,
-                    price=price,
-                    event_id=event_id,
-                    event_direction=event_direction,
-                    trigger_level=trigger_level,
-                    reading=reading,
-                    side=side,
-                    timestamp=float(row["timestamp"]),
-                )
-            )
-            meta.append(
-                _MetaRow(
-                    timestamp=float(row["timestamp"]),
-                    asset=str(row["asset"]),
-                    side=side,
-                    up_score=float(up_score),
-                    margin=abs(float(up_score) - 0.5),
-                    filter_values=filter_values,
-                    readiness=str(row["filter_readiness"]),
-                    direction_correct=(delta > 0 and side > 0)
-                    or (delta < 0 and side < 0),
-                    win=_contract_win(delta, side, tie_rule),
-                    reading=reading,
-                    event_id=event_id,
-                    event_direction=event_direction,
-                    trigger_level=trigger_level,
-                    activity_value=float(
-                        row["features"].get(ACTIVITY_FEATURE, float("nan"))
-                    ),
-                )
-            )
-    return meta
-
-
-def _meta_for_test(
-    indices: Sequence[int],
-    up_scores,
-    rows: Sequence[Mapping[str, object]],
-    deltas,
-    tie_rule: str,
-) -> List[_MetaRow]:
-    meta: List[_MetaRow] = []
-    for index, up_score in zip(indices, up_scores):
-        row = rows[index]
-        delta = float(deltas[index])
-        price = float(row["event_price"])
         levels = row["levels"]
-        event_id = int(row["event_id"])
-        event_direction = int(row["event_direction"])
-        trigger_level = str(row["trigger_level"])
-        poc_3 = float(levels["poc_3"])
-        for reading in READINGS_BY_EVENT.get(event_id, ()):
-            side = candidate_direction(reading, event_direction, price, poc_3)
-            if side == 0:
-                continue
-            filter_values = dict(row["filter_features"])
-            filter_values.update(
-                filter_location_values(
-                    event_features=row["features"],
-                    levels=levels,
-                    price=price,
-                    event_id=event_id,
-                    event_direction=event_direction,
-                    trigger_level=trigger_level,
-                    reading=reading,
-                    side=side,
-                    timestamp=float(row["timestamp"]),
-                )
+        price = float(row["event_price"])
+        filter_values = dict(row["filter_features"])
+        filter_values.update(
+            filter_location_values(
+                event_features=row["features"],
+                levels=levels,
+                price=price,
+                event_id=event_id,
+                event_direction=event_direction,
+                trigger_level=trigger_level,
+                reading=candidate.reading,
+                side=int(candidate.side),
+                timestamp=float(row["timestamp"]),
             )
-            meta.append(
-                _MetaRow(
-                    timestamp=float(row["timestamp"]),
-                    asset=str(row["asset"]),
-                    side=side,
-                    up_score=float(up_score),
-                    margin=abs(float(up_score) - 0.5),
-                    filter_values=filter_values,
-                    readiness=str(row["filter_readiness"]),
-                    direction_correct=(delta > 0 and side > 0)
-                    or (delta < 0 and side < 0),
-                    win=_contract_win(delta, side, tie_rule),
-                    reading=reading,
-                    event_id=event_id,
-                    event_direction=event_direction,
-                    trigger_level=trigger_level,
-                    activity_value=float(
-                        row["features"].get(ACTIVITY_FEATURE, float("nan"))
-                    ),
-                )
+        )
+        meta.append(
+            _MetaRow(
+                timestamp=float(row["timestamp"]),
+                asset=str(row["asset"]),
+                side=int(candidate.side),
+                up_score=float(probability),
+                margin=abs(float(probability) - 0.5),
+                filter_values=filter_values,
+                readiness=str(row["filter_readiness"]),
+                direction_correct=bool(candidate.win),
+                win=bool(candidate.win),
+                reading=candidate.reading,
+                event_id=event_id,
+                event_direction=event_direction,
+                trigger_level=trigger_level,
+                activity_value=float(
+                    row["features"].get("atr_7_pct_price", float("nan"))
+                ),
             )
+        )
     return meta
-
-
-def _contract_win(delta: float, side: int, tie_rule: str) -> bool:
-    if delta == 0:
-        return tie_rule == "win"
-    return (side > 0 and delta > 0) or (side < 0 and delta < 0)
 
 
 def _filter_matrix(
@@ -975,6 +872,31 @@ def _fit_filter(rows: Sequence[_MetaRow], new_filter, asset_columns, np):
     }
 
 
+def _oof_filter_scores(rows: Sequence[_MetaRow], new_filter, asset_columns, np):
+    """Time-ordered out-of-fold filter scores for calibration/threshold."""
+
+    if len(rows) < 20:
+        return [], []
+    scored_rows: List[_MetaRow] = []
+    scored: List[float] = []
+    bounds = (0.35, 0.55, 0.75, 1.0)
+    for start_fraction, end_fraction in zip(bounds[:-1], bounds[1:]):
+        fit_end = int(len(rows) * start_fraction)
+        val_start = fit_end
+        val_end = int(len(rows) * end_fraction)
+        if fit_end < 10 or val_end <= val_start:
+            continue
+        fit_rows = rows[:fit_end]
+        val_rows = rows[val_start:val_end]
+        if len(set(1 if r.win else 0 for r in fit_rows)) < 2:
+            continue
+        model, preprocessor = _fit_filter(fit_rows, new_filter, asset_columns, np)
+        scores = _score_meta_rows(model, preprocessor, val_rows, np)
+        scored_rows.extend(val_rows)
+        scored.extend(float(v) for v in scores)
+    return scored_rows, scored
+
+
 def _score_filter(model, preprocessor, rows: Sequence[_MetaRow], np):
     X = _filter_matrix(
         rows,
@@ -989,460 +911,135 @@ def _score_meta_rows(model, preprocessor, rows: Sequence[_MetaRow], np):
     return [float(value) for value in _score_filter(model, preprocessor, rows, np)]
 
 
-def _location_adjustment(
-    row: _MetaRow,
-    continuation_penalty: float,
-    rotation_boost: float,
-) -> float:
-    extension = float(
-        row.filter_values.get("loc_breakout_extension_atr", 0.0) or 0.0
-    )
-    if row.reading == "continuation" and extension > 0.10:
-        return -float(continuation_penalty)
-    if row.reading == "rotation" and 0.10 < extension <= 0.25:
-        return float(rotation_boost)
-    return 0.0
+def _fit_calibration(scores: Sequence[float], wins: Sequence[int], isotonic, np):
+    x = np.asarray([float(v) for v in scores], dtype=float)
+    y = np.asarray([int(v) for v in wins], dtype=int)
+    if len(x) < 4 or len(set(int(v) for v in y)) < 2:
+        return {"x": [0.0, 1.0], "y": [0.0, 1.0]}
+    model = isotonic(out_of_bounds="clip")
+    model.fit(x, y)
+    xs = [float(v) for v in model.X_thresholds_]
+    ys = [float(v) for v in model.y_thresholds_]
+    if len(xs) < 2:
+        return {"x": [0.0, 1.0], "y": [0.0, 1.0]}
+    return {"x": xs, "y": ys}
 
 
-def _median_location_policy(
-    policies: Sequence[Mapping[str, float]],
-) -> Dict[str, float]:
-    if not policies:
-        return dict(DEFAULT_LOCATION_POLICY)
-    return {
-        "continuation_penalty": _snap_to_grid(
-            [float(item.get("continuation_penalty", 0.0)) for item in policies],
-            LOCATION_PENALTIES,
-            0.0,
-        ),
-        "rotation_boost": _snap_to_grid(
-            [float(item.get("rotation_boost", 0.0)) for item in policies],
-            LOCATION_BOOSTS,
-            0.0,
-        ),
-        "extension_min": 0.10,
-        "rotation_max": 0.25,
-    }
+def _calibrate(scores: Sequence[float], calibration: Mapping[str, object], np):
+    x = np.asarray(calibration.get("x") or [0.0, 1.0], dtype=float)
+    y = np.asarray(calibration.get("y") or [0.0, 1.0], dtype=float)
+    values = np.asarray([float(v) for v in scores], dtype=float)
+    if values.size == 0:
+        return values
+    if len(x) == 0 or len(x) != len(y):
+        return values
+    return np.interp(values, x, y)
 
 
-def _select_thresholds(
-    meta: Sequence[_MetaRow],
-    *,
-    min_coverage: float,
-    allow_small: bool,
-    new_filter,
-    asset_columns,
-    np,
-    payout_rate: float = 0.86,
-) -> Tuple[float, float, Dict[str, float]]:
-    fallback = (0.0, 0.5, dict(DEFAULT_LOCATION_POLICY))
-    if len(meta) < 4:
-        return fallback
-    ordered = sorted(meta, key=lambda row: row.timestamp)
-    split = max(1, int(len(ordered) * 0.75))
-    train_rows = ordered[:split]
-    validation_rows = ordered[split:]
-    if not validation_rows or len(train_rows) < 2:
-        return fallback
-    try:
-        model, preprocessor = _fit_filter(
-            train_rows, new_filter, asset_columns, np
-        )
-    except ValueError:
-        return fallback
-    scores = _score_meta_rows(model, preprocessor, validation_rows, np)
-    minimum_trades = 3 if allow_small else 10
-    best: Optional[Tuple[float, ...]] = None
-    for dead_band in DEFAULT_DEAD_BAND_GRID:
-        eligible = [
-            (row, score)
-            for row, score in zip(validation_rows, scores)
-            if row.margin >= dead_band
-        ]
-        if not eligible:
-            continue
-        for penalty in LOCATION_PENALTIES:
-            for boost in LOCATION_BOOSTS:
-                adjusted = [
-                    (
-                        row,
-                        float(score)
-                        + _location_adjustment(row, penalty, boost),
-                    )
-                    for row, score in eligible
-                ]
-                for threshold in DEFAULT_FILTER_GRID:
-                    passed = [
-                        row for row, score in adjusted if score >= threshold
-                    ]
-                    if len(passed) < minimum_trades:
-                        continue
-                    coverage = len(passed) / max(len(validation_rows), 1)
-                    if coverage < min_coverage:
-                        continue
-                    win_rate = mean(1.0 if row.win else 0.0 for row in passed)
-                    expected_value = (
-                        win_rate * payout_rate - (1.0 - win_rate)
-                    )
-                    candidate = (
-                        expected_value,
-                        win_rate,
-                        coverage,
-                        -dead_band,
-                        -threshold,
-                        -penalty,
-                        -boost,
-                    )
-                    if best is None or candidate > best:
-                        best = candidate
-    if best is None:
-        return fallback
-    _, _, _, dead_band, threshold, penalty, boost = best
-    return (
-        float(-dead_band),
-        float(-threshold),
-        {
-            "continuation_penalty": float(-penalty),
-            "rotation_boost": float(-boost),
-            "extension_min": 0.10,
-            "rotation_max": 0.25,
-        },
-    )
-
-
-def _select_global_threshold(
+def _select_threshold(
     rows: Sequence[_MetaRow],
     scores: Sequence[float],
     *,
-    dead_band: float,
+    payout_rate: float,
     min_coverage: float,
     allow_small: bool,
-    payout_rate: float,
-) -> float:
-    if not rows:
-        return 0.5
+    roc_auc_score,
+    np,
+):
+    from statistics import mean
+
     minimum_trades = 3 if allow_small else 10
-    eligible = [
-        (row, score)
-        for row, score in zip(rows, scores)
-        if row.margin >= dead_band
-    ]
-    if not eligible:
-        return 0.5
-    best: Optional[Tuple[float, ...]] = None
-    for threshold in DEFAULT_FILTER_GRID:
-        passed = [row for row, score in eligible if score >= threshold]
-        if len(passed) < minimum_trades:
+    wins = np.asarray([1 if row.win else 0 for row in rows], dtype=float)
+    values = np.asarray([float(v) for v in scores], dtype=float)
+    base_rate = float(wins.mean()) if len(wins) else 0.0
+    threshold = None
+    best_key = None
+    for candidate in [round(0.30 + 0.005 * i, 4) for i in range(101)]:
+        passed = values >= candidate
+        count = int(passed.sum())
+        if count < minimum_trades:
             continue
-        coverage = len(passed) / max(len(rows), 1)
+        coverage = count / max(len(values), 1)
         if coverage < min_coverage:
             continue
-        win_rate = mean(1.0 if row.win else 0.0 for row in passed)
+        win_rate = float(wins[passed].mean()) if count else 0.0
         expected_value = win_rate * payout_rate - (1.0 - win_rate)
-        candidate = (expected_value, win_rate, coverage, -threshold)
-        if best is None or candidate > best:
-            best = candidate
-    if best is None:
-        return 0.5
-    return float(-best[3])
-
-
-def _select_regime_profile(
-    rows: Sequence[_MetaRow],
-    scores: Sequence[float],
-    *,
-    min_coverage: float,
-    allow_small: bool,
-    payout_rate: float,
-    min_samples: int,
-) -> Optional[Dict[str, object]]:
-    if len(rows) < max(4, min_samples) or len(rows) != len(scores):
-        return None
-    minimum_trades = 3 if allow_small else 10
-    best: Optional[Tuple[float, ...]] = None
-    for dead_band in DEFAULT_DEAD_BAND_GRID:
-        eligible = [
-            (row, float(score))
-            for row, score in zip(rows, scores)
-            if row.margin >= dead_band
-        ]
-        if not eligible:
-            continue
-        for penalty in LOCATION_PENALTIES:
-            for boost in LOCATION_BOOSTS:
-                adjusted = [
-                    (
-                        row,
-                        float(score)
-                        + _location_adjustment(row, penalty, boost),
-                    )
-                    for row, score in eligible
-                ]
-                for threshold in DEFAULT_FILTER_GRID:
-                    passed = [
-                        row for row, score in adjusted if score >= threshold
-                    ]
-                    if len(passed) < minimum_trades:
-                        continue
-                    coverage = len(passed) / max(len(rows), 1)
-                    if coverage < min_coverage:
-                        continue
-                    win_rate = mean(1.0 if row.win else 0.0 for row in passed)
-                    expected_value = (
-                        win_rate * payout_rate - (1.0 - win_rate)
-                    )
-                    candidate = (
-                        expected_value,
-                        win_rate,
-                        coverage,
-                        -dead_band,
-                        -threshold,
-                        -penalty,
-                        -boost,
-                    )
-                    if best is None or candidate > best:
-                        best = candidate
-    if best is None:
-        return None
-    expected_value, win_rate, coverage, dead_band, threshold, penalty, boost = best
-    return {
-        "enabled": bool(expected_value > 0.0),
-        "dead_band": float(-dead_band),
-        "filter_threshold": float(-threshold),
-        "location_policy": {
-            "continuation_penalty": float(-penalty),
-            "rotation_boost": float(-boost),
-            "extension_min": 0.10,
-            "rotation_max": 0.25,
-        },
-        "expected_value": float(expected_value),
-        "win_rate": float(win_rate),
-        "coverage": float(coverage),
-        "samples": len(rows),
-    }
-
-
-def _build_regime_profiles(
-    evaluation_rows: Sequence[_MetaRow],
-    evaluation_scores: Sequence[float],
-    *,
-    thresholds: Optional[Tuple[float, float]],
-    weekend_enabled: bool,
-    min_samples: int,
-    min_coverage: float,
-    allow_small: bool,
-    payout_rate: float,
-) -> Dict[str, object]:
-    base: Dict[str, object] = {
-        "schema_version": REGIME_SCHEMA_VERSION,
-        "activity_feature": ACTIVITY_FEATURE,
-        "enabled": False,
-        "weekend_enabled": bool(weekend_enabled),
-        "min_samples": int(min_samples),
-        "min_coverage": float(min_coverage),
-        "payout_rate": float(payout_rate),
-        "profiles": {},
-    }
-    if thresholds is None or not evaluation_rows:
-        base["reason"] = "activity threshold unavailable"
-        return base
-    base["thresholds"] = {
-        "low": float(thresholds[0]),
-        "high": float(thresholds[1]),
-    }
-    keys = list(ACTIVITY_BUCKETS)
-    if weekend_enabled:
-        keys.extend(f"{WEEKEND_PREFIX}{bucket}" for bucket in ACTIVITY_BUCKETS)
-    grouped: Dict[str, List[Tuple[_MetaRow, float]]] = {key: [] for key in keys}
-    for row, score in zip(evaluation_rows, evaluation_scores):
-        key = regime_key(
-            row.timestamp,
-            row.activity_value,
-            thresholds,
-            weekend_enabled=weekend_enabled,
-            available_keys=keys,
+        key = (expected_value, win_rate, coverage)
+        if best_key is None or key > best_key:
+            best_key = key
+            threshold = float(candidate)
+    if threshold is None:
+        target_count = min(
+            len(values),
+            max(minimum_trades, int(math.ceil(min_coverage * len(values)))),
         )
-        if key is not None:
-            grouped[key].append((row, float(score)))
-    profiles: Dict[str, object] = {}
-    summary: Dict[str, object] = {}
-    for key in keys:
-        entries = grouped[key]
-        wins = sum(1 for row, _ in entries if row.win)
-        summary[key] = {
-            "samples": len(entries),
-            "win_rate": (wins / len(entries)) if entries else None,
-        }
-        profile = _select_regime_profile(
-            [row for row, _ in entries],
-            [score for _, score in entries],
-            min_coverage=min_coverage,
-            allow_small=allow_small,
-            payout_rate=payout_rate,
-            min_samples=min_samples,
-        )
-        if profile is not None:
-            profiles[key] = profile
-    base["profiles"] = profiles
-    base["summary"] = summary
-    base["enabled"] = bool(profiles)
-    if not profiles:
-        base["reason"] = "no regime met the sample and coverage floors"
-    return base
-
-
-def _evaluate(
-    rows: Sequence[_MetaRow],
-    scores: Sequence[float],
-    *,
-    dead_band: float,
-    threshold: float,
-) -> Dict[str, object]:
-    candidates = [row for row in rows if row.margin >= dead_band]
-    passed = [
-        row
-        for row, score in zip(rows, scores)
-        if row.margin >= dead_band and score >= threshold
-    ]
-    directional_correct = sum(1 for row in candidates if row.direction_correct)
-    directional_accuracy = (
-        directional_correct / len(candidates) if candidates else None
-    )
-    coverage = len(passed) / max(len(candidates), 1) if candidates else 0.0
-    win_rate = mean([1.0 if row.win else 0.0 for row in passed]) if passed else None
-    base_win_rate = (
-        mean([1.0 if row.win else 0.0 for row in candidates])
-        if candidates
-        else None
-    )
-    return {
-        "test_rows": len(rows),
-        "directional_candidates": len(candidates),
-        "directional_accuracy": directional_accuracy,
-        "filter_passed": len(passed),
-        "filter_coverage": coverage,
-        "filter_win_rate": win_rate,
-        "base_win_rate": base_win_rate,
-        "filter_win_lift": (
-            None
-            if win_rate is None or base_win_rate is None
-            else win_rate - base_win_rate
-        ),
-        "blocked_winners": sum(
-            1
-            for row, score in zip(rows, scores)
-            if row.margin >= dead_band and score < threshold and row.win
-        ),
-        "blocked_losers": sum(
-            1
-            for row, score in zip(rows, scores)
-            if row.margin >= dead_band and score < threshold and not row.win
-        ),
-        "dead_band": dead_band,
-        "filter_threshold": threshold,
-    }
-
-
-def _aggregate_pooled(
-    rows: Sequence[Mapping[str, object]],
-    *,
-    dead_band: float,
-    threshold: float,
-    roc_auc_score,
-) -> Dict[str, object]:
-    overall = _filter_segment(rows, dead_band, threshold, roc_auc_score)
-    by_asset = {}
-    for asset in sorted({str(row.get("asset", "unknown")) for row in rows}):
-        subset = [row for row in rows if str(row.get("asset", "unknown")) == asset]
-        by_asset[asset] = _filter_segment(
-            subset, dead_band, threshold, roc_auc_score
-        )
-    overall["by_asset"] = by_asset
-    return overall
-
-
-def _filter_segment(
-    rows: Sequence[Mapping[str, object]],
-    dead_band: float,
-    threshold: float,
-    roc_auc_score,
-) -> Dict[str, object]:
-    candidates = [row for row in rows if float(row["margin"]) >= dead_band]
-    passed = [
-        row
-        for row in candidates
-        if float(row["filter_score"]) >= threshold
-    ]
-    win_rate = (
-        mean([1.0 if row["win"] else 0.0 for row in passed]) if passed else None
-    )
-    base_win_rate = (
-        mean([1.0 if row["win"] else 0.0 for row in candidates])
-        if candidates
-        else None
-    )
+        if target_count > 0 and len(values):
+            ordered = sorted((float(v) for v in values), reverse=True)
+            threshold = ordered[target_count - 1]
+        else:
+            threshold = 0.5
+    passed = values >= threshold
+    count = int(passed.sum())
+    win_rate = float(wins[passed].mean()) if count else None
     auc = None
-    if candidates:
-        labels = [1 if row["win"] else 0 for row in candidates]
-        scores = [float(row["filter_score"]) for row in candidates]
-        if len(set(labels)) > 1:
-            auc = float(roc_auc_score(labels, scores))
-    return {
-        "candidates": len(candidates),
-        "passed": len(passed),
-        "coverage": len(passed) / max(len(candidates), 1) if candidates else 0.0,
-        "win_rate": win_rate,
-        "base_win_rate": base_win_rate,
+    if len(set(int(v) for v in wins)) > 1:
+        try:
+            auc = float(roc_auc_score(wins, values))
+        except ValueError:
+            auc = None
+    passed_win_rate = win_rate
+    metrics = {
+        "candidates": len(rows),
+        "passed": count,
+        "coverage": (count / len(rows)) if rows else 0.0,
+        "win_rate": passed_win_rate,
+        "base_win_rate": base_rate,
         "win_lift": (
             None
-            if win_rate is None or base_win_rate is None
-            else win_rate - base_win_rate
+            if passed_win_rate is None
+            else passed_win_rate - base_rate
         ),
+        "expected_value": (
+            None
+            if passed_win_rate is None
+            else round(
+                passed_win_rate * payout_rate - (1.0 - passed_win_rate), 6
+            )
+        ),
+        "payout_rate": payout_rate,
         "filter_auc": auc,
-        "blocked_winners": sum(
-            1
-            for row in candidates
-            if float(row["filter_score"]) < threshold and row["win"]
-        ),
-        "blocked_losers": sum(
-            1
-            for row in candidates
-            if float(row["filter_score"]) < threshold and not row["win"]
-        ),
     }
+    return threshold, metrics
 
 
-def _directional_metrics(
-    oof: Mapping[int, float], y, balanced_accuracy_score, roc_auc_score
-) -> Dict[str, object]:
-    labels = []
-    predictions = []
-    scores = []
-    for index, probability in sorted(oof.items()):
-        if int(y[index]) == -1:
-            continue
-        labels.append(int(y[index]))
-        predictions.append(1 if float(probability) >= 0.5 else 0)
-        scores.append(float(probability))
-    if not labels:
-        return {"samples": 0, "accuracy": None, "balanced_accuracy": None, "auc": None}
-    accuracy = sum(
-        1 for actual, predicted in zip(labels, predictions) if actual == predicted
-    ) / len(labels)
-    balanced = (
-        float(balanced_accuracy_score(labels, predictions))
-        if len(set(labels)) > 1
-        else None
-    )
-    auc = (
-        float(roc_auc_score(labels, scores)) if len(set(labels)) > 1 else None
-    )
-    return {
-        "samples": len(labels),
-        "accuracy": accuracy,
-        "balanced_accuracy": balanced,
-        "auc": auc,
-    }
+def _directional_metrics(oof, y, balanced_accuracy_score, roc_auc_score):
+    if not oof:
+        return {"samples": 0}
+    indices = list(oof.keys())
+    scores = [float(oof[i]) for i in indices]
+    labels = [int(y[i]) for i in indices]
+    result: Dict[str, object] = {"samples": len(indices)}
+    try:
+        result["accuracy"] = sum(
+            1 for s, l in zip(scores, labels) if (s >= 0.5) == (l == 1)
+        ) / len(indices)
+    except ZeroDivisionError:
+        result["accuracy"] = None
+    if len(set(labels)) > 1:
+        try:
+            result["auc"] = float(roc_auc_score(labels, scores))
+        except ValueError:
+            result["auc"] = None
+        try:
+            result["balanced_accuracy"] = float(
+                balanced_accuracy_score(labels, [1 if s >= 0.5 else 0 for s in scores])
+            )
+        except ValueError:
+            result["balanced_accuracy"] = None
+    else:
+        result["auc"] = None
+        result["balanced_accuracy"] = None
+    return result
 
 
 def _dump(model, path: Path) -> None:
@@ -1452,32 +1049,13 @@ def _dump(model, path: Path) -> None:
 
 
 def _publish_directory(source: Path, destination: Path) -> None:
-    """Publish a built package directory with a Windows-safe fallback.
-
-    Antivirus or an open handle can make a directory rename fail transiently.
-    Retry the rename, then fall back to a copy if it still fails.
-    """
-    last_error: Optional[Exception] = None
-    for _ in range(6):
-        try:
-            os.replace(source, destination)
-            return
-        except OSError as exc:
-            last_error = exc
-            time.sleep(0.25)
     try:
+        os.replace(source, destination)
+    except OSError:
         shutil.copytree(source, destination)
-    except Exception:
-        if last_error is not None:
-            raise last_error
-        raise
-    shutil.rmtree(source, ignore_errors=True)
 
 
 __all__ = [
-    "DEFAULT_DEAD_BAND_GRID",
-    "DEFAULT_FILTER_GRID",
-    "MIN_META_SAMPLES",
     "PackageTrainingResult",
     "TIE_RULES",
     "train_two_model_package",

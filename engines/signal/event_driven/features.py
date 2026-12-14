@@ -1,8 +1,10 @@
-"""Event value assembly from the C5-C7 auction, the forming candle and the hour.
+"""Event value assembly from the C5-C7 auction and the forming candle.
 
-The data layer owns candles, the 3-candle and 7-candle profiles, the shared
-close features, and the one-hour gauge. This module assembles the versioned
-27-value vector and the levels the detector and decision engine need.
+The data layer owns candles, the 3-candle and 7-candle profiles, and the shared
+close features. This module assembles the versioned 19-value vector and the
+levels the detector and decision engine need. The one-hour context block was
+removed: a 60-second contract does not need an hour of history, and its absence
+during live warm-up suppressed confidence.
 """
 
 from __future__ import annotations
@@ -163,18 +165,6 @@ class EventFeatureBuilder:
             value = context.close_features.get(name)
             if value is not None:
                 features[name] = float(value)
-
-        if hour.control_ready:
-            features["control_z_1h"] = float(hour.control_z)
-            features["spell_minutes"] = float(hour.spell_minutes)
-            features["rotations_1h"] = float(hour.rotations_per_hour)
-            features["efficiency_1h"] = float(hour.efficiency)
-        if hour.edge_hold_above is not None:
-            features["edge_hold_above_1h"] = float(hour.edge_hold_above)
-        if hour.edge_hold_below is not None:
-            features["edge_hold_below_1h"] = float(hour.edge_hold_below)
-        features["edge_visits_above_1h"] = float(hour.edge_visits_above)
-        features["edge_visits_below_1h"] = float(hour.edge_visits_below)
 
         validate_market_feature_values(features)
 

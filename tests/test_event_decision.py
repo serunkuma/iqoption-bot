@@ -42,10 +42,6 @@ def passing_features(**overrides):
         roc_8=-0.40,
         roc_8_vs_3=-0.20,
         range_pos_8=0.0,
-        edge_hold_above_1h=1.0,
-        edge_visits_above_1h=10.0,
-        control_z_1h=0.50,
-        spell_minutes=2.0,
         time_outside_value_8=0.50,
     )
     values.update(overrides)
@@ -54,7 +50,7 @@ def passing_features(**overrides):
 
 class EventDecisionTest(unittest.TestCase):
     def test_level_floor_rejects_weaker_candidates(self) -> None:
-        floors = {1: 0.60, 2: 0.67, 3: 0.74}
+        floors = {1: 0.60, 2: 0.95, 3: 0.95}
         event = make_event(features=passing_features())
         level_one, _ = engine(min_score_by_level=floors).select([event], level=1)
         level_three, diagnostics = engine(min_score_by_level=floors).select(

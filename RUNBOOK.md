@@ -206,7 +206,7 @@ Expected output:
 
 ```text
 check ok: run_mode=paper adapter=paper lanes=5 max_open_trades=5 max_open_trades_per_asset=1 stake=1 payout=0.86 min_payout=86 kill_switch=...
-  lane US2000_N: active_id=1473 engine=event_driven engine_mode=trained min_tick=0.01 floor=0.8600 min_payout=86 payout=0.86 stake=1 calibration=... package=v0/paper grid=ohlc4-5s-v1
+  lane US2000_N: active_id=1473 engine=event_driven engine_mode=trained min_tick=0.01 floor=0.8600 min_payout=86 payout=0.86 stake=1 calibration=... package=v1/paper grid=close-5s-v1
   lane XAUUSD_op: active_id=1912 engine=event_driven engine_mode=manual min_tick=0.005 floor=0.8600 min_payout=86 payout=0.86 stake=1 calibration=event_driven.manual.json package=none (rule/manual mode) grid=tick
 ```
 
@@ -233,7 +233,7 @@ Expected log lines in `paper` mode:
 ```text
 [MODE] paper — local settlement only; no broker order is sent
 [START] run=<run_id> lanes=US2000_N,XAUUSD_op,USSPX500_N,USOUSD_op,DXY mode=paper adapter=paper max_open=5 per_asset=1
-[LANE] US2000_N engine=event_driven grid=ohlc4-5s-v1 seed=75 calibration=...
+[LANE] US2000_N engine=event_driven grid=close-5s-v1 seed=75 calibration=...
 [LANE] XAUUSD_op engine=event_driven grid=tick seed=75 calibration=...
 listening on ws://127.0.0.1:8766
 extension connected (client=1, 1 total)
@@ -245,7 +245,7 @@ Then open or reload the IQ Option Traderoom with the extension enabled.
 
 For the configured lanes, open **one chart per asset** before starting: the
 extension only forwards the chart that is open in each tab, and each lane subscribes
-to its own `active_id`. The US 2000 lane logs `observation grid ohlc4-5s-v1` and
+to its own `active_id`. The US 2000 lane logs `observation grid close-5s-v1` and
 aggregates raw ticks into 5s bars before the engine; the manual lanes run on ticks.
 Raw ticks are written to `data/ticks/{asset}/{day}.csv`, one file per lane.
 
@@ -256,7 +256,7 @@ tick per second per asset:
 |---|---|---|
 | `snapshot_ready` / `market_ready` | a market snapshot | seconds |
 | `tick_profiles_ready` | 7 completed 1-minute candles | **~7 minutes** — no signal exists before this |
-| `hour_control_ready` / `hour_edges_ready` | an hour of profiles | ~1 hour |
+| `hour_control_ready` / `hour_edges_ready` | retained flags; no longer gate the event engine | unused |
 
 So a bounded run shorter than about eight minutes produces ticks and stores but
 **zero signals**. That is warm-up, not a fault. Warm-up is live only: never replay

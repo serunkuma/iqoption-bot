@@ -60,7 +60,7 @@ counted; a changed price at the same millisecond is kept.
 
 Broker 5s bars are **not** in this store. The event dataset route can build from
 the stored bar corpus instead (`provenance.source=broker_5s`, grid
-`ohlc4-5s-v1`); those rows are structure, not observations, and never carry
+`close-5s-v1`); those rows are structure, not observations, and never carry
 `provenance=live`.
 
 ---

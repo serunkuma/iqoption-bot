@@ -106,10 +106,14 @@ class BarGridWiringTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(9, counters["ticks"])
         self.assertEqual(2, counters["bars"])
-        self.assertEqual(8, counters["grid_ticks"])
+        self.assertEqual(2, counters["grid_ticks"])
         self.assertEqual(
-            [10.0, 11.0, 9.0, 10.5, 12.0, 13.0, 12.0, 12.8],
+            [10.5, 12.8],
             [tick.current_price for tick in runtime.seen],
+        )
+        self.assertEqual(
+            [105000, 110000],
+            [tick.timestamp_ms for tick in runtime.seen],
         )
         self.assertEqual(9, len(journals.ticks.rows))
         self.assertEqual([], journals.signals.rows)

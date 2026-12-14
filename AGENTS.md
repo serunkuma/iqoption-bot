@@ -241,7 +241,7 @@ A trade run and the paper lane both want the bridge, so a live order and a live 
 
 Training defaults to a payout of 0.86. The break-even win rate is `1 / (1 + 0.86) = 53.76%`; a package below that gate on held-out sessions is not an edge. `signal evaluate` scores a frozen package on a dataset — it is not a live result.
 
-US2000 is served on a **5s ohlc4 observation grid**: each broker 5s bar becomes four observations at 0/25/50/75% of the bar. The package manifest pins `observation_grid: ohlc4-5s-v1`, and the live lane aggregates raw ticks into clock-aligned 5s bars before the signal engine sees them. Ticks remain the live source and the tick store still records every raw tick. `manual` lanes have no package, so their grid is `tick`.
+US2000 is served on a **5s close observation grid**: each completed broker 5s bar becomes one observation at its close, and the live lane makes one decision per bar close (`close-5s-v1`). The package manifest pins `observation_grid: close-5s-v1`; ticks remain the live source and the tick store still records every raw tick. `manual` lanes have no package, so their grid is `tick`. The one-hour feature block was removed (schema 6.0.0): a 60-second contract does not need an hour of context, and live warm-up is now ~8 minutes.
 
 Every live paper or demo run appends normalized ticks to `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`), one file per lane. That store is the training corpus; derived ticks never enter it. `history_data status` reports its row counts.
 
@@ -413,7 +413,7 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 | 2026-12-14 | `RunSession` owns run identity, journals, payload, and report finalisation | Paper, demo, and replay had three copies of the same bookkeeping; one owner means one `run.json` shape and one place a field is added |
 | 2026-12-14 | `tests/test_architecture.py` enforces package import boundaries | A layering rule that is only documented decays; the test reads source, so a forbidden import fails even if never executed |
 | 2026-12-14 | The active asset is US 2000 (`US2000_N`, broker `US2000:N`, active_id `1473`) | The user chose the index; its 5s history is the only continuous week-long corpus available. The OTC variant was rejected because there is no stored history for it |
-| 2026-12-14 | Training and backtesting run on a 5s ohlc4 grid; live ticks are aggregated to the same grid | History has no ticks, but a model trained on 5s bars and served on raw ticks would see different microstructure features. One observation unit keeps train and serve aligned; the tick subscription remains the live source |
+| 2026-12-14 | Training and backtesting run on a 5s grid; live ticks are aggregated to the same grid (superseded 2026-12-14: ohlc4 expanded to `close-5s-v1`, one observation per bar close) | History has no ticks, but a model trained on 5s bars and served on raw ticks would see different microstructure features. One observation unit keeps train and serve aligned; the tick subscription remains the live source |
 | 2026-12-14 | US2000 event lane runs `mode: trained` only; no manual config | The user's target is a trained event model. Manual weights were only a wiring check and are now dead code |
 | 2026-12-14 | v0 event package: trained on Dec 7-10 5s data, holdout Dec 11 = 53.87% at 0.86 (EV +0.002, AUC 0.53, 323 trades) | It technically clears the 53.76% gate but the margin is inside noise and the internal folds are weaker (48-54%). It is not evidence of an edge; paper live is the honest test |
 | 2026-12-14 | Real money is enabled on one pinned real account whose id lives only in the gitignored `settings.live.json`; $10 fixed stake, `promotion_scope: live` package | Explicit owner decision. The pinned id is mandatory because two real balances are visible and the first non-demo is not stable. Every real order now names the account |
@@ -433,11 +433,12 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 | 2026-12-14 | `min_tick_size` is the smallest positive step measured in that asset's own live tick store, never coarser; `pip_size` is a round label scale on top of it | The value is a bin *floor* in `max(atr/20, min_tick)`: too coarse distorts profiles, too fine is inert. Live measurement replaced three provisional values — `DXY` was 100× too coarse at 0.001 (it quotes 6 decimals, 0.00001) and `USOUSD_op` 2× at 0.001 (it steps 0.0005) |
 | 2026-12-14 | A paper trade id includes its lane symbol (`{run_id}-{asset}-paper-NNNN`) | Five lanes share one run and each engine counts from 1, so identical ids made the report's `trade_id` de-duplication collapse six trades into two |
 | 2026-12-14 | Warm-up is ~7 minutes of wall clock on a live chart (7 completed 1-minute profiles), not a tick count | Measured on five live charts at ~1 tick/s: a bounded run shorter than that produces ticks and stores but no signals, which otherwise looks like a broken engine |
+| 2026-12-14 | US 2000 event engine v1: `close-5s-v1` grid (one decision per 5s bar close), event schema 6.0.0 without hour features, filter schema 3.0.0 without proxies, directional model predicts win of the rule-chosen direction, filter calibrated by isotonic with EV threshold, no dead band / regime policy / location policy / idle relax, signal cooldown 120s; holdout placed 654 trades at 30.1/h, 50.46% win (CI 46.64-54.28), EV -0.061 | The hour block caused live warm-up starvation and was irrelevant to a 60s contract. The two-model rewire made both models answer the actual contract and removed the static gates that blocked live. The holdout is honest: frequency target met, no demonstrated edge yet |
 
 ### Known Limitations
 
 - History is **bars, not ticks**: no tick density, no real POC, no volume (`volume` is `0` on every frame).
-- Training features from history are structure-only; 5s ohlc4 rows are `broker_5s`, derived 60s ticks are `candle_derived`, and neither is an observation.
+- Training features from history are structure-only; 5s close rows are `broker_5s`, derived 60s ticks are `candle_derived`, and neither is an observation.
 - Scrollback depth is whatever the platform serves; the report shows the oldest bar reached.
 - Demo and live execution exist: a signal can place one Blitz order and settle from the broker. Live is pinned to `execution.live_balance_id`; the owner chose no loss cap, so the persistent day ledger is the only daily record.
 - The live `positions` reply has not been captured with an open entry; adoption depends on `external_id` or the nested raw event and halts if it cannot resolve one.
@@ -524,7 +525,7 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 16. **`iqoption_api/` owns the browser socket.** Tick consumers subscribe; they do not open sockets or ports.
 17. **Collect history by scrolling.** Do not add a send path for history; the page already asks for it.
 18. **Candles are canonical.** Never delete `candles-*s.csv`; derived ticks are reproducible.
-19. **Never call derived ticks observations.** `candle_derived` rows use `ohlc4-v1`; 5s bar expansions carry `provenance=broker_5s` and `ohlc4-5s-v1`. Neither is a tick print.
+19. **Never call derived ticks observations.** `candle_derived` rows use `ohlc4-v1`; 5s close observations carry `provenance=broker_5s` and `close-5s-v1`. Neither is a tick print.
 20. **Capture through `tools history_data harvest`.** Do not add a second capture path or bind the bridge twice.
 21. **Every wire-protocol claim cites a fixture hash.** No guessed frame names.
 22. **Journal the order intent before sending.** Never retry a `buy` frame.
@@ -575,9 +576,10 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 | 2026-12-14 | Multi-asset lanes: settings schema 4 (`assets[]`), per-lane calibration views, bridge client ids with `active_id` command routing, shared `Portfolio` guard and account/per-asset caps, per-lane tick stores and counters, `by_asset` report and ledger sections, five configured lanes | Implementation agent |
 | 2026-12-14 | Multi-asset verification on live charts: a quiet lane warns and idles instead of ending the session (the run stops only when every lane is silent), `run.json`/`status.json` keep per-lane provenance through shutdown, paper trade ids carry the lane symbol (five lanes sharing one sequence collapsed trades in the report), measured tick sizes replaced the three provisional values, `--seconds` bounded runs | Implementation agent |
 | 2026-12-14 | Graceful shutdown: stop event on SIGINT/SIGTERM, bounded settlement wait, `shutdown_reason`, final `status.json`, `summary.json`, report paths and metrics printed; feed watchdog (`feed_stalled`) and tick-independent settlement drain | Implementation agent |
+| 2026-12-14 | Event engine v1 on US 2000: removed hour features/proxies, close-5s decision grid, candidate-level directional win model, calibrated filter with EV threshold and cooldown, placement-aware evaluation, live rejection/pipeline telemetry | Implementation agent |
 
 ---
 
 ## 13. Last Updated
 
-**2026-12-14 — multi-asset lanes (schema 4, per-asset caps, routed commands) plus graceful shutdown: stop event, final status and summary, reports printed, feed watchdog, settlement drain.**
+**2026-12-14 — event engine v1 on US 2000: 5s close decision grid, no hour features, two models aligned to the rule direction, calibrated EV filter, signal cooldown, placement-aware evaluation; holdout 654 placed (30.1/h) at 50.46%.**

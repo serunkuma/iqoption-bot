@@ -24,7 +24,7 @@ Status: Current
 
 The dataset route reads `candles-{size}s.csv` by default (`--bar-size 5`) and
 expands each bar to four observations at 0/25/50/75% of its width
-(`ohlc4-5s-v1`). A live tick corpus can be used instead with `--ticks`. The
+(`close-5s-v1`, one observation per bar close). A live tick corpus can be used instead with `--ticks`. The
 dataset records `provenance.source=broker_5s` and `observation_grid`; it is
 structure, not tick observation.
 
@@ -34,10 +34,13 @@ asset, the artifact directory, the feature-schema version, the payout, the
 observation grid, and `promotion_scope: paper`. A lane in trained mode resolves
 that manifest and fails closed on an asset, scope, or artifact mismatch.
 
-First run on US 2000 (Dec 7-11 2026, 81,900 5s bars): 45,766 samples, trained on
-Dec 7-10 and evaluated on Dec 11 -> 323 selected trades, 53.87% win rate at
-0.86, EV +0.002, filter AUC 0.53. The internal folds were 48-54%. That is a
-marginal, within-noise result, not an edge.
+First run on US 2000 (Dec 7-11 2026, 81,900 5s bars): v0 used ohlc4 and a dead band
+(323 admitted, 53.87% on Dec 11). v1 uses `close-5s-v1`, event schema 6.0.0
+without hour features, filter schema 3.0.0 without proxies, a directional model
+trained on win-of-rule-direction, and a calibrated filter with an EV threshold
+and 120s signal cooldown. Holdout Dec 11 with placement simulation: 654 placed
+(30.1/h), 50.46% win rate, CI [46.64%, 54.28%], EV -0.061. Frequency target met;
+no demonstrated edge.
 
 The cycle engine uses the same four commands against the broker candle corpus
 (`--engine cycle_driven`, `tools signal report` for the rule baseline). Cycle
@@ -80,7 +83,7 @@ This replaces the removed design of four horizon classifiers plus an EV router.
 |---|---|---|---|
 | Tick collection | accepted live ticks | `data/ticks/{asset}/{day}.csv` | implemented |
 | Event dataset | tick corpus | `data/event_datasets/{asset}/event.jsonl` | implemented |
-| Feature build | candidate rows | pinned vector (`5.0.0`) | implemented |
+| Feature build | candidate rows | pinned vector (`6.0.0`) | implemented |
 | Labeling | expiry boundary + exit tick | `win`/`loss`/`draw`/`excluded` | implemented |
 | Split | time-ordered rows | purged outer folds | implemented |
 | Fit + calibrate | training folds | directional + filter models | implemented |

@@ -57,6 +57,8 @@ DIRECTION_LOCATION_FEATURES = (
     "dir_zone_3",
     "dir_event_id",
     "dir_event_direction",
+    "dir_reading_code",
+    "dir_side_code",
     "dir_trigger_level_code",
 )
 
@@ -209,8 +211,10 @@ def direction_location_values(
     event_direction: int,
     trigger_level: str,
     timestamp: float = 0.0,
+    reading: str = "rotation",
+    side: int = 1,
 ) -> dict[str, float]:
-    """Location block appended to the directional feature vector."""
+    """Location block appended to the directional candidate vector."""
 
     atr = _atr(levels)
     return {
@@ -227,6 +231,8 @@ def direction_location_values(
         "dir_zone_3": float(features.get("zone_3", _zone(float(price), levels)) or 0.0),
         "dir_event_id": float(event_id),
         "dir_event_direction": float(event_direction),
+        "dir_reading_code": float(READING_CODES.get(reading, 0)),
+        "dir_side_code": float(side),
         "dir_trigger_level_code": float(TRIGGER_LEVEL_CODES.get(trigger_level, 0)),
         **_context_values(timestamp, features),
     }

@@ -17,19 +17,20 @@ BAR_OHLC4_OFFSETS: Tuple[float, ...] = (0.0, 0.25, 0.5, 0.75)
 
 
 def bar_grid_name(size: int) -> str:
-    return f"ohlc4-{int(size)}s-v1"
+    return f"close-{int(size)}s-v1"
 
 
 def bar_size_from_grid(grid: str) -> Optional[int]:
-    """Extract the bar width from ``ohlc4-{n}s-v1``; None for a tick grid."""
+    """Extract the bar width from ``close-{n}s-v1`` or ``ohlc4-{n}s-v1``."""
 
     text = str(grid or "")
-    if not text.startswith("ohlc4-") or not text.endswith("s-v1"):
-        return None
-    try:
-        return int(text[len("ohlc4-") : -len("s-v1")])
-    except ValueError:
-        return None
+    for prefix in ("close-", "ohlc4-"):
+        if text.startswith(prefix) and text.endswith("s-v1"):
+            try:
+                return int(text[len(prefix) : -len("s-v1")])
+            except ValueError:
+                return None
+    return None
 
 
 @dataclass(frozen=True)
@@ -105,6 +106,33 @@ def bar_prices(bar: Bar) -> Tuple[float, float, float, float]:
     return (bar.open, bar.high, bar.low, bar.close)
 
 
+def bar_close_ticks(
+    bar: Bar,
+    *,
+    size: int = 5,
+    asset: str = "",
+    sequence_start: int = 1,
+) -> Iterator[TickData]:
+    """One observation per completed bar at its close.
+
+    The live lane and the offline dataset both use this single point per bar,
+    so a decision is made exactly once every ``size`` seconds.
+    """
+
+    if size <= 0:
+        raise ValueError("bar size must be positive")
+    price = float(bar.close)
+    yield TickData(
+        current_price=price,
+        previous_price=float(bar.open),
+        timestamp_ms=int(round((bar.start + size) * 1000.0)),
+        asset=asset,
+        bid=price,
+        ask=price,
+        sequence=int(sequence_start),
+    )
+
+
 def bar_ticks(
     bar: Bar,
     *,
@@ -138,6 +166,7 @@ __all__ = [
     "BAR_OHLC4_OFFSETS",
     "Bar",
     "BarAggregator",
+    "bar_close_ticks",
     "bar_grid_name",
     "bar_prices",
     "bar_size_from_grid",

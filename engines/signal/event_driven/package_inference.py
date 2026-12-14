@@ -1,7 +1,11 @@
 """Two-model package inference for the event engine.
 
-Loads artifact schema 3, validates both feature contracts, and exposes the
-directional and filter predictions used by runtime serving.
+Loads artifact schema 5, validates both feature contracts, and exposes the
+calibrated win probabilities used by runtime serving.
+
+* ``predict_direction`` returns P(the rule-chosen side wins the 60s contract).
+* ``predict_filter`` returns the raw filter score; ``calibrate_filter`` maps it
+  to a calibrated win probability used against the EV threshold.
 """
 
 from __future__ import annotations
@@ -22,9 +26,8 @@ from .location_features import (
     DIRECTION_LOCATION_FEATURES,
     direction_location_values,
 )
-from .regimes import profile_for, validate_regime_document
 
-MODEL1_FEATURE_COLUMNS = ("m1_side", "m1_up_score", "m1_margin")
+MODEL1_FEATURE_COLUMNS = ("m1_side", "m1_win_probability", "m1_margin")
 TICK_WINDOW_FEATURES = (
     "velocity_5s",
     "velocity_15s",
@@ -47,7 +50,7 @@ class DirectionPrediction:
 
 
 class TrainedPackageEngine:
-    """Immutable loaded package plus an in-session adopted model state."""
+    """Immutable loaded package plus the calibrated filter curve."""
 
     def __init__(self, artifact_path: Path, asset: str) -> None:
         self.artifact_path = Path(artifact_path)
@@ -55,7 +58,6 @@ class TrainedPackageEngine:
         with metadata_path.open("r", encoding="utf-8") as source:
             metadata = json.load(source)
         self._validate(metadata, asset)
-        validate_regime_document(metadata.get("regime_profiles"))
         try:
             import joblib
         except ImportError as exc:
@@ -63,13 +65,12 @@ class TrainedPackageEngine:
         self.metadata = metadata
         self.asset = asset
         self.version = str(metadata.get("version"))
-        self.regime_document = metadata.get("regime_profiles") or {}
         self.assets = list(metadata.get("assets") or [metadata.get("asset", asset)])
-        self.dead_band = float(metadata["directional"]["dead_band"])
         self.filter_threshold = float(metadata["filter"]["threshold"])
-        self.location_policy = dict(
-            (metadata["filter"].get("location_policy") or {})
-        )
+        self.payout_rate = float(metadata["filter"].get("payout_rate", 0.86))
+        calibration = metadata["filter"].get("calibration") or {}
+        self.calibration_x = [float(v) for v in calibration.get("x", [0.0, 1.0])]
+        self.calibration_y = [float(v) for v in calibration.get("y", [0.0, 1.0])]
         self.direction_medians = dict(
             metadata["directional"]["preprocessor"]["medians"]
         )
@@ -93,7 +94,9 @@ class TrainedPackageEngine:
     @staticmethod
     def _validate(metadata: Mapping[str, object], asset: str) -> None:
         if metadata.get("artifact_schema_version") != TRAINED_PACKAGE_SCHEMA_VERSION:
-            raise ValueError("Unsupported package artifact schema")
+            raise ValueError(
+                "Unsupported package artifact schema: rebuild the package"
+            )
         if metadata.get("feature_schema_version") != FEATURE_SCHEMA_VERSION:
             raise ValueError("Package directional feature contract is incompatible")
         if metadata.get("feature_names") != list(FEATURE_NAMES):
@@ -129,7 +132,11 @@ class TrainedPackageEngine:
         event_id: int = 0,
         event_direction: int = 0,
         trigger_level: str = "",
+        reading: str = "rotation",
+        side: int = 1,
     ) -> DirectionPrediction:
+        """P(the candidate's rule-chosen side wins the 60s contract)."""
+
         import numpy as np
 
         if event is not None:
@@ -147,7 +154,11 @@ class TrainedPackageEngine:
             event_id=event_id,
             event_direction=event_direction,
             trigger_level=trigger_level,
-            timestamp=float(getattr(event, "timestamp", 0.0)) if event is not None else 0.0,
+            timestamp=(
+                float(getattr(event, "timestamp", 0.0)) if event is not None else 0.0
+            ),
+            reading=reading,
+            side=int(side),
         )
         vector = []
         for name in FEATURE_NAMES:
@@ -163,17 +174,12 @@ class TrainedPackageEngine:
                 if value is not None
                 else float(self.direction_medians.get(name, 0.0))
             )
-        vector.extend(
-            1.0 if name in features else 0.0 for name in FEATURE_NAMES
-        )
-        vector.extend(
-            1.0 if asset == column else 0.0 for column in self.asset_columns
-        )
+        vector.extend(1.0 if name in features else 0.0 for name in FEATURE_NAMES)
+        vector.extend(1.0 if asset == column else 0.0 for column in self.asset_columns)
         matrix = np.asarray([vector], dtype=float)
         probability = float(self.directional_model.predict_proba(matrix)[0, 1])
-        side = 1 if probability >= 0.5 else -1
         return DirectionPrediction(
-            side=side,
+            side=int(side),
             up_score=probability,
             margin=abs(probability - 0.5),
         )
@@ -183,19 +189,17 @@ class TrainedPackageEngine:
         timestamp: float,
         features: Mapping[str, object],
     ) -> Tuple[Optional[str], Optional[Mapping[str, object]]]:
-        """Return the causal regime key and profile for one event."""
+        """Regime policy was removed; retained as a no-op for compatibility."""
 
-        return profile_for(self.regime_document, timestamp, features)
+        return None, None
 
     def regime_key(self, timestamp: float, features: Mapping[str, object]) -> Optional[str]:
-        key, _ = self.regime_selection(timestamp, features)
-        return key
+        return None
 
     def regime_profile(
         self, timestamp: float, features: Mapping[str, object]
     ) -> Optional[Mapping[str, object]]:
-        _, profile = self.regime_selection(timestamp, features)
-        return profile
+        return None
 
     def location_adjustment(
         self,
@@ -203,20 +207,8 @@ class TrainedPackageEngine:
         reading: str,
         policy: Optional[Mapping[str, object]] = None,
     ) -> float:
-        """Rule-based location prior applied on top of the filter score."""
+        """Location policy was removed; the filter sees location geometry."""
 
-        policy = self.location_policy if policy is None else policy
-        if not policy:
-            return 0.0
-        extension = float(
-            filter_features.get("loc_breakout_extension_atr", 0.0) or 0.0
-        )
-        extension_min = float(policy.get("extension_min", 0.10))
-        rotation_max = float(policy.get("rotation_max", 0.25))
-        if reading == "continuation" and extension > extension_min:
-            return -float(policy.get("continuation_penalty", 0.0))
-        if reading == "rotation" and extension_min < extension <= rotation_max:
-            return float(policy.get("rotation_boost", 0.0))
         return 0.0
 
     def predict_filter(
@@ -253,6 +245,20 @@ class TrainedPackageEngine:
         )
         matrix = np.asarray([values], dtype=float)
         return float(self.filter_model.predict_proba(matrix)[0, 1])
+
+    def calibrate_filter(self, raw_score: float) -> float:
+        import numpy as np
+
+        if len(self.calibration_x) != len(self.calibration_y) or not self.calibration_x:
+            return float(raw_score)
+        value = float(
+            np.interp(
+                float(raw_score),
+                np.asarray(self.calibration_x, dtype=float),
+                np.asarray(self.calibration_y, dtype=float),
+            )
+        )
+        return max(0.0, min(1.0, value))
 
 
 __all__ = ["DirectionPrediction", "TrainedPackageEngine"]

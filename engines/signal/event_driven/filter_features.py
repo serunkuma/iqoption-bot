@@ -1,13 +1,16 @@
 """Causal filter-feature block for the event two-model route.
 
-The directional model reads the canonical 27-value event vector. The regime
-filter reads this separately versioned block: price physics, recent tick-path
-kinetics and the quarter-hour auction proxy. Both training replay and runtime
-must compute the same values from the shared snapshot; there is no second tick
-buffer.
+The directional model reads the canonical event vector. The filter reads this
+separately versioned block: price physics, recent tick-path kinetics and the
+location geometry. Both training replay and runtime must compute the same
+values from the shared snapshot; there is no second tick buffer.
 
 Features that cannot be computed are omitted and reported through
 ``available_features``. They are never replaced with plausible zeros.
+
+The one-hour proxy block was removed together with the hour features: it was
+unavailable for the first hour of every live run, and a 60-second contract does
+not need it.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from .location_features import (
     filter_location_values,
 )
 
-FILTER_FEATURE_SCHEMA_VERSION = "2.0.0"
+FILTER_FEATURE_SCHEMA_VERSION = "3.0.0"
 
 CORE_FILTER_FEATURES: Tuple[str, ...] = (
     # Tick-path kinetics over the recent causal window.
@@ -65,16 +68,8 @@ CORE_FILTER_FEATURES: Tuple[str, ...] = (
 
 LOCATION_FILTER_FEATURES: Tuple[str, ...] = FILTER_LOCATION_FEATURES
 
-PROXY_FILTER_FEATURES: Tuple[str, ...] = (
-    "proxy_control_z",
-    "proxy_spell_minutes",
-    "proxy_rotations_per_hour",
-    "proxy_efficiency",
-    "proxy_edge_hold_above",
-    "proxy_edge_hold_below",
-    "proxy_edge_visits_above",
-    "proxy_edge_visits_below",
-)
+# The one-hour proxy features were removed with the hour context block.
+PROXY_FILTER_FEATURES: Tuple[str, ...] = ()
 
 FILTER_FEATURES: Tuple[str, ...] = (
     CORE_FILTER_FEATURES + LOCATION_FILTER_FEATURES + PROXY_FILTER_FEATURES
@@ -237,26 +232,7 @@ class FilterFeatureBuilder:
             )
         )
 
-        quarter: HourAuction = getattr(snapshot, "quarter_auction", None)
-        if quarter is not None and quarter.control_ready:
-            features["proxy_control_z"] = float(quarter.control_z)
-            features["proxy_spell_minutes"] = float(quarter.spell_minutes)
-            features["proxy_rotations_per_hour"] = float(
-                quarter.rotations_per_hour
-            )
-            features["proxy_efficiency"] = float(quarter.efficiency)
-            features["proxy_edge_visits_above"] = float(quarter.edge_visits_above)
-            features["proxy_edge_visits_below"] = float(quarter.edge_visits_below)
-            if quarter.edge_hold_above is not None:
-                features["proxy_edge_hold_above"] = float(quarter.edge_hold_above)
-            if quarter.edge_hold_below is not None:
-                features["proxy_edge_hold_below"] = float(quarter.edge_hold_below)
-
-        readiness = (
-            PROXY_READINESS
-            if any(name in features for name in PROXY_FILTER_FEATURES)
-            else CORE_READINESS
-        )
+        readiness = CORE_READINESS
         return FilterFeatureResult(
             schema_version=FILTER_FEATURE_SCHEMA_VERSION,
             features=features,

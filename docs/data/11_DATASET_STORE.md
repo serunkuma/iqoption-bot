@@ -87,7 +87,7 @@ event dataset.
 | Value | Meaning |
 |---|---|
 | `broker_seed` | reported by the broker |
-| `broker_5s` | a 5s broker bar expanded to four ohlc4 observations (`ohlc4-5s-v1`); structure, not tick observation |
+| `broker_5s` | a 5s broker bar expanded to four ohlc4 observations (`close-5s-v1`); structure, not tick observation |
 | `candle_derived` | reconstructed from a candle |
 
 Any downstream consumer can separate them, and must: a derived row is structure, not microstructure.

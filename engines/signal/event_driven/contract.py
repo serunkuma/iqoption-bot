@@ -14,8 +14,10 @@ EVENT_EXPIRY_SECONDS: int = 60
 # Bumped when the event artifact contract changes shape. Schema 2 artifacts
 # carry one directional model; schema 3 packages carry the directional model and
 # the regime filter. Schema 4 adds location geometry and a two-reading filter.
+# Schema 5 aligns both models to the rule-chosen direction and removes the
+# hour-context, regime-policy and dead-band gates.
 TRAINED_ARTIFACT_SCHEMA_VERSION: int = 2
-TRAINED_PACKAGE_SCHEMA_VERSION: int = 4
+TRAINED_PACKAGE_SCHEMA_VERSION: int = 5
 
 # Training labels keep the tuple shape used by the dataset, ledger and replay
 # code. It contains exactly the one supported event horizon.

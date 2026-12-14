@@ -129,10 +129,11 @@ The same command group owns both engines' corpora:
 ## The Observation Grid
 
 History has bars, not ticks. The event route therefore expands each broker 5s
-bar to four prices at 0/25/50/75% of its width (`ohlc4-5s-v1`) and labels the
-dataset `provenance.source=broker_5s`. The live lane aggregates raw ticks into
-clock-aligned 5s bars and emits the same four points, so a package trained on
-history is served on the grid it learned. The manifest records
+bar to one observation at its close (`close-5s-v1`) and labels the dataset
+`provenance.source=broker_5s`. The live lane buckets raw ticks into
+clock-aligned 5s bars and makes one decision per bar close, so a package
+trained on history is served on the grid it learned. The hour-context feature
+block was removed with schema 6.0.0. The manifest records
 `observation_grid`, and the runner logs it in `run.json`.
 
 The tick file route (`--ticks`) still exists for the live corpus
@@ -142,9 +143,11 @@ the recorded entry; `tie_rule=push` drops exact ties rather than inventing a
 side.
 
 Training pins the payout it was fitted at (default 0.86) and writes a manifest
-with `promotion_scope: paper`. The lane resolves that manifest before the bridge
-opens and refuses an asset, feature-schema, or scope mismatch. `signal evaluate`
-scores the frozen artifact - it is a dataset measurement, not a live result.
+with `promotion_scope` matching the lane (paper or live). The lane resolves
+that manifest before the bridge opens and refuses an asset, feature-schema, or
+scope mismatch. `signal evaluate --simulate-execution` scores the frozen
+artifact with one-open 60s and cooldown placement rules; it is a dataset
+measurement, not a live result.
 
 ---
 

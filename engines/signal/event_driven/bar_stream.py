@@ -1,12 +1,10 @@
-"""Broker bars as a pseudo-tick observation stream.
+"""Broker bars as the shared 5-second observation stream.
 
-History has no ticks. The event engine's features are computed from a
-``PriceTick`` stream, so a bar is expanded to its four OHLC prices at 0, 25, 50
-and 75 percent of the bar width. That is structure, not observation: the
-provenance stays ``broker_5s`` and the expansion is named, so a dataset built
-this way can never be mistaken for live ticks.
-
-The offsets live in :mod:`engines.data.bars`, which the live lane also uses.
+History has no ticks. The event engine reads a ``PriceTick`` stream; both the
+offline dataset and the live lane use one point per completed bar at its close
+(``close-5s-v1``). That is structure, not observation: provenance stays
+``broker_5s`` and the grid is named so a dataset can never be mistaken for live
+ticks.
 """
 
 from __future__ import annotations
@@ -16,11 +14,31 @@ from typing import Iterable, Iterator
 from engines.data.bars import BAR_OHLC4_OFFSETS, bar_grid_name
 from engines.data.candles import CandleSnapshot, PriceTick
 
-GRID_PREFIX = "ohlc4-"
+GRID_PREFIX = "close-"
 
 
 def grid_name(size: int) -> str:
     return bar_grid_name(size)
+
+
+def close_ticks(
+    candles: Iterable[CandleSnapshot],
+    *,
+    size: int = 5,
+    sequence_start: int = 1,
+) -> Iterator[PriceTick]:
+    """Emit one observation per bar at its close."""
+
+    if size <= 0:
+        raise ValueError("bar size must be positive")
+    sequence = int(sequence_start)
+    for candle in candles:
+        yield PriceTick(
+            timestamp=float(candle.start_timestamp) + size,
+            price=float(candle.close),
+            sequence=sequence,
+        )
+        sequence += 1
 
 
 def bar_ticks(
@@ -45,4 +63,4 @@ def bar_ticks(
             sequence += 1
 
 
-__all__ = ["BAR_OHLC4_OFFSETS", "bar_ticks", "grid_name"]
+__all__ = ["BAR_OHLC4_OFFSETS", "bar_ticks", "close_ticks", "grid_name"]

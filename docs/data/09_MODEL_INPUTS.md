@@ -30,7 +30,7 @@ All live in `engines/` and are owned code. A change is a reviewed repository cha
 
 | Engine | Feature module | Schema |
 |---|---|---|
-| `event_driven` | `engines/signal/event_driven/feature_schema.py` | `5.0.0` |
+| `event_driven` | `engines/signal/event_driven/feature_schema.py` | `6.0.0` |
 | `cycle_driven` | `engines/signal/cycle_driven/features.py` | `2.0.0` |
 
 ---

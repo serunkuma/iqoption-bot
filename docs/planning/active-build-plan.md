@@ -31,9 +31,9 @@ held-out live ticks.
 |---|---|
 | Asset identity | `US2000_N` (broker `US2000:N`, active_id 1473); 5s history Dec 7-11, 2026 |
 | Cleanup | donor captures, trade frames, models, and four unimported event modules removed |
-| Dataset | 45,766 event samples from 81,900 five-second bars (`ohlc4-5s-v1`, `broker_5s`) |
-| Training | package `v0`: trained Dec 7-10, 36,123 rows |
-| Holdout | Dec 11: 323 selected trades, 53.87% win rate at 0.86, EV +0.002, AUC 0.53 |
+| Dataset | v1: 18,872 event samples from 81,900 five-second bars on `close-5s-v1` (`broker_5s`); schema 6.0.0 |
+| Training | package `v1`: trained Dec 7-10, 15,076 rows, close-5s grid, two models on rule direction |
+| Holdout | v1 Dec 11 with placement: 654 placed (30.1/h), 50.46% win rate, CI [46.64%, 54.28%], EV -0.061 |
 | Live grid | raw ticks aggregated to clock-aligned 5s bars before the engine; `observation_grid` pinned in the manifest |
 | Next | paper live on `US2000:N` with `v0`; score the live week the same way |
 

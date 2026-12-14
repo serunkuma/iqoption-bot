@@ -71,7 +71,7 @@ class EventDatasetTest(unittest.TestCase):
         ]
         self.assertEqual(stats.samples_written, len(rows))
         first = rows[0]
-        self.assertEqual("5.0.0", first["feature_schema_version"])
+        self.assertEqual("6.0.0", first["feature_schema_version"])
         self.assertEqual("EURUSD_otc", first["asset"])
         self.assertIn("delta_pips_by_expiry", first)
         self.assertEqual("live_ticks", first["provenance"]["source"])

@@ -62,7 +62,7 @@ class BarGridTest(unittest.TestCase):
         self.assertEqual(60, bar_size_from_grid("ohlc4-60s-v1"))
         self.assertIsNone(bar_size_from_grid("tick"))
         self.assertIsNone(bar_size_from_grid(""))
-        self.assertEqual("ohlc4-5s-v1", grid_name(5))
+        self.assertEqual("close-5s-v1", grid_name(5))
 
     def test_ticks_use_ohlc_offsets(self) -> None:
         bar = Bar(start=1000.0, open=10.0, high=11.0, low=9.0, close=10.5)

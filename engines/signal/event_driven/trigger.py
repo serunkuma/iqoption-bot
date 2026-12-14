@@ -21,7 +21,6 @@ from .feature_schema import EVENT_TYPES, READINGS_BY_EVENT
 from .filter_features import FilterFeatureBuilder
 from .package_inference import TrainedPackageEngine
 from .trade_classification import candidate_direction
-from .cadence import CadenceGuard
 from .features import EventFeatureBuilder, InsufficientFeatureData
 from engines.signal.quality import normalize_quality
 
@@ -63,7 +62,7 @@ class TriggerEngine:
         self._manifest_scope: Optional[str] = None
         self._manifest_path: Optional[str] = None
         self._filter_builder = FilterFeatureBuilder()
-        self._cadence = CadenceGuard(last_trade_at=None)
+        self._recent: dict[tuple, float] = {}
         self.last_rejection: Optional[dict[str, str]] = None
         self._live_override_warned = False
 
@@ -380,59 +379,12 @@ class TriggerEngine:
                     self.calibration.live_override_reason,
                 )
                 self._live_override_warned = True
+        payout = float(getattr(state, "payout_rate", 0.0) or 0.0)
+        if payout <= 0.0:
+            payout = float(engine.payout_rate)
+        cooldown = float(getattr(self.calibration, "signal_cooldown_seconds", 120.0))
         candidates = []
-        disabled_regime: Optional[str] = None
         for event in events:
-            try:
-                prediction = engine.predict_direction(
-                    event.features,
-                    state.asset,
-                    event=event,
-                )
-            except (ValueError, InsufficientFeatureData) as exc:
-                self._bump(state, "abstain:directional_features_unavailable")
-                self.last_rejection = {
-                    "gate": "directional_features_unavailable",
-                    "reason": str(exc),
-                }
-                continue
-            regime_key = None
-            regime_profile = None
-            regime_lookup = getattr(engine, "regime_selection", None)
-            if callable(regime_lookup):
-                try:
-                    regime_key, regime_profile = regime_lookup(
-                        float(event.timestamp), event.features
-                    )
-                except (TypeError, ValueError):
-                    regime_key, regime_profile = None, None
-            if regime_profile is not None and regime_profile.get("enabled") is False:
-                disabled_regime = regime_key or "unknown"
-                self._bump(state, f"abstain:regime_disabled:{regime_key}")
-                self.last_rejection = {
-                    "gate": "regime_disabled",
-                    "reason": f"Regime {regime_key or 'unknown'} is disabled by the package",
-                }
-                continue
-            dead_band = (
-                float(regime_profile.get("dead_band", engine.dead_band))
-                if regime_profile is not None
-                else float(engine.dead_band)
-            )
-            filter_threshold = (
-                float(
-                    regime_profile.get(
-                        "filter_threshold", engine.filter_threshold
-                    )
-                )
-                if regime_profile is not None
-                else float(engine.filter_threshold)
-            )
-            location_policy = (
-                regime_profile.get("location_policy")
-                if regime_profile is not None
-                else None
-            )
             poc_3 = float(event.levels["poc_3"])
             for reading in READINGS_BY_EVENT.get(event.event_id, ()):
                 direction = candidate_direction(
@@ -443,7 +395,18 @@ class TriggerEngine:
                 )
                 if direction == 0:
                     continue
+                key = (int(event.event_id), str(event.trigger_level))
+                now = float(event.timestamp)
+                last = self._recent.get(key)
+                cooling = last is not None and (now - last) < cooldown
                 try:
+                    prediction = engine.predict_direction(
+                        event.features,
+                        state.asset,
+                        event=event,
+                        reading=reading,
+                        side=direction,
+                    )
                     filter_result = self._filter_builder.build(
                         snapshot,
                         event.features,
@@ -453,45 +416,25 @@ class TriggerEngine:
                         reading=reading,
                         side=direction,
                     )
+                    raw_score = engine.predict_filter(
+                        filter_result.features,
+                        asset=state.asset,
+                        side=direction,
+                        up_score=prediction.up_score,
+                        margin=prediction.margin,
+                        readiness=filter_result.readiness,
+                    )
+                    probability = float(engine.calibrate_filter(raw_score))
                 except (ValueError, InsufficientFeatureData) as exc:
-                    self._bump(state, "abstain:filter_features_unavailable")
+                    self._bump(state, "abstain:features_unavailable")
                     self.last_rejection = {
-                        "gate": "filter_features_unavailable",
+                        "gate": "features_unavailable",
                         "reason": str(exc),
                     }
                     continue
-                if location_policy is None:
-                    adjustment = engine.location_adjustment(
-                        filter_result.features,
-                        reading,
-                    )
-                else:
-                    try:
-                        adjustment = engine.location_adjustment(
-                            filter_result.features,
-                            reading,
-                            policy=location_policy,
-                        )
-                    except TypeError:
-                        adjustment = engine.location_adjustment(
-                            filter_result.features,
-                            reading,
-                        )
-                filter_score = engine.predict_filter(
-                    filter_result.features,
-                    asset=state.asset,
-                    side=direction,
-                    up_score=prediction.up_score,
-                    margin=prediction.margin,
-                    readiness=filter_result.readiness,
-                ) + adjustment
-                threshold, relaxation = self._cadence.effective_threshold(
-                    filter_threshold, float(event.timestamp)
-                )
-                passed = (
-                    prediction.margin >= dead_band
-                    and filter_score >= threshold
-                )
+                expected_value = probability * (1.0 + payout) - 1.0
+                threshold = float(engine.filter_threshold)
+                passed = (not cooling) and probability >= threshold
                 candidates.append(
                     {
                         "event": event,
@@ -499,52 +442,41 @@ class TriggerEngine:
                         "reading": reading,
                         "prediction": prediction,
                         "filter_result": filter_result,
-                        "filter_score": float(filter_score),
-                        "threshold": float(threshold),
-                        "relaxation": float(relaxation),
-                        "dead_band": float(dead_band),
-                        "base_filter_threshold": float(filter_threshold),
-                        "regime": regime_key,
-                        "passed": passed,
+                        "raw_score": float(raw_score),
+                        "probability": probability,
+                        "expected_value": float(expected_value),
+                        "threshold": threshold,
+                        "payout": payout,
+                        "cooling": bool(cooling),
+                        "key": key,
+                        "passed": bool(passed),
                     }
                 )
         if not candidates:
-            if disabled_regime is not None:
-                self.last_rejection = {
-                    "gate": "regime_disabled",
-                    "reason": f"Regime {disabled_regime} is disabled by the package",
-                }
-            else:
-                self.last_rejection = {
-                    "gate": "trained_no_decision",
-                    "reason": "No valid trained candidate",
-                }
+            self.last_rejection = {
+                "gate": "trained_no_decision",
+                "reason": "No valid trained candidate",
+            }
             return None
 
         level = _martingale_level(state)
         evaluations = []
         for item in candidates:
-            margin = float(item["prediction"].margin)
             if item["passed"]:
                 reason = "passed"
-            elif margin < item["dead_band"]:
-                reason = "below_directional_dead_band"
+            elif item["cooling"]:
+                reason = "cooldown"
             else:
-                reason = "filter_veto"
-            confidence = (
-                item["prediction"].up_score
-                if item["direction"] > 0
-                else 1.0 - item["prediction"].up_score
-            )
+                reason = "below_threshold"
             decision = None
             if item["passed"]:
                 decision = EventDecision(
                     event_id=int(item["event"].event_id),
                     reading=item["reading"],
                     direction=int(item["direction"]),
-                    score=float(item["filter_score"]),
-                    probability=float(confidence),
-                    calibrated=False,
+                    score=float(item["probability"]),
+                    probability=float(item["probability"]),
+                    calibrated=True,
                     expiry_seconds=EVENT_EXPIRY_SECONDS,
                     trade_type=(
                         "continuation"
@@ -561,16 +493,16 @@ class TriggerEngine:
                     event=item["event"],
                     reading=item["reading"],
                     direction=int(item["direction"]),
-                    score=float(item["filter_score"]),
-                    probability=float(confidence),
-                    calibrated=False,
+                    score=float(item["probability"]),
+                    probability=float(item["probability"]),
+                    calibrated=True,
                     admitted=bool(item["passed"]),
                     reason=reason,
                     evidence={},
                     decision=decision,
                     level=level,
                     min_score=float(item["threshold"]),
-                    regime=item.get("regime"),
+                    regime=None,
                 )
             )
         self._emit_candidates(state, evaluations)
@@ -579,28 +511,30 @@ class TriggerEngine:
         best = max(
             admitted,
             key=lambda item: (
-                item["filter_score"],
+                item["expected_value"],
+                item["probability"],
                 item["prediction"].margin,
             ),
             default=None,
         )
-
         if best is None:
-            self._bump(state, "abstain:filter_veto")
-            self.last_rejection = {
-                "gate": "filter_veto",
-                "reason": "No candidate cleared the filter threshold",
-            }
+            if all(item["cooling"] for item in candidates):
+                self._bump(state, "abstain:cooldown")
+                self.last_rejection = {
+                    "gate": "cooldown",
+                    "reason": "Candidate suppressed by the signal cooldown",
+                }
+            else:
+                self._bump(state, "abstain:below_threshold")
+                self.last_rejection = {
+                    "gate": "below_threshold",
+                    "reason": "No candidate cleared the calibrated EV threshold",
+                }
             return None
 
-        self._cadence.record_trade(float(best["event"].timestamp))
-
+        self._recent[best["key"]] = float(best["event"].timestamp)
         event = best["event"]
-        confidence = (
-            best["prediction"].up_score
-            if best["direction"] > 0
-            else 1.0 - best["prediction"].up_score
-        )
+        probability = float(best["probability"])
         self._bump(state, f"selected:{event.event_id}")
         self._bump(state, "selected")
         self.last_rejection = None
@@ -608,21 +542,19 @@ class TriggerEngine:
             event=event,
             reading=best["reading"],
             direction="CALL" if best["direction"] > 0 else "PUT",
-            confidence=max(0.01, min(0.99, float(confidence))),
-            calibrated=False,
-            probability=None,
+            confidence=max(0.01, min(0.99, probability)),
+            calibrated=True,
+            probability=probability,
             expiry=EVENT_EXPIRY_SECONDS,
             snapshot=snapshot,
             mode="trained",
             decision_details={
-                "directional_up_score": best["prediction"].up_score,
-                "directional_margin": best["prediction"].margin,
-                "filter_score": best["filter_score"],
+                "directional_win_probability": probability,
+                "filter_raw_score": best["raw_score"],
+                "filter_calibrated_probability": probability,
                 "filter_threshold": best["threshold"],
-                "filter_base_threshold": best["base_filter_threshold"],
-                "directional_dead_band": best["dead_band"],
-                "regime": best.get("regime"),
-                "cadence_relaxation": best["relaxation"],
+                "expected_value": best["expected_value"],
+                "payout_rate": payout,
                 "package_version": engine.version,
                 "trained_package": True,
                 "live_override": bool(live_override_active),
