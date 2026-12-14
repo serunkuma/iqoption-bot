@@ -22,6 +22,7 @@ from .decision import (
 )
 from .contract import EVENT_EXPIRY_SECONDS
 from .event_detector import EventDetectorConfig
+from .reentry import CHAIN_NONE, canonical_chain_name
 
 DEFAULT_CALIBRATION_PATH = Path(__file__).with_name("calibration.json")
 # The event model serves one contract horizon. This tuple exists so validation
@@ -51,11 +52,15 @@ class EventDrivenCalibration:
     trained_manifest: Optional[str] = None
     live_override: bool = False
     live_override_reason: Optional[str] = None
+    reentry_chain: str = CHAIN_NONE
     sources: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.mode not in ALLOWED_MODES:
             raise ValueError(f"event calibration mode must be one of {ALLOWED_MODES}")
+        object.__setattr__(
+            self, "reentry_chain", canonical_chain_name(self.reentry_chain)
+        )
         if self.expiry_seconds not in ALLOWED_EXPIRIES:
             raise ValueError(
                 "event calibration expiry_seconds is fixed at "
@@ -165,6 +170,7 @@ class EventDrivenCalibration:
             "trained_manifest": self.trained_manifest,
             "live_override": self.live_override,
             "live_override_reason": self.live_override_reason,
+            "reentry_chain": self.reentry_chain,
         }
 
     def with_overrides(self, overrides: Mapping[str, Any]) -> "EventDrivenCalibration":
@@ -235,6 +241,7 @@ class EventDrivenCalibration:
             "trained_manifest",
             "live_override",
             "live_override_reason",
+            "reentry_chain",
         }
         unknown = set(config) - known
         if unknown:
@@ -313,6 +320,7 @@ class EventDrivenCalibration:
                 if config.get("live_override_reason") is not None
                 else None
             ),
+            reentry_chain=canonical_chain_name(config.get("reentry_chain")),
             sources=sources,
         )
 

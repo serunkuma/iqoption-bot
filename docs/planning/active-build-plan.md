@@ -33,10 +33,10 @@ held-out live ticks.
 | Cleanup | donor captures, trade frames, models, and four unimported event modules removed |
 | Dataset | 47,364 event samples from 532,052 synthetic ticks built from the 81,900 five-second bars (`synthetic_5s`, tick grid) |
 | Training | package `v3`: `edge_rotation` (rotation events 1, 4, 5 only), artifact schema 6; trained Dec 7-10, 20,338 candidate rows, tick grid, two models on rule direction |
-| Holdout | v3 Dec 11 with placement: 627 placed (28.9/h), 58.21% win rate, CI [54.31%, 62.01%], EV +0.083; validation folds 56.32% |
-| Backtests | `data/event_datasets/US2000_N/v3_edge_rotation/` (`eval_v3_train.json`, `eval_v3_holdout.json`, `backtest_summary.md`) |
+| Holdout | v3 `chainG` Dec 11 with placement: 508 placed (23.4/h), 60.63% win rate, CI [56.32%, 64.78%], EV +0.128, +$64.88 at $1, max losing streak 6; baseline chain none: 627 placed (28.9/h), 58.21%, +$51.90; validation folds 56.32% |
+| Backtests | `data/event_datasets/US2000_N/v3_edge_rotation/` (`eval_v3_train.json`, `eval_v3_holdout.json`, `reentry_chain_grid.json`/`.md`, `backtest_summary.md`) |
 | Previous | v2 full candidate universe: 812 placed (37.4/h), 52.59% win, EV -0.022; kept in `data/event_datasets/US2000_N/v2_synth_tick/` |
-| Next | validate v3 on live paper ticks; the Dec 11 result is one synthetic day |
+| Next | validate v3 chainG on live paper ticks; the Dec 11 result is one synthetic day |
 
 The v3 holdout is above the 53.76% gate but is still one synthetic day and
 inside a wide confidence interval. Paper live on real ticks is the transfer test,

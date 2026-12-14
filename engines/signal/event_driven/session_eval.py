@@ -10,6 +10,7 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .contract import EVENT_EXPIRY_SECONDS
 from .package_inference import TrainedPackageEngine
+from .reentry import CHAIN_NONE, ReentryPolicy, canonical_chain_name
 
 EXPIRY_KEY = str(EVENT_EXPIRY_SECONDS)
 
@@ -106,6 +107,7 @@ def evaluate_package(
     payout_rate: Optional[float] = None,
     cooldown_seconds: float = 120.0,
     simulate: bool = False,
+    reentry_chain: Optional[str] = None,
 ) -> Dict[str, object]:
     """Score a frozen package on datasets; optionally simulate placement."""
 
@@ -113,6 +115,7 @@ def evaluate_package(
 
     from . import package_training as training
 
+    chain_name = canonical_chain_name(reentry_chain)
     artifact_path = Path(artifact_path)
     metadata = json.loads(
         (artifact_path / "metadata.json").read_text(encoding="utf-8")
@@ -195,6 +198,7 @@ def evaluate_package(
         "version": metadata.get("version"),
         "artifact_schema_version": metadata.get("artifact_schema_version"),
         "candidate_policy": engine.candidate_policy,
+        "reentry_chain": chain_name,
         "assets": allowed,
         "tie_rule": tie_rule or "push",
         "payout_rate": payout,
@@ -234,6 +238,7 @@ def evaluate_package(
             rows,
             payout=payout,
             cooldown_seconds=cooldown_seconds,
+            reentry_chain=chain_name,
         )
         payload["trades"] = [
             {
@@ -311,9 +316,12 @@ def simulate_placements(
     payout: float,
     expiry_seconds: float = float(EVENT_EXPIRY_SECONDS),
     cooldown_seconds: float = 120.0,
+    reentry_chain: Optional[str] = None,
 ) -> Dict[str, object]:
-    """Apply one-open-per-asset and signal cooldown to passed candidates."""
+    """Apply one-open-per-asset, cooldown and an optional re-entry chain."""
 
+    chain_name = canonical_chain_name(reentry_chain)
+    policy = ReentryPolicy(chain_name)
     ordered = sorted(
         (row for row in rows if row["passed"]),
         key=lambda item: float(item["timestamp"]),
@@ -323,6 +331,8 @@ def simulate_placements(
     placed: List[Mapping[str, object]] = []
     skipped_open: List[Mapping[str, object]] = []
     skipped_cooldown: List[Mapping[str, object]] = []
+    skipped_reentry: List[Mapping[str, object]] = []
+    shadow_trades: List[Mapping[str, object]] = []
     by_day: Dict[str, Dict[str, float]] = {}
     for row in ordered:
         timestamp = float(row["timestamp"])
@@ -335,10 +345,36 @@ def simulate_placements(
             skipped_open.append(row)
             row["placement"] = "skipped_open"
             continue
+        if policy.shadow_active:
+            last_open = timestamp
+            recent[key] = timestamp
+            row["placement"] = "shadow"
+            shadow_trades.append(row)
+            policy.record_shadow(bool(row["win"]))
+            continue
+        if policy.enabled:
+            failure = policy.check_candidate(
+                side=int(row["side"]),
+                event_id=int(row["event_id"]),
+                trigger_level=str(row["trigger_level"]),
+                probability=float(row["probability"]),
+                raw_score=float(row["raw_score"]),
+            )
+            if failure is not None:
+                row["placement"] = "skipped_reentry"
+                skipped_reentry.append(row)
+                continue
         last_open = timestamp
         recent[key] = timestamp
         row["placement"] = "placed"
         placed.append(row)
+        if policy.enabled:
+            policy.record_placed(
+                "win" if row["win"] else "loss",
+                side=int(row["side"]),
+                event_id=int(row["event_id"]),
+                trigger_level=str(row["trigger_level"]),
+            )
         day = str(row["day"])
         bucket = by_day.setdefault(
             day, {"placed": 0, "wins": 0, "losses": 0, "pnl": 0.0}
@@ -375,6 +411,8 @@ def simulate_placements(
 
     placed_rate, placed_ev, placed_ci = _rate(placed)
     skipped_rate, _, _ = _rate(skipped_open + skipped_cooldown)
+    skipped_reentry_rate, _, _ = _rate(skipped_reentry)
+    shadow_rate, _, _ = _rate(shadow_trades)
     if rows:
         first = min(float(r["timestamp"]) for r in rows)
         last = max(float(r["timestamp"]) for r in rows)
@@ -385,9 +423,14 @@ def simulate_placements(
     return {
         "passed": len(ordered),
         "distinct_timestamps": distinct_timestamps,
+        "reentry_chain": chain_name,
         "placed": len(placed),
         "skipped_open": len(skipped_open),
         "skipped_cooldown": len(skipped_cooldown),
+        "skipped_reentry": len(skipped_reentry),
+        "skipped_reentry_win_rate": skipped_reentry_rate,
+        "shadow_trades": len(shadow_trades),
+        "shadow_win_rate": shadow_rate,
         "placed_per_hour": round(len(placed) / span_hours, 2) if span_hours else 0.0,
         "span_hours": round(span_hours, 2),
         "placed_win_rate": placed_rate,

@@ -42,9 +42,11 @@ without hour features, filter schema 3.0.0 without proxies, a directional model
 trained on win-of-rule-direction, and a calibrated filter with an EV threshold
 and 120s signal cooldown; holdout 654 placed (30.1/h), 50.46% win, EV -0.061.
 v2 on synthetic ticks, full candidate universe: 812 placed at 37.4/h, 52.59% win,
-EV -0.022. v3 (`edge_rotation`, rotation events 1/4/5 only): 627 placed at 28.9/h,
-58.21% win (CI 54.31-62.01), EV +0.083, +$51.90 at $1 on Dec 11; its time-ordered
-validation folds were 56.32%. Backtest artifacts are under
+EV -0.022. v3 (`edge_rotation`, rotation events 1/4/5 only): baseline 627 placed
+at 28.9/h, 58.21% win (CI 54.31-62.01), EV +0.083, +$51.90 at $1 on Dec 11; its
+time-ordered validation folds were 56.32%. With the active `reentry_chain:
+chainG`: 508 placed at 23.4/h, 60.63% win (CI 56.32-64.78), EV +0.128, +$64.88
+at $1, max losing streak 6. Backtest artifacts and the chain grid are under
 `data/event_datasets/US2000_N/v3_edge_rotation/`. All of these are synthetic
 dataset measurements, not live-tick results.
 

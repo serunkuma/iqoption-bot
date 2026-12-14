@@ -81,16 +81,23 @@ class EventPackageTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _trigger(self, package: FakePackage, *, scope: str = "paper"):
+    def _trigger(
+        self,
+        package: FakePackage,
+        *,
+        scope: str = "paper",
+        reentry_chain: str | None = None,
+    ):
         manifest = self.root / "manifest.json"
         manifest.write_text(
             '{"asset": "EURUSD_otc", "artifact_path": "unused", '
             f'"promotion_scope": "{scope}"}}',
             encoding="utf-8",
         )
-        calibration = EventDrivenCalibration.from_mapping(
-            {"mode": "trained", "trained_manifest": str(manifest)}
-        )
+        mapping = {"mode": "trained", "trained_manifest": str(manifest)}
+        if reentry_chain is not None:
+            mapping["reentry_chain"] = reentry_chain
+        calibration = EventDrivenCalibration.from_mapping(mapping)
         trigger = TriggerEngine(settings=None, calibration=calibration)
         trigger._package_engine = package
         trigger._manifest_scope = scope
@@ -182,6 +189,83 @@ class EventPackageTest(unittest.TestCase):
         self.assertEqual("edge_rotation", signal.context_snapshot["candidate_policy"])
         self.assertEqual(1, len(state.rows))
         self.assertEqual("rotation", state.rows[0]["reading"])
+
+    def test_chain_g_blocks_same_event_after_loss_and_ledgers_sequence(self) -> None:
+        snapshot, _ = snapshot_and_event()
+        event1 = make_event(
+            event_id=1,
+            features=decision_features(),
+            levels=decision_levels(),
+            price=float(snapshot.source.current_price),
+            timestamp=float(snapshot.source.event_timestamp),
+        )
+        event4 = make_event(
+            event_id=4,
+            features=decision_features(),
+            levels=decision_levels(),
+            price=float(snapshot.source.current_price),
+            timestamp=float(snapshot.source.event_timestamp),
+        )
+        trigger = self._trigger(
+            FakePackage(candidate_policy="edge_rotation"), reentry_chain="chainG"
+        )
+        state = self._state(snapshot)
+        trade = SimpleNamespace(
+            outcome="loss",
+            direction="CALL",
+            signal_context={"event_id": 1, "trigger_level": "vah_3"},
+        )
+        trigger.on_trade_settled(trade)
+        self.assertEqual(1, trigger._reentry_policy.consecutive_losses)
+        blocked = trigger._generate_package_signal([event1], snapshot, state)
+        self.assertIsNone(blocked)
+        self.assertEqual("reentry_chain", trigger.last_rejection["gate"])
+        self.assertTrue(state.rows)
+        self.assertEqual("reentry_chain_different_event", state.rows[-1]["reason"])
+        self.assertEqual("chainG", state.rows[-1]["sequence"]["chain"])
+        self.assertEqual(1, state.rows[-1]["sequence"]["consecutive_losses"])
+        allowed = trigger._generate_package_signal([event4], snapshot, state)
+        self.assertIsNotNone(allowed)
+        assert allowed is not None
+        self.assertEqual("chainG", allowed.context_snapshot["reentry_chain"])
+
+    def test_shadow_confirmation_waits_for_a_shadow_win(self) -> None:
+        snapshot, event = snapshot_and_event()
+        trigger = self._trigger(
+            FakePackage(candidate_policy="edge_rotation"), reentry_chain="chainG"
+        )
+        state = self._state(snapshot)
+        for event_id in (1, 4, 5):
+            trigger.on_trade_settled(
+                SimpleNamespace(
+                    outcome="loss",
+                    direction="PUT",
+                    signal_context={
+                        "event_id": event_id,
+                        "trigger_level": "vah_3",
+                    },
+                )
+            )
+        self.assertTrue(trigger._reentry_policy.shadow_active)
+        shadow = trigger._generate_package_signal([event], snapshot, state)
+        self.assertIsNone(shadow)
+        self.assertEqual("shadow_probation", trigger.last_rejection["gate"])
+        self.assertTrue(state.rows and state.rows[-1]["reason"] == "shadow_probation")
+        position = trigger._shadow_position
+        self.assertIsNotNone(position)
+        assert position is not None
+        price = (
+            float(position["entry_price"]) * 1.01
+            if int(position["side"]) > 0
+            else float(position["entry_price"]) * 0.99
+        )
+        tick = SimpleNamespace(
+            timestamp_ms=int(float(position["expiry"]) * 1000),
+            current_price=price,
+        )
+        trigger.update_from_context(tick, state)
+        self.assertFalse(trigger._reentry_policy.shadow_active)
+        self.assertIsNone(trigger._shadow_position)
 
 
 if __name__ == "__main__":

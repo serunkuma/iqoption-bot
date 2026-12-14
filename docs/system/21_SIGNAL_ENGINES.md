@@ -140,10 +140,23 @@ structure, not observation; synthetic rows are never `live`.
 
 The close-5s experiment (`v1`, `close-5s-v1`) is kept only for comparison.
 
+Re-entry chains are a calibration setting (`reentry_chain`), active `chainG`
+for US 2000. `engines/signal/event_driven/reentry.py` defines `none` and
+`chainA`..`chainG`; the chain accumulates conditions by consecutive settled
+losses and can require a different event/trigger, opposite side, top-bucket
+probability, or one or more consecutive shadow wins. Both the runtime trigger
+and `signal evaluate` use the same `ReentryPolicy`; shadow-confirmation trades
+are simulated with the same one-open/cooldown rules and untraded candidates
+remain labelled in the ledger with a `sequence` snapshot. Change the chain in
+`config/event_driven.us2000.*.json` or pass `--reentry-chain chainX` to
+`signal evaluate`.
+
 `signal evaluate` writes shadow/admission summaries, per-event and per-session
-placement breakdowns, and candidate records when `--simulate-execution` is set.
-The v3 backtest corpus is under `data/event_datasets/US2000_N/v3_edge_rotation/`
-(`eval_v3_train.json`, `eval_v3_holdout.json`, `backtest_summary.md`).
+placement breakdowns, skipped-reentry/shadow counts, and candidate records when
+`--simulate-execution` is set. The v3 backtest corpus is under
+`data/event_datasets/US2000_N/v3_edge_rotation/` (`eval_v3_train.json`,
+`eval_v3_holdout.json`, `reentry_chain_grid.json`/`.md`, `backtest_summary.md`);
+the baseline `chain none` outputs are kept as `eval_v3_*_none.json`.
 
 Training pins the payout it was fitted at (default 0.86) and writes a manifest
 with `promotion_scope` matching the lane (paper or live). The lane resolves

@@ -29,6 +29,7 @@ from engines.signal.cycle_driven.package_training import train_cycle_package
 from engines.signal.event_driven.bar_stream import close_ticks, grid_name
 from engines.signal.event_driven.calibration import EventDrivenCalibration
 from engines.signal.event_driven.package_training import train_two_model_package
+from engines.signal.event_driven.reentry import CHAIN_NAMES
 from engines.signal.event_driven.replay import build_event_dataset
 from engines.signal.event_driven.trade_classification import (
     CANDIDATE_POLICIES,
@@ -711,6 +712,20 @@ def _promote(args: argparse.Namespace, settings) -> int:
     return 0
 
 
+def _configured_reentry_chain(settings, asset: Optional[str]) -> Optional[str]:
+    """Read the lane's calibration overlay, if one resolves for the asset."""
+
+    try:
+        view = settings.with_lane(asset) if asset else settings
+        path = settings.resolve(view.signal.calibration_path)
+        if not path.is_file():
+            return None
+        calibration = EventDrivenCalibration.load(str(path))
+        return calibration.reentry_chain
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
 def _evaluate(args: argparse.Namespace, settings) -> int:
     if args.engine != "event_driven":
         raise SystemExit(
@@ -720,6 +735,11 @@ def _evaluate(args: argparse.Namespace, settings) -> int:
     from engines.signal.event_driven.session_eval import evaluate_package
 
     assets = [_asset_identity(settings, args.asset)] if args.asset else None
+    reentry_chain = args.reentry_chain
+    if reentry_chain is None:
+        reentry_chain = _configured_reentry_chain(
+            settings, assets[0] if assets else None
+        )
     payload = evaluate_package(
         Path(args.package),
         [Path(args.dataset)],
@@ -727,6 +747,7 @@ def _evaluate(args: argparse.Namespace, settings) -> int:
         payout_rate=float(args.payout),
         cooldown_seconds=float(args.cooldown_seconds),
         simulate=bool(args.simulate_execution),
+        reentry_chain=reentry_chain,
     )
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True))
@@ -735,6 +756,7 @@ def _evaluate(args: argparse.Namespace, settings) -> int:
     gate = 1.0 / (1.0 + float(payload["payout_rate"]))
     print(f"package            {payload['artifact']} ({payload['version']})")
     print(f"payout             {payload['payout_rate']:.2f} (gate {gate:.4f})")
+    print(f"reentry_chain      {payload.get('reentry_chain', 'none')}")
     print(f"filter_threshold   {payload['filter_threshold']}")
     print(f"candidates         {overall['directional_candidates']}")
     print(f"filter_passed      {overall['filter_passed']}")
@@ -752,6 +774,8 @@ def _evaluate(args: argparse.Namespace, settings) -> int:
         print(f"  placed           {placement['placed']} ({placement['placed_per_hour']}/h)")
         print(f"  skipped_open     {placement['skipped_open']}")
         print(f"  skipped_cooldown {placement['skipped_cooldown']}")
+        print(f"  skipped_reentry  {placement.get('skipped_reentry', 0)}")
+        print(f"  shadow_trades    {placement.get('shadow_trades', 0)}")
         rate = placement.get("placed_win_rate")
         print(f"  placed_win_rate  {'n/a' if rate is None else f'{rate * 100:.2f}%'}")
         if ci:
@@ -868,6 +892,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="apply one-open 60s and cooldown rules to passed candidates",
     )
     evaluate.add_argument("--cooldown-seconds", type=float, default=120.0)
+    evaluate.add_argument(
+        "--reentry-chain",
+        choices=CHAIN_NAMES,
+        default=None,
+        help=(
+            "loss-streak re-entry chain (overrides the lane calibration; "
+            "default: read the configured calibration chain)"
+        ),
+    )
 
     promote = sub.add_parser(
         "promote", help="Write a manifest for an existing package at a new scope"

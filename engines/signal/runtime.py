@@ -120,6 +120,20 @@ class SignalRuntime:
             return None
         return signal
 
+    def on_settlement(self, settlement: Any) -> None:
+        """Forward a settled trade to the trigger's sequence state."""
+
+        trade = getattr(settlement, "trade", None)
+        if trade is None:
+            return
+        callback = getattr(self.trigger, "on_trade_settled", None)
+        if not callable(callback):
+            return
+        try:
+            callback(trade)
+        except Exception:
+            LOGGER.exception("Trigger settlement hook failed")
+
     def shutdown(
         self,
         timestamp: float,

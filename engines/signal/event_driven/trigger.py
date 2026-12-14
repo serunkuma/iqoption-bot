@@ -23,6 +23,7 @@ from .event_detector import EventDetector
 from .feature_schema import EVENT_TYPES, READINGS_BY_EVENT
 from .filter_features import FilterFeatureBuilder
 from .package_inference import TrainedPackageEngine
+from .reentry import CHAIN_NONE, ReentryPolicy
 from .trade_classification import (
     CANDIDATE_POLICY_FULL,
     candidate_direction,
@@ -72,10 +73,57 @@ class TriggerEngine:
         self._recent: dict[tuple, float] = {}
         self.last_rejection: Optional[dict[str, str]] = None
         self._live_override_warned = False
+        self._reentry_policy = ReentryPolicy(
+            getattr(calibration, "reentry_chain", CHAIN_NONE)
+        )
+        self._shadow_position: Optional[dict[str, Any]] = None
 
     def update_from_context(self, tick: TickData, state: RuntimeState) -> None:
-        """No-op. Model updates are manual and offline; the runtime never refits."""
+        """Resolve a pending shadow-confirmation trade, if one is open."""
+
+        position = self._shadow_position
+        if position is None:
+            return
+        tick_time = float(getattr(tick, "timestamp_ms", 0) or 0) / 1000.0
+        if tick_time <= 0.0 or tick_time < float(position["expiry"]):
+            return
+        price = float(getattr(tick, "current_price", 0.0) or 0.0)
+        if price <= 0.0:
+            return
+        side = int(position["side"])
+        entry = float(position["entry_price"])
+        win = (side > 0 and price > entry) or (side < 0 and price < entry)
+        self._shadow_position = None
+        confirmed = self._reentry_policy.record_shadow(bool(win))
+        self._bump(state, "shadow:win" if win else "shadow:loss")
+        if confirmed:
+            self._bump(state, "shadow:confirmed")
         return None
+
+    def on_trade_settled(self, trade: Any) -> None:
+        """Update the re-entry chain from one settled real trade."""
+
+        if not self._reentry_policy.enabled:
+            return
+        outcome = str(getattr(trade, "outcome", None) or "").lower()
+        if outcome not in ("win", "loss", "draw"):
+            return
+        direction = str(getattr(trade, "direction", "") or "").upper()
+        side = 1 if direction == "CALL" else -1 if direction == "PUT" else None
+        context = getattr(trade, "signal_context", None) or {}
+        raw_event = context.get("event_id")
+        try:
+            event_id = int(raw_event) if raw_event is not None else None
+        except (TypeError, ValueError):
+            event_id = None
+        raw_trigger = context.get("trigger_level")
+        trigger_level = str(raw_trigger) if raw_trigger is not None else None
+        self._reentry_policy.record_placed(
+            outcome,
+            side=side,
+            event_id=event_id,
+            trigger_level=trigger_level,
+        )
 
     def generate_signal(
         self,
@@ -317,6 +365,7 @@ class TriggerEngine:
         sink = getattr(state, "candidate_sink", None)
         if sink is None:
             return
+        sequence = self._reentry_policy.snapshot()
         for evaluation in evaluations:
             event = evaluation.event
             try:
@@ -344,6 +393,8 @@ class TriggerEngine:
                     available_features=event.available_features,
                     levels=event.levels,
                     regime=evaluation.regime,
+                    reentry_chain=sequence["chain"],
+                    sequence=sequence,
                 )
             except Exception:
                 # Ledger failures must never affect trading.
@@ -393,6 +444,8 @@ class TriggerEngine:
         candidate_policy = str(
             getattr(engine, "candidate_policy", CANDIDATE_POLICY_FULL)
         )
+        open_busy = bool(getattr(state, "active_trade", None))
+        shadow_busy = self._shadow_position is not None
         candidates = []
         for event in events:
             poc_3 = float(event.levels["poc_3"])
@@ -469,17 +522,56 @@ class TriggerEngine:
             }
             return None
 
+        policy = self._reentry_policy
+        shadow_mode = bool(policy.enabled and policy.shadow_active)
+        for item in candidates:
+            if not item["passed"]:
+                item["action"] = "skip"
+                item["chain_failure"] = None
+                continue
+            if open_busy or (policy.enabled and shadow_busy):
+                item["action"] = "skip_open"
+                item["chain_failure"] = None
+                continue
+            if shadow_mode:
+                item["action"] = "shadow"
+                item["chain_failure"] = None
+                continue
+            if policy.enabled:
+                failure = policy.check_candidate(
+                    side=int(item["direction"]),
+                    event_id=int(item["event"].event_id),
+                    trigger_level=str(item["event"].trigger_level),
+                    probability=float(item["probability"]),
+                    raw_score=float(item["raw_score"]),
+                )
+                if failure is not None:
+                    item["action"] = "skip_reentry"
+                    item["chain_failure"] = failure
+                    continue
+            item["action"] = "place"
+            item["chain_failure"] = None
+
         level = _martingale_level(state)
         evaluations = []
         for item in candidates:
-            if item["passed"]:
+            if item["action"] == "place":
                 reason = "passed"
+            elif item["action"] == "shadow":
+                reason = "shadow_probation"
+                self._bump(state, "abstain:shadow_probation")
+            elif item["action"] == "skip_reentry":
+                reason = f"reentry_chain_{item['chain_failure']}"
+                self._bump(state, "abstain:reentry_chain")
+            elif item["action"] == "skip_open":
+                reason = "open_trade"
+                self._bump(state, "abstain:open_trade")
             elif item["cooling"]:
                 reason = "cooldown"
             else:
                 reason = "below_threshold"
             decision = None
-            if item["passed"]:
+            if item["action"] == "place":
                 decision = EventDecision(
                     event_id=int(item["event"].event_id),
                     reading=item["reading"],
@@ -506,7 +598,7 @@ class TriggerEngine:
                     score=float(item["probability"]),
                     probability=float(item["probability"]),
                     calibrated=True,
-                    admitted=bool(item["passed"]),
+                    admitted=item["action"] == "place",
                     reason=reason,
                     evidence={},
                     decision=decision,
@@ -517,7 +609,7 @@ class TriggerEngine:
             )
         self._emit_candidates(state, evaluations)
 
-        admitted = [item for item in candidates if item["passed"]]
+        admitted = [item for item in candidates if item["action"] == "place"]
         best = max(
             admitted,
             key=lambda item: (
@@ -528,7 +620,50 @@ class TriggerEngine:
             default=None,
         )
         if best is None:
-            if all(item["cooling"] for item in candidates):
+            shadow_candidates = [
+                item for item in candidates if item["action"] == "shadow"
+            ]
+            if shadow_candidates:
+                chosen = max(
+                    shadow_candidates,
+                    key=lambda item: (
+                        item["expected_value"],
+                        item["probability"],
+                        item["prediction"].margin,
+                    ),
+                )
+                timestamp = float(chosen["event"].timestamp)
+                self._recent[chosen["key"]] = timestamp
+                self._shadow_position = {
+                    "entry_price": float(chosen["event"].price),
+                    "side": int(chosen["direction"]),
+                    "expiry": timestamp + EVENT_EXPIRY_SECONDS,
+                    "event_id": int(chosen["event"].event_id),
+                    "trigger_level": str(chosen["event"].trigger_level),
+                }
+                self._bump(state, "shadow:entered")
+                self.last_rejection = {
+                    "gate": "shadow_probation",
+                    "reason": "Waiting for a winning shadow confirmation trade",
+                }
+                return None
+            if open_busy:
+                self.last_rejection = {
+                    "gate": "open_trade",
+                    "reason": "A trade is already open",
+                }
+            elif policy.enabled and shadow_busy:
+                self.last_rejection = {
+                    "gate": "shadow_probation",
+                    "reason": "Shadow confirmation trade is still open",
+                }
+            elif any(item["action"] == "skip_reentry" for item in candidates):
+                self._bump(state, "abstain:reentry_chain")
+                self.last_rejection = {
+                    "gate": "reentry_chain",
+                    "reason": "Candidates skipped by the re-entry chain",
+                }
+            elif all(item["cooling"] for item in candidates):
                 self._bump(state, "abstain:cooldown")
                 self.last_rejection = {
                     "gate": "cooldown",
@@ -567,6 +702,8 @@ class TriggerEngine:
                 "payout_rate": payout,
                 "package_version": engine.version,
                 "candidate_policy": candidate_policy,
+                "reentry_chain": policy.chain,
+                "reentry_sequence_before": policy.snapshot(),
                 "trained_package": True,
                 "live_override": bool(live_override_active),
                 "live_override_reason": (

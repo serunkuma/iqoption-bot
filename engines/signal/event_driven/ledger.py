@@ -116,6 +116,8 @@ class CandidateLedger:
         available_features: Iterable[str],
         levels: Optional[Mapping[str, float]] = None,
         regime: Optional[str] = None,
+        reentry_chain: Optional[str] = None,
+        sequence: Optional[Mapping[str, object]] = None,
     ) -> Optional[str]:
         """Append one candidate row and schedule its labels."""
         if not self.enabled or self._candidates is None:
@@ -159,6 +161,8 @@ class CandidateLedger:
             "available_features": sorted(available),
             "levels": {name: float(value) for name, value in (levels or {}).items()},
             "regime": regime,
+            "reentry_chain": reentry_chain,
+            "sequence": dict(sequence) if sequence is not None else None,
         }
         self._candidates.write(json.dumps(row, separators=(",", ":")) + "\n")
         self._candidates.flush()

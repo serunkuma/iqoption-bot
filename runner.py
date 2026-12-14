@@ -460,6 +460,9 @@ async def _heartbeat_loop(
                     settlement = drain()
                     if settlement is None:
                         break
+                    hook = getattr(lane.runtime, "on_settlement", None)
+                    if callable(hook):
+                        hook(settlement)
                     _record_settlement(settlement, lane.counters, status)
         if stop is not None and not stop.event.is_set():
             ages = []
@@ -559,6 +562,8 @@ async def _consume(
         nonlocal consecutive_errors
         tick_time = tick.timestamp_ms / 1000.0
         settlement = await execution.on_tick(tick_time, tick.current_price)
+        if settlement is not None:
+            runtime.on_settlement(settlement)
         _record_settlement(settlement, counters, status)
         try:
             signal = runtime.on_tick(tick)
@@ -1212,6 +1217,7 @@ async def _run_replay_async(
             )
             settlement = await paper.on_tick(tick_time, tick.current_price)
             if settlement is not None:
+                runtime.on_settlement(settlement)
                 counters["settlements"] += 1
                 status.event(
                     "settlement",

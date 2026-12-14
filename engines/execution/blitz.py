@@ -667,7 +667,7 @@ class BlitzExecutionEngine:
 
 
 def _signal_context(signal: Signal, duration: int) -> dict[str, Any]:
-    return {
+    context = {
         "signal_timestamp": float(signal.timestamp),
         "signal_expires_at": float(signal.signal_expires_at or 0.0),
         "duration_seconds": duration,
@@ -682,6 +682,17 @@ def _signal_context(signal: Signal, duration: int) -> dict[str, Any]:
             signal.confidence_is_calibrated_probability
         ),
     }
+    snapshot = signal.context_snapshot or {}
+    for key in (
+        "event_id",
+        "trigger_level",
+        "reading",
+        "candidate_policy",
+        "reentry_chain",
+    ):
+        if key in snapshot:
+            context[key] = snapshot[key]
+    return context
 
 
 __all__ = ["BlitzExecutionEngine", "PositionUnmanaged"]

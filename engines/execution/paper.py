@@ -95,6 +95,17 @@ class PaperExecutionEngine:
                 "confidence_is_calibrated_probability": bool(
                     signal.confidence_is_calibrated_probability
                 ),
+                **{
+                    key: signal.context_snapshot.get(key)
+                    for key in (
+                        "event_id",
+                        "trigger_level",
+                        "reading",
+                        "candidate_policy",
+                        "reentry_chain",
+                    )
+                    if key in (signal.context_snapshot or {})
+                },
             },
         )
         self._active = trade
