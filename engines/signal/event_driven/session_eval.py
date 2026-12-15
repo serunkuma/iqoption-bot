@@ -105,7 +105,7 @@ def evaluate_package(
     assets: Optional[Sequence[str]] = None,
     tie_rule: Optional[str] = None,
     payout_rate: Optional[float] = None,
-    cooldown_seconds: float = 120.0,
+    cooldown_seconds: float = 60.0,
     simulate: bool = False,
     reentry_chain: Optional[str] = None,
 ) -> Dict[str, object]:
@@ -315,7 +315,7 @@ def simulate_placements(
     *,
     payout: float,
     expiry_seconds: float = float(EVENT_EXPIRY_SECONDS),
-    cooldown_seconds: float = 120.0,
+    cooldown_seconds: float = 60.0,
     reentry_chain: Optional[str] = None,
 ) -> Dict[str, object]:
     """Apply one-open-per-asset, cooldown and an optional re-entry chain."""

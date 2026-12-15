@@ -37,7 +37,7 @@ class EventDrivenCalibration:
     detector: EventDetectorConfig = field(default_factory=EventDetectorConfig)
     expiry_seconds: int = 60
     signal_valid_for_seconds: int = 8
-    signal_cooldown_seconds: float = 120.0
+    signal_cooldown_seconds: float = 60.0
     min_delta_pips: float = 0.0
     decision: DecisionSettings = field(default_factory=DecisionSettings)
     evidence_caps: EvidenceCaps = field(default_factory=EvidenceCaps)
@@ -300,7 +300,7 @@ class EventDrivenCalibration:
             detector=EventDetectorConfig.from_mapping(detector_raw),
             expiry_seconds=int(config.get("expiry_seconds", 60)),
             signal_valid_for_seconds=int(config.get("signal_valid_for_seconds", 8)),
-            signal_cooldown_seconds=float(config.get("signal_cooldown_seconds", 120.0)),
+            signal_cooldown_seconds=float(config.get("signal_cooldown_seconds", 60.0)),
             min_delta_pips=float(config.get("min_delta_pips", 0.0)),
             decision=DecisionSettings(**decision_values),
             evidence_caps=EvidenceCaps(**dict(caps_raw)),

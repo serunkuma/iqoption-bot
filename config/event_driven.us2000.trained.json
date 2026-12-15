@@ -2,5 +2,6 @@
   "mode": "trained",
   "payout_floor": 0.86,
   "trained_manifest": "data/models/US2000_N/v4.json",
-  "reentry_chain": "chainG"
+  "reentry_chain": "chainG",
+  "signal_cooldown_seconds": 60.0
 }

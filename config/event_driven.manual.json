@@ -6,7 +6,7 @@
     "XAUUSD_op": 0.005,
     "USSPX500_N": 0.005,
     "USOUSD_op": 0.0005,
-    "DXY": 0.00001
+    "DXY": 1e-05
   },
   "pip_sizes": {
     "US2000_N": 1.0,
@@ -14,5 +14,6 @@
     "USSPX500_N": 0.1,
     "USOUSD_op": 0.01,
     "DXY": 0.001
-  }
+  },
+  "signal_cooldown_seconds": 60.0
 }

@@ -460,7 +460,7 @@ class TriggerEngine:
         payout = float(getattr(state, "payout_rate", 0.0) or 0.0)
         if payout <= 0.0:
             payout = float(engine.payout_rate)
-        cooldown = float(getattr(self.calibration, "signal_cooldown_seconds", 120.0))
+        cooldown = float(getattr(self.calibration, "signal_cooldown_seconds", 60.0))
         candidate_policy = str(
             getattr(engine, "candidate_policy", CANDIDATE_POLICY_FULL)
         )

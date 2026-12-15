@@ -726,6 +726,20 @@ def _configured_reentry_chain(settings, asset: Optional[str]) -> Optional[str]:
         return None
 
 
+def _configured_signal_cooldown(settings, asset: Optional[str]) -> Optional[float]:
+    """Read the lane calibration's signal cooldown for evaluation defaults."""
+
+    try:
+        view = settings.with_lane(asset) if asset else settings
+        path = settings.resolve(view.signal.calibration_path)
+        if not path.is_file():
+            return None
+        calibration = EventDrivenCalibration.load(str(path))
+        return float(calibration.signal_cooldown_seconds)
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+
+
 def _evaluate(args: argparse.Namespace, settings) -> int:
     if args.engine != "event_driven":
         raise SystemExit(
@@ -740,12 +754,19 @@ def _evaluate(args: argparse.Namespace, settings) -> int:
         reentry_chain = _configured_reentry_chain(
             settings, assets[0] if assets else None
         )
+    cooldown_seconds = args.cooldown_seconds
+    if cooldown_seconds is None:
+        cooldown_seconds = _configured_signal_cooldown(
+            settings, assets[0] if assets else None
+        )
+    if cooldown_seconds is None:
+        cooldown_seconds = 60.0
     payload = evaluate_package(
         Path(args.package),
         [Path(args.dataset)],
         assets=assets,
         payout_rate=float(args.payout),
-        cooldown_seconds=float(args.cooldown_seconds),
+        cooldown_seconds=float(cooldown_seconds),
         simulate=bool(args.simulate_execution),
         reentry_chain=reentry_chain,
     )
@@ -891,7 +912,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action="store_true",
         help="apply one-open 60s and cooldown rules to passed candidates",
     )
-    evaluate.add_argument("--cooldown-seconds", type=float, default=120.0)
+    evaluate.add_argument(
+        "--cooldown-seconds",
+        type=float,
+        default=None,
+        help=(
+            "override the calibration signal_cooldown_seconds for placement "
+            "simulation (default: read from the lane calibration, else 60)"
+        ),
+    )
     evaluate.add_argument(
         "--reentry-chain",
         choices=CHAIN_NAMES,
