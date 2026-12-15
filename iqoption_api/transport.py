@@ -25,6 +25,7 @@ CAPTURE_SOURCE = "IQ_CAPTURE"
 COMMAND_SOURCE = "IQ_COMMAND"
 ACK_SOURCE = "IQ_ACK"
 STATUS_SOURCE = "IQ_STATUS"
+SYSTEM_STATUS_SOURCE = "IQ_SYSTEM_STATUS"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8766
@@ -73,6 +74,9 @@ class ExtensionBridge:
     #: Last frame/status time per connected client, for stale-client recovery.
     client_last_frame: dict = field(default_factory=dict, repr=False)
     client_status: dict = field(default_factory=dict, repr=False)
+    #: Recent command acknowledgements, for verifying reload requests.
+    ack_history: deque = field(default_factory=lambda: deque(maxlen=100), repr=False)
+    last_ack: Optional[dict] = None
     #: ``active_id`` -> the client id whose chart last streamed that asset.
     #: A tab only pushes ``candle-generated`` for the chart it has open, so this
     #: is also the tab that can quote and place an order for that asset.
@@ -147,6 +151,15 @@ class ExtensionBridge:
             self.client_last_frame[client_id] = time.time()
         if source == ACK_SOURCE:
             self.acks += 1
+            ack = {
+                "action": envelope.get("action"),
+                "ok": bool(envelope.get("ok")),
+                "id": envelope.get("id"),
+                "at": time.time(),
+                "client_id": client_id,
+            }
+            self.last_ack = ack
+            self.ack_history.append(ack)
             LOGGER.info("ack: %s ok=%s", envelope.get("action"), envelope.get("ok"))
             return
         if source == STATUS_SOURCE:
@@ -207,6 +220,30 @@ class ExtensionBridge:
         if not known:
             return None
         return min(known, key=lambda item: item[0])[1]
+
+    def find_ack(
+        self,
+        action: str,
+        *,
+        request_id: Optional[Any] = None,
+        since: Optional[float] = None,
+    ) -> Optional[dict]:
+        for ack in reversed(self.ack_history):
+            if ack.get("action") != action:
+                continue
+            if request_id is not None and ack.get("id") != request_id:
+                continue
+            if since is not None and float(ack.get("at", 0.0)) < float(since):
+                continue
+            return dict(ack)
+        return None
+
+    async def publish_status(self, payload: Mapping[str, Any]) -> int:
+        """Push an operator status document to the extension clients."""
+
+        return await self.send_all(
+            {"source": SYSTEM_STATUS_SOURCE, "status": dict(payload)}
+        )
 
     async def send_all(self, message: Mapping[str, Any]) -> int:
         """Broadcast to every connected client.

@@ -45,6 +45,7 @@ class SignalRuntime:
         self._last_tick_time: Optional[float] = None
         self._last_tick_wall_time: Optional[float] = None
         self._stale_ticks = 0
+        self._market_state_started_at: Optional[float] = None
 
         self.data_engine = DataEngine(
             asset=self.asset,
@@ -78,6 +79,77 @@ class SignalRuntime:
     def stale_tick_count(self) -> int:
         return self._stale_ticks
 
+    def warmup_status(self, *, now: Optional[float] = None) -> dict[str, Any]:
+        """Current warm-up progress and readiness for operator telemetry."""
+
+        progress_fn = getattr(self.data_engine, "progress", None)
+        progress = (
+            dict(progress_fn())
+            if callable(progress_fn)
+            else {
+                "completed_candles": 0,
+                "required_candles": 8,
+                "covered_candles": 0,
+                "required_covered_candles": 7,
+                "forming_start": None,
+                "forming_ticks": 0,
+                "gap_active": False,
+                "last_completed_start": None,
+                "last_error": "",
+            }
+        )
+        readiness = self.readiness
+        flags = dict(readiness) if readiness else {}
+        completed = int(progress.get("completed_candles", 0) or 0)
+        required = int(progress.get("required_candles", 8) or 8)
+        covered = int(progress.get("covered_candles", 0) or 0)
+        required_covered = int(
+            progress.get("required_covered_candles", 7) or 7
+        )
+        snapshot_ready = bool(flags.get("snapshot_ready", False))
+        market_ready = bool(flags.get("market_ready", False))
+        profiles_ready = bool(flags.get("tick_profiles_ready", False))
+        reason = str(flags.get("warmup_reason", "") or "")
+        last_error = str(progress.get("last_error", "") or "")
+        if not readiness:
+            if progress.get("gap_active"):
+                reason = "candle_gap"
+            elif completed < required:
+                reason = "candles_warming"
+            elif covered < required_covered:
+                reason = "tick_profiles_warming"
+            elif last_error and "profile" in last_error.lower():
+                reason = "profile_structure_thin"
+            else:
+                reason = "warmup"
+        eta_seconds: Optional[float] = None
+        if readiness and market_ready:
+            eta_seconds = 0.0
+        elif completed < required and progress.get("forming_start") is not None:
+            moment = time.time() if now is None else float(now)
+            seconds_to_next_boundary = 60.0 - (moment % 60.0)
+            remaining_boundaries = max(0, required - completed)
+            if remaining_boundaries > 0:
+                eta_seconds = round(
+                    seconds_to_next_boundary
+                    + max(0, remaining_boundaries - 1) * 60.0,
+                    1,
+                )
+        return {
+            **progress,
+            "snapshot_ready": snapshot_ready,
+            "market_ready": market_ready,
+            "tick_profiles_ready": profiles_ready,
+            "structure_ready": bool(flags.get("structure_ready", False)),
+            "candles_ready": bool(flags.get("candles_ready", False)),
+            "hour_control_ready": bool(flags.get("hour_control_ready", False)),
+            "hour_edges_ready": bool(flags.get("hour_edges_ready", False)),
+            "warmup_reason": reason,
+            "eta_seconds": eta_seconds,
+            "market_state_started_at": self._market_state_started_at,
+            "last_error": last_error,
+        }
+
     @property
     def last_tick_time(self) -> Optional[float]:
         return self._last_tick_time
@@ -109,6 +181,8 @@ class SignalRuntime:
             return None
         self._last_tick_time = tick_time
         self._last_tick_wall_time = time.time()
+        if self._market_state_started_at is None:
+            self._market_state_started_at = self._last_tick_wall_time
 
         update_broker_time(tick.timestamp_ms)
         snapshot = self.data_engine.on_tick(price=price, timestamp=tick_time)
@@ -144,6 +218,7 @@ class SignalRuntime:
             event_min_tick_size=tick_size(self.calibration, self.asset),
         )
         self.data_engine.on_candle_closed = self._on_candle_closed
+        self._market_state_started_at = None
         self.state.data_feature_snapshot = None
         self.state.candle_buffer.clear()
         self.state.tick_history.clear()

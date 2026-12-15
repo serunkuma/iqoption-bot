@@ -39,7 +39,7 @@
       visibility: document.visibilityState,
     });
   };
-  setInterval(postStatus, 15000);
+  setInterval(postStatus, 5000);
 
   // -- chart panning ------------------------------------------------------
   // Synthetic input is not trusted. Some chart implementations ignore it; the

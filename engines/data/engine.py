@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Callable, Dict, Optional, Sequence
 
 from engines.data.candles import (
     CANDLE_SECONDS,
@@ -85,6 +85,26 @@ class DataEngine:
         self.on_candle_closed: Optional[Callable[[CandleSnapshot], None]] = None
         self._snapshot_failure_logged = False
         self._seeded_candle_source = False
+        self.last_error: str = ""
+
+    def progress(self) -> Dict[str, Any]:
+        """Return warm-up progress without changing causal market state."""
+
+        if self.candle_history is None:
+            return {
+                "completed_candles": 0,
+                "required_candles": 8,
+                "covered_candles": 0,
+                "required_covered_candles": 7,
+                "forming_start": None,
+                "forming_ticks": 0,
+                "gap_active": False,
+                "last_completed_start": None,
+                "last_error": self.last_error,
+            }
+        payload = dict(self.candle_history.progress())
+        payload["last_error"] = self.last_error
+        return payload
 
     def on_tick(
         self, price: float, timestamp: float
@@ -121,8 +141,10 @@ class DataEngine:
             self.latest_snapshot = snapshot
             self.latest_data_feature_snapshot = snapshot
             self._snapshot_failure_logged = False
+            self.last_error = ""
             return snapshot
         except (InsufficientFeatureData, ValueError) as exc:
+            self.last_error = str(exc)
             if not self._snapshot_failure_logged:
                 logger.warning(
                     "Feature snapshot unavailable for %s: %s", self.asset, exc
@@ -305,6 +327,7 @@ class DataEngine:
         self.latest_data_feature_snapshot = None
         self._seeded_candle_source = False
         self._snapshot_failure_logged = False
+        self.last_error = ""
 
     def update_settings(self, settings: Any) -> None:
         """Apply reloadable data-layer settings without resetting history."""

@@ -49,6 +49,7 @@ from engines.storage.history_csv import candles_path as history_candles_path
 from engines.storage.history_csv import read_candles
 from engines.storage.journals import RunJournals
 from engines.storage.ticks import TickStore
+from engines.telemetry.operator import SessionStats, build_operator_status
 from engines.telemetry.status import StatusReporter
 from iqoption_api import IQClient, IQOptionError, OrderLimits
 from iqoption_api.ticks import IDENTITY_FIELDS
@@ -144,6 +145,25 @@ def _signal_row(signal: Signal) -> dict[str, Any]:
 
 
 def _readiness_fields(runtime: SignalRuntime) -> dict[str, Any]:
+    warmup_fn = getattr(runtime, "warmup_status", None)
+    if callable(warmup_fn):
+        warmup = dict(warmup_fn())
+        return {
+            "snapshot_ready": warmup.get("snapshot_ready"),
+            "market_ready": warmup.get("market_ready"),
+            "tick_profiles_ready": warmup.get("tick_profiles_ready"),
+            "structure_ready": warmup.get("structure_ready"),
+            "hour_control_ready": warmup.get("hour_control_ready"),
+            "hour_edges_ready": warmup.get("hour_edges_ready"),
+            "warmup_reason": warmup.get("warmup_reason"),
+            "completed_candles": warmup.get("completed_candles"),
+            "required_candles": warmup.get("required_candles"),
+            "covered_candles": warmup.get("covered_candles"),
+            "required_covered_candles": warmup.get("required_covered_candles"),
+            "forming_ticks": warmup.get("forming_ticks"),
+            "warmup_eta_seconds": warmup.get("eta_seconds"),
+            "warmup_last_error": warmup.get("last_error"),
+        }
     readiness = runtime.readiness or {}
     return {
         "snapshot_ready": readiness.get("snapshot_ready"),
@@ -209,6 +229,12 @@ class _Lane:
     reload_attempts: int = 0
     last_reload_at: Optional[float] = None
     needs_manual_recovery: bool = False
+    pending_reload_id: Optional[Any] = None
+    reload_requested_at: Optional[float] = None
+    last_reload_ack_ok: Optional[bool] = None
+    last_reload_ack_at: Optional[float] = None
+    last_reload_error: Optional[str] = None
+    session_stats: Optional[SessionStats] = None
 
 
 async def _open_lane(
@@ -437,6 +463,10 @@ def _heartbeat_payload(
             "needs_manual_recovery": bool(
                 getattr(lane, "needs_manual_recovery", False)
             ),
+            "reload_pending": getattr(lane, "pending_reload_id", None) is not None,
+            "last_reload_ack_ok": getattr(lane, "last_reload_ack_ok", None),
+            "last_reload_ack_at": getattr(lane, "last_reload_ack_at", None),
+            "last_reload_error": getattr(lane, "last_reload_error", None),
             "market_open": (
                 _lane_schedule(lane).is_open(now)
                 if _lane_schedule(lane) is not None
@@ -480,6 +510,12 @@ def _heartbeat_payload(
         payload.update(execution_fields(lanes[0].execution))
     if portfolio is not None:
         payload["portfolio"] = portfolio.status()
+    execution_settings = getattr(settings, "execution", None)
+    if execution_settings is not None:
+        payload["stake"] = float(getattr(execution_settings, "stake", 0.0) or 0.0)
+        min_payout = getattr(execution_settings, "min_payout", None)
+        if min_payout is not None:
+            payload["min_payout"] = int(min_payout)
     return payload
 
 
@@ -537,11 +573,17 @@ async def _maybe_request_page_reload(
         return
     lane.reload_attempts = attempts + 1
     lane.last_reload_at = now
+    lane.reload_requested_at = now
+    lane.pending_reload_id = getattr(client, "last_reload_request_id", None)
+    lane.last_reload_ack_ok = None
+    lane.last_reload_ack_at = None
+    lane.last_reload_error = None
     status.event(
         "page_reload_requested",
         asset=symbol,
         attempt=lane.reload_attempts,
         seconds=round(age, 1),
+        request_id=lane.pending_reload_id,
     )
     LOGGER.warning(
         "[RECOVERY] %s feed silent %.0fs; requested page reload (attempt %d/%d)",
@@ -550,6 +592,87 @@ async def _maybe_request_page_reload(
         lane.reload_attempts,
         FEED_MAX_RELOADS,
     )
+
+
+def _check_reload_acks(
+    lanes: list,
+    client: Any,
+    *,
+    now: float,
+    status: Any,
+) -> None:
+    """Verify that the extension content script acknowledged a reload request."""
+
+    bridge = getattr(client, "bridge", None) if client is not None else None
+    finder = getattr(bridge, "find_ack", None)
+    for lane in lanes:
+        pending = getattr(lane, "pending_reload_id", None)
+        if pending is None:
+            continue
+        symbol = getattr(getattr(lane, "plan", None), "symbol", "?")
+        ack = None
+        if callable(finder):
+            try:
+                ack = finder("reload_tab", request_id=pending)
+            except Exception:
+                ack = None
+        if ack is not None:
+            lane.pending_reload_id = None
+            lane.last_reload_ack_at = now
+            lane.last_reload_ack_ok = bool(ack.get("ok"))
+            if lane.last_reload_ack_ok:
+                lane.last_reload_error = None
+                status.event(
+                    "page_reload_ack",
+                    asset=symbol,
+                    ok=True,
+                    request_id=pending,
+                )
+                LOGGER.info(
+                    "[RECOVERY] %s page reload acknowledged by extension",
+                    symbol,
+                )
+            else:
+                lane.last_reload_error = (
+                    "extension rejected reload request "
+                    f"(id={pending})"
+                )
+                status.event(
+                    "page_reload_ack",
+                    asset=symbol,
+                    ok=False,
+                    request_id=pending,
+                )
+                LOGGER.error(
+                    "[RECOVERY] %s page reload rejected by extension (id=%s)",
+                    symbol,
+                    pending,
+                )
+            continue
+        requested = getattr(lane, "reload_requested_at", None) or getattr(
+            lane, "last_reload_at", None
+        )
+        if requested is not None and now - float(requested) > 5.0:
+            lane.pending_reload_id = None
+            lane.last_reload_ack_at = now
+            lane.last_reload_ack_ok = False
+            lane.last_reload_error = (
+                "no reload ack from extension; refresh the IQ Option tab "
+                "after reloading the extension"
+            )
+            status.event(
+                "page_reload_unacked",
+                asset=symbol,
+                request_id=pending,
+                seconds=round(now - float(requested), 1),
+            )
+            LOGGER.error(
+                "[RECOVERY] %s page reload request (id=%s) was not acknowledged "
+                "by the extension; refresh the IQ Option tab after reloading "
+                "the extension",
+                symbol,
+                pending,
+            )
 
 
 async def _heartbeat_loop(
@@ -561,11 +684,17 @@ async def _heartbeat_loop(
     portfolio: Optional[Any] = None,
     stop: Optional[StopController] = None,
     client: Optional[Any] = None,
+    session_stats: Optional[SessionStats] = None,
+    schedules: Optional[Mapping[str, Any]] = None,
 ) -> None:
     warned: set[str] = set()
     started = time.time()
+    ready_state: dict[str, bool] = {}
+    first = True
     while True:
-        await asyncio.sleep(settings.telemetry.heartbeat_seconds)
+        if not first:
+            await asyncio.sleep(settings.telemetry.heartbeat_seconds)
+        first = False
         now = time.time()
         for lane in lanes:
             # Broker settlements land in the engine's queue even when the feed
@@ -580,7 +709,14 @@ async def _heartbeat_loop(
                     hook = getattr(lane.runtime, "on_settlement", None)
                     if callable(hook):
                         hook(settlement)
-                    _record_settlement(settlement, lane.counters, status)
+                    stats = session_stats or getattr(lane, "session_stats", None)
+                    _record_settlement(
+                        settlement,
+                        lane.counters,
+                        status,
+                        session_stats=stats,
+                    )
+        _check_reload_acks(lanes, client, now=now, status=status)
         for lane in lanes:
             schedule = _lane_schedule(lane)
             if schedule is not None and not schedule.is_open(now):
@@ -591,6 +727,8 @@ async def _heartbeat_loop(
                 lane.reload_attempts = 0
                 lane.last_reload_at = None
                 lane.needs_manual_recovery = False
+                lane.pending_reload_id = None
+                lane.reload_requested_at = None
                 warned.discard(lane.plan.symbol)
                 continue
             last = getattr(
@@ -628,25 +766,67 @@ async def _heartbeat_loop(
                 lane.feed_waiting = False
                 lane.stalled = False
                 warned.discard(lane.plan.symbol)
-        status.heartbeat(
-            _heartbeat_payload(
-                settings,
-                lanes,
-                run_id=run_id,
-                status="stopping" if stop is not None and stop.event.is_set() else "running",
-                portfolio=portfolio,
-            )
+            symbol = getattr(getattr(lane, "plan", None), "symbol", "?")
+            warmup_fn = getattr(lane.runtime, "warmup_status", None)
+            if callable(warmup_fn):
+                ready = bool(dict(warmup_fn()).get("market_ready", False))
+                previous = ready_state.get(symbol)
+                if previous is not None and previous != ready:
+                    if ready:
+                        status.event("market_ready", asset=symbol)
+                    else:
+                        status.event("warmup_started", asset=symbol)
+                ready_state[symbol] = ready
+        payload = _heartbeat_payload(
+            settings,
+            lanes,
+            run_id=run_id,
+            status="stopping" if stop is not None and stop.event.is_set() else "running",
+            portfolio=portfolio,
         )
+        status.heartbeat(payload)
+        publisher = getattr(client, "publish_system_status", None)
+        if (
+            client is not None
+            and session_stats is not None
+            and callable(publisher)
+        ):
+            schedule_map = dict(schedules or {})
+            if not schedule_map:
+                for lane in lanes:
+                    symbol = getattr(getattr(lane, "plan", None), "symbol", "?")
+                    schedule_map[symbol] = _lane_schedule(lane)
+            recent = getattr(status, "recent_events", None)
+            events = recent() if callable(recent) else []
+            try:
+                operator = build_operator_status(
+                    payload=payload,
+                    session_stats=session_stats,
+                    lanes=lanes,
+                    client=client,
+                    schedules=schedule_map,
+                    events=events,
+                    now=now,
+                )
+                await publisher(operator)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.exception("operator status publish failed")
 
 
 def _record_settlement(
     settlement: Any,
     counters: dict[str, int],
     status: StatusReporter,
+    *,
+    session_stats: Optional[SessionStats] = None,
 ) -> None:
     if settlement is None or settlement.trade is None:
         return
     counters["settlements"] = counters.get("settlements", 0) + 1
+    if session_stats is not None:
+        session_stats.record_settlement(settlement.trade)
     # The demo engine journals its own settlement with the broker ids;
     # paper settlement is journalled here.
     if settlement.trade.mode != "demo":
@@ -695,7 +875,10 @@ async def _consume(
     bar_size: Optional[int] = None,
     stop: Optional[StopController] = None,
     lane: Optional[Any] = None,
+    session_stats: Optional[SessionStats] = None,
 ) -> None:
+    if session_stats is None and lane is not None:
+        session_stats = getattr(lane, "session_stats", None)
     consecutive_errors = 0
     aggregator = BarAggregator(bar_size) if bar_size else None
     grid_sequence = 0
@@ -708,7 +891,12 @@ async def _consume(
         settlement = await execution.on_tick(tick_time, tick.current_price)
         if settlement is not None:
             runtime.on_settlement(settlement)
-        _record_settlement(settlement, counters, status)
+        _record_settlement(
+            settlement,
+            counters,
+            status,
+            session_stats=session_stats,
+        )
         if lane is not None and bool(getattr(lane, "feed_waiting", False)):
             reset = getattr(runtime, "reset_market_state", None)
             if callable(reset):
@@ -718,6 +906,11 @@ async def _consume(
             lane.reload_attempts = 0
             lane.last_reload_at = None
             lane.needs_manual_recovery = False
+            lane.pending_reload_id = None
+            lane.reload_requested_at = None
+            lane.last_reload_ack_ok = None
+            lane.last_reload_ack_at = None
+            lane.last_reload_error = None
             status.event(
                 "feed_recovered",
                 asset=getattr(getattr(lane, "plan", None), "symbol", getattr(runtime, "asset", "")),
@@ -771,6 +964,8 @@ async def _consume(
         if trade is None:
             return
         counters["trades"] += 1
+        if session_stats is not None:
+            session_stats.record_trade_open(trade)
         status.event(
             "trade_open",
             trade=trade.trade_id,
@@ -995,6 +1190,11 @@ async def _run_paper_async(
             else None
         ),
     )
+    session_stats = SessionStats(
+        run_id=run_id,
+        mode=settings.mode,
+        started_at=time.time(),
+    )
     lanes: list[_Lane] = []
     heartbeat_task: Optional[asyncio.Task] = None
     worker_tasks: list[asyncio.Task] = []
@@ -1047,6 +1247,7 @@ async def _run_paper_async(
                 status=status,
                 run_id=run_id,
             )
+            lane.session_stats = session_stats
             lanes.append(lane)
             block = run_payload["lanes"][index]
             block["signal"]["observation_grid"] = _observation_grid(plan)
@@ -1057,6 +1258,7 @@ async def _run_paper_async(
             }
         _apply_execution_metadata(run_payload, lanes[0].execution)
         run_payload["portfolio"] = portfolio.status()
+        session_stats.observe_balance(run_payload.get("execution", {}).get("balance"))
         session.write()
         LOGGER.info(
             "[START] run=%s lanes=%s mode=%s adapter=%s max_open=%s per_asset=%s",
@@ -1086,6 +1288,7 @@ async def _run_paper_async(
                 portfolio=portfolio,
                 stop=stop,
                 client=client,
+                session_stats=session_stats,
             )
         )
         worker_tasks = [
@@ -1128,6 +1331,8 @@ async def _run_paper_async(
             if close_settlement is not None:
                 key = "settlements" if close_settlement.settled else "unresolved"
                 lane.counters[key] += 1
+                if close_settlement.trade is not None:
+                    session_stats.record_settlement(close_settlement.trade)
         await client.close()
         archives: dict[str, Any] = {}
         for lane in lanes:
@@ -1148,6 +1353,11 @@ async def _run_paper_async(
                 "lanes": _final_lane_blocks(lanes, run_payload, archives),
                 "failed_lanes": failed_lanes,
                 "portfolio": portfolio.status(),
+                "session_stats": session_stats.to_dict(
+                    open_trades=portfolio.count(),
+                    ticks=int(counters.get("ticks", 0) or 0),
+                    signals=int(counters.get("signals", 0) or 0),
+                ),
             },
             execution=lanes[0].execution if lanes else None,
             broker_journal=broker_journal_path(settings),

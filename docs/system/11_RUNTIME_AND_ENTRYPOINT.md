@@ -118,11 +118,45 @@ A feed with no ticks for 90s is logged as `feed_stalled` and moves the lane to
 `feed_waiting`; it does not stop the run. During open market, a flat lane that
 stays silent for 120s asks the owning extension tab to reload the page (with
 a 300s retry cooldown, up to three attempts, then manual-recovery waiting). Open
-trades are never interrupted by a reload. On tick resume the lane resets its
-market history/physics and requires warm-up again. Scheduled closures use the
-same wait semantics without reloads. Completed broker settlements are drained
-by the heartbeat, so counters and cooldown do not wait for a tick; only
+trades are never interrupted by a reload. Reload requests are acknowledged by
+the extension content script; a missing `IQ_ACK` is logged as
+`page_reload_unacked` and surfaced in the popup. On tick resume the lane resets
+its market history/physics and requires warm-up again. Scheduled closures use
+the same wait semantics without reloads. Completed broker settlements are
+drained by the heartbeat, so counters and cooldown do not wait for a tick; only
 Ctrl+C/SIGTERM or fatal errors end the run.
+
+---
+
+## Operator Status Popup
+
+Each heartbeat (and immediately on start) the runner builds an operator status
+document (`engines/telemetry/operator.py`) and pushes it over the existing
+bridge as `IQ_SYSTEM_STATUS`. The extension v1.2 content script forwards it to
+its background service worker, which stores it in `chrome.storage.session` and
+renders it in the **IQ Bot Status** popup.
+
+The popup shows:
+
+- overall state (`WARMING UP`, `READY`, `TRADE OPEN`, `WAITING FOR FEED`,
+  `MANUAL RECOVERY NEEDED`, `MARKET CLOSED`, `HALTED`, `RUNNER OFFLINE`) and
+  the current blocking gate;
+- warm-up progress: completed candles / 8, tick-covered candles / 7, forming
+  ticks, readiness flags, and ETA;
+- this-session statistics: runtime, trades opened, open trades, W/L/D, win
+  rate, net P&L, balance change, staked, loss streak, last trade;
+- persistent UTC-day ledger totals, labelled separately from the session;
+- open trade direction, stake, payout, entry, option ID, and expiry countdown;
+- feed health: page WebSocket state and last message age, extension bridge
+  connection, frames forwarded, captured candle active_ids, ticks, stale ticks;
+- recovery state: reload attempts, acknowledgement/error, schedule open/closed;
+- recent state-transition events and an extension toolbar badge
+  (`LIVE` / `OK` / `WAIT` / `ERR` / `OFF`).
+
+Session statistics live in the runner process and survive feed recovery/page
+reloads; the live-day ledger persists across restarts. A draw is counted
+separately and excluded from the decided win rate; open trades count as opened,
+not settled.
 
 ---
 

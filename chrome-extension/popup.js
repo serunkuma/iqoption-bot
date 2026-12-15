@@ -1,0 +1,544 @@
+const STORAGE_KEY = "iqOperatorStateV1";
+const OFFLINE_AFTER_MS = 15000;
+const PAGE_SAMPLE_STALE_MS = 35000;
+
+let previousFrames = null;
+let framesRatePerMinute = null;
+
+function byId(id) {
+  return document.getElementById(id);
+}
+
+function setText(id, value) {
+  const el = byId(id);
+  if (!el) return;
+  el.textContent = value === null || value === undefined || value === "" ? "—" : String(value);
+}
+
+function setClass(el, className) {
+  if (el) el.className = className;
+}
+
+function money(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "—";
+  const sign = number > 0 ? "+" : "";
+  return `${sign}$${number.toFixed(2)}`;
+}
+
+function plainMoney(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "—";
+  return `$${number.toFixed(2)}`;
+}
+
+function pnlClass(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || Math.abs(number) < 0.005) return "flat";
+  return number > 0 ? "positive" : "negative";
+}
+
+function formatDuration(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hours > 0) return `${hours}h ${String(minutes).padStart(2, "0")}m`;
+  if (minutes > 0) return `${minutes}m ${String(secs).padStart(2, "0")}s`;
+  return `${secs}s`;
+}
+
+function formatAge(ms) {
+  const number = Number(ms);
+  if (!Number.isFinite(number)) return "—";
+  if (number < 1000) return "just now";
+  const seconds = Math.floor(number / 1000);
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s ago`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m ago`;
+}
+
+function formatClock(value) {
+  if (value === null || value === undefined) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function setPnl(id, value) {
+  const el = byId(id);
+  if (!el) return;
+  el.textContent = money(value);
+  el.className = `value pnl ${pnlClass(value)}`;
+}
+
+function setHintColored(id, value, tone) {
+  const el = byId(id);
+  if (!el) return;
+  el.textContent = value;
+  el.className = `hint ${tone || ""}`.trim();
+}
+
+function renderHeader(state, runner) {
+  const status = runner && runner.status ? runner.status : null;
+  setText("assetName", status ? status.asset : "no runner status");
+  setText("activeId", status && status.active_id !== null ? `active_id ${status.active_id}` : "active_id —");
+  const mode = status ? String(status.mode || "unknown").toLowerCase() : "unknown";
+  setText("modeBadge", mode.toUpperCase());
+  setClass(byId("modeBadge"), `pill mode-${mode}`);
+  setText(
+    "extVersion",
+    `ext ${chrome.runtime.getManifest ? chrome.runtime.getManifest().version : "?"}`
+  );
+  setText("footerExt", `extension ${chrome.runtime.getManifest ? chrome.runtime.getManifest().version : "?"}`);
+}
+
+function renderOffline(state, runnerStatus, runnerAge) {
+  const banner = byId("offlineBanner");
+  const offline = !runnerStatus || !Number.isFinite(runnerAge) || runnerAge > OFFLINE_AFTER_MS;
+  if (!offline) {
+    banner.classList.add("hidden");
+    return false;
+  }
+  banner.classList.remove("hidden");
+  if (!runnerStatus) {
+    setText("offlineText", "No status received yet. Start the runner.");
+    setText("stateHeadline", "WAITING FOR RUNNER");
+    setText("stateDetail", "Start runner.py; this popup updates when the first heartbeat arrives.");
+    setText("updatedAge", "no heartbeat");
+  } else {
+    setText("offlineText", `Last heartbeat ${formatAge(runnerAge)}.`);
+    setText("stateHeadline", "RUNNER OFFLINE");
+    setText("stateDetail", `No heartbeat for ${formatAge(runnerAge)} — check the terminal.`);
+    setText("updatedAge", `last heartbeat ${formatAge(runnerAge)}`);
+  }
+  setClass(byId("stateCard"), "card state-card state-offline");
+  return true;
+}
+
+function renderStateCard(status, now, offline) {
+  if (offline) return;
+  const card = byId("stateCard");
+  setClass(card, `card state-card state-${status.state || "offline"}`);
+  setText("stateHeadline", status.headline || "—");
+  setText("stateDetail", status.detail || "—");
+  const age = now - Number(status.updated_at) * 1000;
+  setText("updatedAge", `updated ${formatAge(age)}`);
+  setText("runId", status.run_id || "");
+  setText("footerHeartbeat", `heartbeat ${formatAge(age)}`);
+}
+
+function renderWarmup(status) {
+  const warmup = status.warmup || {};
+  const completed = Number(warmup.completed_candles || 0);
+  const required = Number(warmup.required_candles || 8);
+  const covered = Number(warmup.covered_candles || 0);
+  const requiredCovered = Number(warmup.required_covered_candles || 7);
+  const percent = required > 0 ? Math.min(100, (completed / required) * 100) : 0;
+  const fill = byId("warmupFill");
+  fill.style.width = `${percent}%`;
+  setClass(fill, `progress-fill${warmup.market_ready ? " ready" : ""}`);
+
+  setText("warmupText", `Candles ${completed}/${required} · tick-covered ${covered}/${requiredCovered} · forming ${Number(warmup.forming_ticks || 0)} ticks`);
+  const eta = Number(warmup.eta_seconds);
+  if (warmup.market_ready) {
+    setText("warmupEta", "READY");
+  } else if (Number.isFinite(eta) && eta > 0) {
+    setText("warmupEta", `ETA ${formatDuration(eta)}`);
+  } else {
+    setText("warmupEta", "—");
+  }
+
+  const flags = [
+    ["checkSnapshot", Boolean(warmup.snapshot_ready), "Snapshot"],
+    ["checkProfiles", Boolean(warmup.tick_profiles_ready), "Profiles"],
+    ["checkMarket", Boolean(warmup.market_ready), "Market ready"],
+  ];
+  for (const [id, ready, label] of flags) {
+    const el = byId(id);
+    el.textContent = `${ready ? "✓" : "•"} ${label}`;
+    setClass(el, `check${ready ? " ready" : ""}`);
+  }
+
+  const rejection = status.rejection || {};
+  const gate = rejection.gate ? String(rejection.gate).replaceAll("_", " ") : "—";
+  const reason = rejection.reason || "";
+  const gateLine = byId("gateLine");
+  if (warmup.market_ready) {
+    gateLine.textContent = reason ? `Current gate: ${gate} — ${reason}` : `Current gate: ${gate}`;
+    setClass(gateLine, "gate-line");
+  } else {
+    const parts = [gate === "—" ? "warmup" : gate];
+    if (reason) parts.push(reason);
+    gateLine.textContent = `Blocking: ${parts.join(" — ")}`;
+    setClass(gateLine, "gate-line warn");
+  }
+  if (warmup.last_error) {
+    gateLine.textContent += ` · ${warmup.last_error}`;
+  }
+
+  const market = status.market || {};
+  const marketPill = byId("marketPill");
+  if (market.open === false) {
+    marketPill.textContent = "market closed";
+    setClass(marketPill, "mini-pill warn");
+  } else if (market.entry_allowed === false) {
+    marketPill.textContent = "pre-close";
+    setClass(marketPill, "mini-pill warn");
+  } else {
+    marketPill.textContent = "market open";
+    setClass(marketPill, "mini-pill good");
+  }
+  const marketBits = [];
+  if (market.configured === false) marketBits.push("no schedule configured");
+  else {
+    marketBits.push(market.open ? "market open" : "market closed");
+    marketBits.push(market.entry_allowed ? "entries allowed" : "entries blocked");
+    if (market.entry_buffer_seconds !== undefined) {
+      marketBits.push(`buffer ${market.entry_buffer_seconds}s`);
+    }
+  }
+  if (market.block_reason) marketBits.push(`block: ${market.block_reason}`);
+  setText("marketLine", scheduleSummary(marketBits, market));
+}
+
+function scheduleSummary(bits, market) {
+  return bits.join(" · ");
+}
+
+function renderSession(status) {
+  const session = status.session || {};
+  const mode = String(status.mode || "paper").toLowerCase();
+  setText("sessionRuntime", formatDuration(session.runtime_seconds));
+  setText("sessionTrades", `${Number(session.trades_opened || 0)}`);
+  setText("sessionOpen", `${Number(session.open_trades || 0)} open · ${Number(session.settled || 0)} settled`);
+  setText("sessionWld", `${Number(session.wins || 0)} / ${Number(session.losses || 0)} / ${Number(session.draws || 0)}`);
+  const winRate = session.win_rate;
+  setText(
+    "sessionWinRate",
+    winRate === null || winRate === undefined
+      ? "win rate —"
+      : `win rate ${(Number(winRate) * 100).toFixed(1)}%`
+  );
+  setPnl("sessionNet", session.net_pnl);
+  setText("sessionStaked", `${plainMoney(session.staked)} staked`);
+  setText("sessionBalance", plainMoney(session.current_balance));
+  const change = Number(session.balance_change);
+  const changeEl = byId("sessionBalanceChange");
+  if (session.starting_balance === null || session.starting_balance === undefined) {
+    changeEl.textContent = "start balance —";
+    changeEl.className = "hint";
+  } else {
+    changeEl.textContent = `start ${plainMoney(session.starting_balance)} (${money(change)})`;
+    changeEl.className = `hint ${change > 0 ? "good-text" : change < 0 ? "bad-text" : ""}`;
+  }
+  setText("sessionStreak", `${Number(session.losing_streak || 0)} / max ${Number(session.max_losing_streak || 0)}`);
+  setText("sessionSettled", `${Number(session.settled || 0)} settled`);
+  setText("sessionStake", status.stake !== null && status.stake !== undefined ? `${plainMoney(status.stake)} fixed` : "—");
+  setText("sessionSignals", `${Number(session.signals || 0)} signals · ${Number(session.ticks || 0)} ticks`);
+
+  const last = session.last_trade;
+  const lastEl = byId("sessionLastTrade");
+  if (!last) {
+    lastEl.textContent = "No trade yet this session.";
+  } else if (last.outcome === "open") {
+    lastEl.innerHTML = "";
+    const strong = document.createElement("strong");
+    strong.textContent = `OPEN ${String(last.direction || "").toUpperCase()}`;
+    lastEl.append(strong, ` · ${plainMoney(last.stake)} @ ${last.payout ?? "—"}% · ${formatClock(Number(last.at) * 1000)}`);
+  } else {
+    lastEl.innerHTML = "";
+    const strong = document.createElement("strong");
+    strong.textContent = `${String(last.outcome || "settled").toUpperCase()} ${String(last.direction || "").toUpperCase()}`;
+    const tone = last.outcome === "win" ? "good-text" : last.outcome === "loss" ? "bad-text" : "";
+    strong.className = tone;
+    lastEl.append(
+      strong,
+      ` · ${money(last.profit)} · ${plainMoney(last.stake)} stake · ${formatClock(Number(last.at) * 1000)}`
+    );
+  }
+  if (mode === "paper") {
+    setText("sessionStake", status.stake !== null && status.stake !== undefined ? `${plainMoney(status.stake)} paper` : "paper");
+  }
+}
+
+function renderDay(status) {
+  const day = status.live_day;
+  if (!day) {
+    byId("dayEmpty").classList.remove("hidden");
+    byId("dayBody").classList.add("hidden");
+    setText("dayDate", "—");
+    return;
+  }
+  byId("dayEmpty").classList.add("hidden");
+  byId("dayBody").classList.remove("hidden");
+  setText("dayDate", day.day || "UTC day");
+  setText("dayTrades", `${Number(day.trades || 0)}`);
+  setText("dayWld", `${Number(day.wins || 0)}W / ${Number(day.losses || 0)}L / ${Number(day.draws || 0)}D`);
+  setPnl("dayNet", day.net_pnl);
+  setText("dayStake", `stake ${plainMoney(day.stake)}`);
+}
+
+function renderOpenTrade(status, now) {
+  const trade = status.open_trade;
+  const body = byId("openTradeBody");
+  const empty = byId("openTradeEmpty");
+  if (!trade) {
+    body.classList.add("hidden");
+    body.replaceChildren();
+    empty.classList.remove("hidden");
+    setText("openTradeStatus", "flat");
+    return;
+  }
+  empty.classList.add("hidden");
+  body.classList.remove("hidden");
+  body.replaceChildren();
+  const expiry = Number(trade.expiry_time);
+  const remaining = Number.isFinite(expiry) ? Math.max(0, Math.ceil(expiry - now / 1000)) : null;
+  setText("openTradeStatus", remaining !== null ? `expires in ${remaining}s` : "open");
+  const rows = [
+    ["Direction", String(trade.direction || "—").toUpperCase(), `value direction-${String(trade.direction || "").toLowerCase()}`],
+    ["Stake / payout", `${plainMoney(trade.stake)} @ ${trade.payout ?? "—"}%`, "value"],
+    ["Entry", trade.entry_price !== null && trade.entry_price !== undefined ? Number(trade.entry_price).toFixed(2) : "—", "value"],
+    ["Option ID", trade.option_id ?? "—", "value small-value"],
+  ];
+  for (const [label, value, cls] of rows) {
+    const row = document.createElement("div");
+    row.className = "trade-row";
+    const labelEl = document.createElement("div");
+    labelEl.className = "label";
+    labelEl.textContent = label;
+    const valueEl = document.createElement("div");
+    valueEl.className = cls;
+    valueEl.textContent = String(value);
+    row.append(labelEl, valueEl);
+    body.append(row);
+  }
+}
+
+function renderFeed(status, state, now) {
+  const page = state.page || null;
+  const health = state.health || null;
+  const bridge = state.bridge || null;
+  const extension = status.extension || {};
+  const lane = status.lane || {};
+  const feed = lane.feed || {};
+
+  if (page) {
+    const socket = String(page.socket || "unknown");
+    const socketEl = byId("pageSocket");
+    socketEl.textContent = socket;
+    socketEl.className = `health-value ${socket === "OPEN" ? "good-text" : "bad-text"}`;
+    const ageMs = Number(page.last_message_age_ms || 0) + Math.max(0, now - Number(page.received_at || now));
+    setText("pageMsgAge", `last msg ${formatAge(ageMs)}`);
+    const statusAge = now - Number(page.received_at || 0);
+    setText("pageStatusAge", `page report ${formatAge(statusAge)}`);
+    if (statusAge > PAGE_SAMPLE_STALE_MS) {
+      setHintColored("pageStatusAge", `stale page report ${formatAge(statusAge)}`, "warn-text");
+    }
+    setText("pageVisibility", page.visibility || "unknown");
+    const visEl = byId("pageVisibility");
+    visEl.className = `health-value ${page.visibility === "visible" ? "good-text" : "warn-text"}`;
+  } else {
+    setText("pageSocket", "no report");
+    setClass(byId("pageSocket"), "health-value warn-text");
+    setText("pageMsgAge", "refresh page with ext 1.2");
+    setText("pageVisibility", "—");
+    setText("pageStatusAge", "—");
+  }
+
+  const bridgeConnected = Boolean(
+    (bridge && bridge.connected) ||
+      (health && health.bridge_connected) ||
+      extension.bridge_connected
+  );
+  const bridgeEl = byId("bridgeState");
+  bridgeEl.textContent = bridgeConnected ? "CONNECTED" : "DISCONNECTED";
+  bridgeEl.className = `health-value ${bridgeConnected ? "good-text" : "bad-text"}`;
+  setText("bridgeClients", `${Number(extension.clients || 0)} tab client(s) · ws 8766`);
+
+  if (health && Number.isFinite(Number(health.frames_forwarded))) {
+    const frames = Number(health.frames_forwarded);
+    const at = Number(health.received_at || now);
+    if (previousFrames && at > previousFrames.at) {
+      const deltaFrames = frames - previousFrames.frames;
+      if (deltaFrames >= 0) {
+        framesRatePerMinute = (deltaFrames / (at - previousFrames.at)) * 60000;
+      }
+    }
+    previousFrames = { frames, at };
+    setText(
+      "framesForwarded",
+      framesRatePerMinute === null ? `${frames}` : `${frames} (${Math.round(framesRatePerMinute)}/min)`
+    );
+    const lastFrame = Number(health.last_frame_at);
+    setText(
+      "captureAge",
+      Number.isFinite(lastFrame) && lastFrame > 0 ? `last frame ${formatAge(now - lastFrame)}` : "no frames yet"
+    );
+  } else {
+    setText("framesForwarded", "—");
+    setText("captureAge", "—");
+  }
+  const captureAge = Number(extension.last_capture_age_seconds);
+  if (Number.isFinite(captureAge)) {
+    const current = Math.max(0, captureAge * 1000 + 5000);
+    setHintColored("captureAge", `runner capture ${formatAge(current)}`, captureAge > 10 ? "warn-text" : "");
+  }
+
+  const ticks = lane.ticks !== undefined ? lane.ticks : status.counts ? status.counts.ticks : 0;
+  setText("tickCount", `${Number(ticks || 0)}`);
+  const tickAge = Number(lane.tick_age_seconds);
+  setHintColored(
+    "tickAge",
+    Number.isFinite(tickAge) ? `last tick ${tickAge.toFixed(1)}s ago` : "no ticks yet",
+    Number.isFinite(tickAge) && tickAge > 10 ? "warn-text" : ""
+  );
+  const ids = lane.active_ids || {};
+  const idEntries = Object.entries(ids).sort((a, b) => Number(b[1]) - Number(a[1]));
+  setText(
+    "activeIds",
+    idEntries.length ? idEntries.slice(0, 4).map(([id, count]) => `${id}: ${count}`).join(", ") : "none yet"
+  );
+  const accepted = feed.accepted !== undefined ? feed.accepted : feed.bridge_received;
+  setText(
+    "feedCounts",
+    `accepted ${accepted ?? "—"} · stale ${feed.bridge_stale ?? 0} · malformed ${feed.bridge_malformed ?? 0}`
+  );
+
+  const feedState = lane.feed_state || "unknown";
+  const feedPill = byId("feedStatePill");
+  feedPill.textContent = feedState.replaceAll("_", " ");
+  setClass(
+    feedPill,
+    `title-sub ${feedState === "running" ? "good-text" : feedState === "needs_manual_recovery" ? "bad-text" : "warn-text"}`
+  );
+}
+
+function renderRecovery(status) {
+  const lane = status.lane || {};
+  setText("recoveryFeedState", String(lane.feed_state || "—").replaceAll("_", " "));
+  setText("reloadAttempts", `${Number(lane.reload_attempts || 0)}`);
+  let ackText = "none";
+  let tone = "";
+  if (lane.reload_pending) {
+    ackText = "requested — waiting for ack";
+    tone = "warn";
+  } else if (lane.last_reload_ack_ok === true) {
+    ackText = `acknowledged ${formatClock(Number(lane.last_reload_ack_at) * 1000)}`;
+    tone = "ok";
+  } else if (lane.last_reload_ack_ok === false) {
+    ackText = lane.last_reload_error || "not acknowledged";
+    tone = "bad";
+  }
+  setText("reloadAck", ackText);
+  const ackEl = byId("reloadAck");
+  ackEl.className = tone === "bad" ? "bad-text" : tone === "warn" ? "warn-text" : tone === "ok" ? "good-text" : "";
+
+  const market = status.market || {};
+  const scheduleBits = [];
+  scheduleBits.push(market.configured === false ? "not configured" : market.open ? "open" : "closed");
+  scheduleBits.push(market.entry_allowed === false ? "entries blocked" : "entries allowed");
+  if (market.block_reason) scheduleBits.push(market.block_reason);
+  setText("scheduleText", scheduleBits.join(" · "));
+
+  const pill = byId("recoveryPill");
+  const manual = byId("manualRecovery");
+  if (lane.needs_manual_recovery) {
+    pill.textContent = "manual recovery";
+    pill.className = "mini-pill bad";
+    manual.classList.remove("hidden");
+  } else if (lane.feed_state === "waiting_for_feed") {
+    pill.textContent = "waiting";
+    pill.className = "mini-pill warn";
+    manual.classList.add("hidden");
+  } else if (lane.last_reload_ack_ok === false && lane.reload_attempts > 0) {
+    pill.textContent = "reload unacked";
+    pill.className = "mini-pill bad";
+    manual.classList.add("hidden");
+  } else {
+    pill.textContent = "ok";
+    pill.className = "mini-pill good";
+    manual.classList.add("hidden");
+  }
+}
+
+function formatEventFields(fields) {
+  const pairs = [];
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === null || value === undefined || value === "") continue;
+    if (typeof value === "number") {
+      pairs.push(`${key}=${Number.isInteger(value) ? value : value.toFixed(2)}`);
+    } else {
+      pairs.push(`${key}=${value}`);
+    }
+  }
+  return pairs.join(" ");
+}
+
+function renderEvents(status) {
+  const container = byId("eventsList");
+  container.replaceChildren();
+  const events = Array.isArray(status.events) ? status.events : [];
+  if (!events.length) {
+    const empty = document.createElement("div");
+    empty.className = "event empty";
+    empty.textContent = "No events yet.";
+    container.append(empty);
+    return;
+  }
+  const recent = [...events].reverse().slice(0, 10);
+  for (const event of recent) {
+    const row = document.createElement("div");
+    row.className = "event";
+    const time = document.createElement("span");
+    time.className = "event-time";
+    time.textContent = formatClock(event.t);
+    const kind = document.createElement("span");
+    kind.className = "event-kind";
+    kind.textContent = String(event.kind || "event").replaceAll("_", " ");
+    const fields = document.createElement("span");
+    fields.className = "event-fields";
+    const rest = { ...event };
+    delete rest.t;
+    delete rest.kind;
+    fields.textContent = formatEventFields(rest);
+    row.append(time, kind, fields);
+    container.append(row);
+  }
+}
+
+function render(state) {
+  const now = Date.now();
+  const runner = state && state.runner ? state.runner : null;
+  const runnerStatus = runner && runner.status ? runner.status : null;
+  const runnerAge = runner ? now - Number(runner.received_at || 0) : Number.POSITIVE_INFINITY;
+  renderHeader(state, runner);
+  const offline = renderOffline(state, runnerStatus, runnerAge);
+  if (offline) {
+    setText("recoveryFeedState", "offline");
+    return;
+  }
+  renderStateCard(runnerStatus, now, false);
+  renderWarmup(runnerStatus);
+  renderSession(runnerStatus);
+  renderDay(runnerStatus);
+  renderOpenTrade(runnerStatus, now);
+  renderFeed(runnerStatus, state, now);
+  renderRecovery(runnerStatus);
+  renderEvents(runnerStatus);
+  setText("footerHeartbeat", `heartbeat ${formatAge(runnerAge)}`);
+}
+
+async function refresh() {
+  try {
+    const got = await chrome.storage.session.get(STORAGE_KEY);
+    render(got[STORAGE_KEY] || {});
+  } catch (error) {
+    render({});
+  }
+}
+
+refresh();
+setInterval(refresh, 1000);

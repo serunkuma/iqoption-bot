@@ -12,7 +12,7 @@ import logging
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
 from . import protocol
 from .errors import (
@@ -106,6 +106,7 @@ class IQClient:
         self._offset_ms = 0
         self._request_id = REQUEST_ID_BASE
         self._trades = 0
+        self.last_reload_request_id: Optional[int] = None
         self._server: Optional[asyncio.Task] = None
 
     def _known_names(self) -> dict[str, str]:
@@ -330,13 +331,23 @@ class IQClient:
 
         from .transport import COMMAND_SOURCE
 
+        request_id = self._next_request_id()
+        self.last_reload_request_id = request_id
         message = {
             "source": COMMAND_SOURCE,
             "action": "reload_tab",
-            "id": self._next_request_id(),
+            "id": request_id,
         }
         sent = await self.bridge.send_one(message, active_id=active_id)
         return bool(sent)
+
+    async def publish_system_status(self, payload: Mapping[str, Any]) -> int:
+        """Push the operator status document to connected extension tabs."""
+
+        try:
+            return await self.bridge.publish_status(payload)
+        except Exception:
+            return 0
 
     def subscribe(
         self,

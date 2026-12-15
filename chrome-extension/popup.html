@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>IQ Bot Status</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div>
+          <div class="brand">IQ OPTION BOT</div>
+          <div class="sub">
+            <span id="assetName">—</span>
+            <span class="sep">·</span>
+            <span id="activeId">—</span>
+          </div>
+        </div>
+        <div class="header-right">
+          <span id="modeBadge" class="pill mode-unknown">—</span>
+          <span id="extVersion" class="ext-version">ext</span>
+        </div>
+      </header>
+
+      <div id="offlineBanner" class="banner hidden">
+        <strong>Runner offline.</strong>
+        <span id="offlineText">No heartbeat yet.</span>
+      </div>
+
+      <section id="stateCard" class="card state-card state-offline">
+        <div class="state-row">
+          <span id="stateDot" class="dot"></span>
+          <div class="state-copy">
+            <div id="stateHeadline" class="state-headline">WAITING FOR DATA</div>
+            <div id="stateDetail" class="state-detail">Open an IQ Option tab and start the runner.</div>
+          </div>
+        </div>
+        <div class="meta-row">
+          <span id="updatedAge">never updated</span>
+          <span id="runId" class="mono"></span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>Can it trade?</span>
+          <span id="marketPill" class="mini-pill">market —</span>
+        </div>
+        <div class="checks">
+          <span id="checkSnapshot" class="check">Snapshot</span>
+          <span id="checkProfiles" class="check">Profiles</span>
+          <span id="checkMarket" class="check">Market ready</span>
+        </div>
+        <div class="progress" aria-label="warm-up progress">
+          <div id="warmupFill" class="progress-fill"></div>
+        </div>
+        <div class="row between">
+          <span id="warmupText" class="small">Warm-up —</span>
+          <span id="warmupEta" class="small strong">—</span>
+        </div>
+        <div id="gateLine" class="gate-line">—</div>
+        <div id="marketLine" class="small dim">Schedule —</div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>This session</span>
+          <span id="sessionRuntime" class="title-sub">—</span>
+        </div>
+        <div class="metric-grid">
+          <div class="metric">
+            <div class="label">Trades</div>
+            <div id="sessionTrades" class="value">—</div>
+            <div id="sessionOpen" class="hint">—</div>
+          </div>
+          <div class="metric">
+            <div class="label">W / L / D</div>
+            <div id="sessionWld" class="value">—</div>
+            <div id="sessionWinRate" class="hint">—</div>
+          </div>
+          <div class="metric">
+            <div class="label">Net P&amp;L</div>
+            <div id="sessionNet" class="value pnl">—</div>
+            <div id="sessionStaked" class="hint">—</div>
+          </div>
+          <div class="metric">
+            <div class="label">Balance</div>
+            <div id="sessionBalance" class="value">—</div>
+            <div id="sessionBalanceChange" class="hint">—</div>
+          </div>
+          <div class="metric">
+            <div class="label">Loss streak</div>
+            <div id="sessionStreak" class="value">—</div>
+            <div id="sessionSettled" class="hint">—</div>
+          </div>
+          <div class="metric">
+            <div class="label">Stake / Signals</div>
+            <div id="sessionStake" class="value">—</div>
+            <div id="sessionSignals" class="hint">—</div>
+          </div>
+        </div>
+        <div id="sessionLastTrade" class="last-trade">No settled trade yet this session.</div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>Today — all runs</span>
+          <span id="dayDate" class="title-sub">—</span>
+        </div>
+        <div id="dayBody" class="day-grid">
+          <div class="metric">
+            <div class="label">Trades</div>
+            <div id="dayTrades" class="value">—</div>
+            <div id="dayWld" class="hint">—</div>
+          </div>
+          <div class="metric">
+            <div class="label">Net P&amp;L</div>
+            <div id="dayNet" class="value pnl">—</div>
+            <div id="dayStake" class="hint">—</div>
+          </div>
+        </div>
+        <div id="dayEmpty" class="small dim hidden">No persistent live-day ledger for this mode.</div>
+      </section>
+
+      <section id="openTradeCard" class="card">
+        <div class="card-title">
+          <span>Open position</span>
+          <span id="openTradeStatus" class="title-sub">flat</span>
+        </div>
+        <div id="openTradeEmpty" class="small dim">Flat — no open position.</div>
+        <div id="openTradeBody" class="trade-body hidden"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>Feed &amp; data</span>
+          <span id="feedStatePill" class="title-sub">—</span>
+        </div>
+        <div class="health-grid">
+          <div class="health">
+            <div class="label">Page socket</div>
+            <div id="pageSocket" class="health-value">—</div>
+            <div id="pageMsgAge" class="hint">—</div>
+          </div>
+          <div class="health">
+            <div class="label">Extension bridge</div>
+            <div id="bridgeState" class="health-value">—</div>
+            <div id="bridgeClients" class="hint">—</div>
+          </div>
+          <div class="health">
+            <div class="label">Frames forwarded</div>
+            <div id="framesForwarded" class="health-value">—</div>
+            <div id="captureAge" class="hint">—</div>
+          </div>
+          <div class="health">
+            <div class="label">Ticks</div>
+            <div id="tickCount" class="health-value">—</div>
+            <div id="tickAge" class="hint">—</div>
+          </div>
+          <div class="health">
+            <div class="label">Active IDs seen</div>
+            <div id="activeIds" class="health-value small-value">—</div>
+            <div id="feedCounts" class="hint">—</div>
+          </div>
+          <div class="health">
+            <div class="label">Visibility</div>
+            <div id="pageVisibility" class="health-value">—</div>
+            <div id="pageStatusAge" class="hint">—</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">
+          <span>Recovery &amp; schedule</span>
+          <span id="recoveryPill" class="mini-pill">ok</span>
+        </div>
+        <div class="kv"><span>Feed state</span><span id="recoveryFeedState">—</span></div>
+        <div class="kv"><span>Reload attempts</span><span id="reloadAttempts">—</span></div>
+        <div class="kv"><span>Last reload</span><span id="reloadAck">—</span></div>
+        <div class="kv"><span>Schedule</span><span id="scheduleText">—</span></div>
+        <div id="manualRecovery" class="manual hidden">
+          Feed is silent and automatic reloads were exhausted. Refresh the IQ Option
+          Traderoom tab, keep the asset chart open, and leave the runner running.
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title"><span>Recent events</span></div>
+        <div id="eventsList" class="events">
+          <div class="event empty">No events yet.</div>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span id="footerHeartbeat">heartbeat —</span>
+        <span id="footerExt">extension —</span>
+      </footer>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>

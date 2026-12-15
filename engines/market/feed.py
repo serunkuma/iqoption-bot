@@ -68,6 +68,19 @@ class BridgeFeed:
         )
         return counters
 
+    def diagnostics(self) -> dict[str, object]:
+        """Feed counters plus the candle active_ids observed on the bridge."""
+
+        ticks = getattr(self.client, "ticks", None)
+        active_ids = getattr(ticks, "active_ids", None) or {}
+        return {
+            "stats": self.stats,
+            "active_ids": {
+                int(active_id): int(count)
+                for active_id, count in dict(active_ids).items()
+            },
+        }
+
     # -- consumption -------------------------------------------------------
 
     async def next_tick(self) -> TickData:

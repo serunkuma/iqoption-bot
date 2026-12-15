@@ -1,6 +1,23 @@
 const CAPTURE_URL = "ws://localhost:8766";
 const RECONNECT_DELAY_MS = 2000;
 const MAX_QUEUED_CAPTURE = 2000;
+const HEALTH_REPORT_MS = 3000;
+
+let framesForwarded = 0;
+let lastFrameAt = 0;
+
+function sendToBackground(message) {
+  try {
+    chrome.runtime.sendMessage(
+      { source: "IQ_CONTENT", ...message },
+      () => {
+        void chrome.runtime.lastError;
+      }
+    );
+  } catch {
+    // Extension context can be invalidated by an extension reload.
+  }
+}
 
 class Forwarder {
   constructor(url, label, maxQueue, onMessage) {
@@ -8,6 +25,7 @@ class Forwarder {
     this.label = label;
     this.maxQueue = maxQueue;
     this.onMessage = onMessage;
+    this.onStateChange = null;
     this.socket = null;
     this.timer = null;
     this.queue = [];
@@ -34,6 +52,9 @@ class Forwarder {
         ) {
           this.socket.send(this.queue.shift());
         }
+        if (this.onStateChange) {
+          this.onStateChange(true);
+        }
       };
 
       this.socket.onmessage = (event) => {
@@ -44,6 +65,9 @@ class Forwarder {
 
       this.socket.onclose = () => {
         this.socket = null;
+        if (this.onStateChange) {
+          this.onStateChange(false);
+        }
         this.scheduleReconnect();
       };
 
@@ -88,23 +112,51 @@ function relayCommand(text) {
   } catch {
     return;
   }
-  if (command?.source !== "IQ_COMMAND") {
+  if (!command || typeof command !== "object") {
+    return;
+  }
+  if (command.source === "IQ_SYSTEM_STATUS") {
+    sendToBackground({
+      action: "system_status",
+      status: command.status || null,
+      bridge_connected:
+        captureForwarder.socket?.readyState === WebSocket.OPEN,
+      frames_forwarded: framesForwarded,
+      last_frame_at: lastFrameAt,
+    });
+    return;
+  }
+  if (command.source !== "IQ_COMMAND") {
     return;
   }
   if (command.action === "reload_tab") {
-    chrome.runtime.sendMessage(
-      { source: "IQ_CONTENT", action: "reload_tab" },
-      (response) => {
-        captureForwarder.send(
-          JSON.stringify({
-            source: "IQ_ACK",
-            action: "reload_tab",
-            ok: Boolean(response && response.ok),
-            id: command.id,
-          })
-        );
-      }
-    );
+    try {
+      chrome.runtime.sendMessage(
+        { source: "IQ_CONTENT", action: "reload_tab" },
+        (response) => {
+          const ok = Boolean(response && response.ok);
+          void chrome.runtime.lastError;
+          captureForwarder.send(
+            JSON.stringify({
+              source: "IQ_ACK",
+              action: "reload_tab",
+              ok,
+              id: command.id,
+            })
+          );
+        }
+      );
+    } catch (error) {
+      captureForwarder.send(
+        JSON.stringify({
+          source: "IQ_ACK",
+          action: "reload_tab",
+          ok: false,
+          id: command.id,
+          reason: String(error),
+        })
+      );
+    }
     return;
   }
   window.postMessage(
@@ -127,6 +179,23 @@ const captureForwarder = new Forwarder(
   relayCommand
 );
 
+captureForwarder.onStateChange = (connected) => {
+  sendToBackground({ action: "bridge_state", connected });
+};
+
+function reportHealth() {
+  sendToBackground({
+    action: "content_health",
+    bridge_connected:
+      captureForwarder.socket?.readyState === WebSocket.OPEN,
+    frames_forwarded: framesForwarded,
+    last_frame_at: lastFrameAt,
+  });
+}
+
+setInterval(reportHealth, HEALTH_REPORT_MS);
+reportHealth();
+
 window.addEventListener("message", (event) => {
   if (event.source !== window || event.origin !== window.location.origin) {
     return;
@@ -139,6 +208,8 @@ window.addEventListener("message", (event) => {
     typeof data.payload === "string" &&
     (data.direction === "in" || data.direction === "out")
   ) {
+    framesForwarded += 1;
+    lastFrameAt = Date.now();
     captureForwarder.send(
       JSON.stringify({
         source: "IQ_CAPTURE",
@@ -172,5 +243,12 @@ window.addEventListener("message", (event) => {
         visibility: data.visibility,
       })
     );
+    sendToBackground({
+      action: "page_status",
+      t: data.t,
+      socket: data.socket,
+      last_message_age_ms: data.last_message_age_ms,
+      visibility: data.visibility,
+    });
   }
 });

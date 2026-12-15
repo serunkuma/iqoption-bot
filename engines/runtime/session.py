@@ -326,6 +326,7 @@ class RunSession:
             "readiness": payload.get("readiness"),
             "execution": payload.get("execution"),
             "portfolio": payload.get("portfolio"),
+            "session_stats": payload.get("session_stats"),
             "report": payload.get("report"),
         }
         target = self.run_store.run_dir / "summary.json"

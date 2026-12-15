@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from collections import deque
 from dataclasses import dataclass, replace
-from typing import Deque, Optional, Sequence
+from typing import Any, Deque, Dict, Optional, Sequence
 
 from engines.data.candles import (
     CANDLE_SECONDS,
@@ -86,6 +86,27 @@ class CandleHistory:
     @property
     def forming_ticks(self) -> Sequence[PriceTick]:
         return tuple(self._forming_ticks)
+
+    def progress(self) -> Dict[str, Any]:
+        """Human-readable warm-up counters for the operator status."""
+
+        completed = list(self._completed)
+        macro = completed[-7:]
+        covered = sum(
+            1 for candle in macro if candle.tick_count > 0 and candle.ticks
+        )
+        return {
+            "completed_candles": len(completed),
+            "required_candles": 8,
+            "covered_candles": covered,
+            "required_covered_candles": 7,
+            "forming_start": self._forming_start,
+            "forming_ticks": len(self._forming_ticks),
+            "gap_active": bool(self._gap_active),
+            "last_completed_start": (
+                float(completed[-1].start_timestamp) if completed else None
+            ),
+        }
 
     def update(self, price: float, timestamp: float) -> HistoryUpdate:
         if not math.isfinite(price) or price <= 0:
