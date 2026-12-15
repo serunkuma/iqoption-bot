@@ -1,23 +1,15 @@
-"""Offline training for the event two-model package.
+"""Logistic-regression training for the event two-model package.
 
-Both models are trained on the rule-chosen direction of each candidate reading
-(``candidate_direction``):
+Both models are logistic regressions over the shared causal 5-tick path
+features plus zone/candidate identity:
 
-* Model 1 (directional) predicts the probability that the rule side wins the
-  60-second contract.
-* Model 2 (filter) predicts a calibrated win probability from the candidate
-  evidence, market state, and Model 1's probability.
+* directional predicts P(the rule-chosen candidate side wins the 60s contract)
+* filter predicts the same win target from the path/identity plus the
+  directional model's probability and margin
 
-Admission is by calibrated probability against an EV threshold derived from the
-payout. There is no manual weighted-score gate, no dead band, and no disabled
-regime: the one-hour context block was removed together with those gates.
-
-The output is one package::
-
-    {output_root}/{asset}/{version}/
-        metadata.json
-        directional_60s.joblib
-        filter.joblib
+The old broad filter feature block is gone.  Training is time-ordered; the
+package records medians, feature ordering and model metadata so serving uses
+the same feature vector.
 """
 
 from __future__ import annotations
@@ -38,44 +30,28 @@ from .contract import (
     TRAINED_PACKAGE_SCHEMA_VERSION,
 )
 from .dataset import read_training_records
-from .feature_schema import (
-    FEATURE_NAMES,
-    FEATURE_SCHEMA_VERSION,
-)
+from .feature_schema import FEATURE_NAMES, FEATURE_SCHEMA_VERSION
 from .filter_features import (
     CORE_FILTER_FEATURES,
     FILTER_FEATURES,
     FILTER_FEATURE_SCHEMA_VERSION,
-    LOCATION_FILTER_FEATURES,
     PROXY_FILTER_FEATURES,
 )
-from .location_features import (
-    DIRECTION_LOCATION_FEATURES,
-    direction_location_values,
-    filter_location_values,
+from .path_features import (
+    MODEL_FEATURE_NAMES,
+    PATH_MODEL_FEATURE_SCHEMA_VERSION,
+    build_model_features,
 )
 from .trade_classification import (
     CANDIDATE_POLICIES,
-    CANDIDATE_POLICY_EDGE_ROTATION,
+    CANDIDATE_POLICY_FULL,
     candidate_direction,
     candidate_readings,
 )
 
 TIE_RULES: Tuple[str, ...] = ("loss", "push", "win")
 MIN_META_SAMPLES = 10
-TICK_WINDOW_FEATURES = (
-    "velocity_5s",
-    "velocity_15s",
-    "velocity_30s",
-    "acceleration_5s",
-    "acceleration_15s",
-    "jerk_dispersion_30s",
-    "chop_ratio_30s",
-    "sign_flip_rate_30s",
-    "tick_burstiness_5s_30s",
-    "realized_vol_ratio_5s_30s",
-)
-MODEL1_FEATURE_COLUMNS = ("m1_side", "m1_win_probability", "m1_margin")
+MODEL1_FEATURE_COLUMNS = ("m1_win_probability", "m1_margin")
 
 
 @dataclass(frozen=True)
@@ -134,9 +110,10 @@ def train_two_model_package(
     random_state: int = 42,
     payout_rate: float = 0.86,
     purge_seconds: Optional[float] = None,
-    candidate_policy: str = CANDIDATE_POLICY_EDGE_ROTATION,
+    candidate_policy: str = CANDIDATE_POLICY_FULL,
 ) -> PackageTrainingResult:
-    """Train one directional + calibrated filter package for the given assets."""
+    """Train one directional + filter logistic-regression package."""
+
     if not assets:
         raise ValueError("At least one asset is required")
     if len(set(assets)) != len(assets):
@@ -186,12 +163,10 @@ def train_two_model_package(
     entry_delay_seconds = next(iter(entry_delays))
 
     try:
-        from sklearn.ensemble import (
-            HistGradientBoostingClassifier,
-            RandomForestClassifier,
-        )
-        from sklearn.isotonic import IsotonicRegression
+        from sklearn.linear_model import LogisticRegression
         from sklearn.metrics import balanced_accuracy_score, roc_auc_score
+        from sklearn.pipeline import make_pipeline
+        from sklearn.preprocessing import StandardScaler
     except ImportError as exc:
         raise RuntimeError(
             "Package training requires scikit-learn, numpy and joblib"
@@ -213,6 +188,7 @@ def train_two_model_package(
         raise ValueError(
             f"Insufficient candidates for {assets}: {len(candidates)} < {minimum}"
         )
+    feature_cache = _build_feature_cache(usable, candidates)
     timestamps = np.asarray([c.timestamp for c in candidates], dtype=float)
     y_win = np.asarray(
         [1 if (c.win and not c.is_tie) else 0 for c in candidates], dtype=int
@@ -234,23 +210,27 @@ def train_two_model_package(
     )
 
     def new_directional():
-        return HistGradientBoostingClassifier(
-            max_iter=100,
-            learning_rate=0.05,
-            max_leaf_nodes=15,
-            l2_regularization=1.0,
-            early_stopping=False,
-            random_state=random_state,
+        return make_pipeline(
+            StandardScaler(),
+            LogisticRegression(
+                C=0.5,
+                max_iter=2000,
+                class_weight="balanced",
+                random_state=random_state,
+                solver="lbfgs",
+            ),
         )
 
     def new_filter():
-        return RandomForestClassifier(
-            n_estimators=200,
-            max_depth=6,
-            min_samples_leaf=20,
-            class_weight="balanced",
-            random_state=random_state,
-            n_jobs=-1,
+        return make_pipeline(
+            StandardScaler(),
+            LogisticRegression(
+                C=0.5,
+                max_iter=2000,
+                class_weight="balanced",
+                random_state=random_state,
+                solver="lbfgs",
+            ),
         )
 
     folds = _fold_bounds(len(candidates), starts)
@@ -280,13 +260,21 @@ def train_two_model_package(
             new_directional,
             asset_columns,
             np,
+            feature_cache=feature_cache,
         )
-        meta_train = _build_meta_rows(train_oof, candidates, usable)
+        meta_train = _build_meta_rows(
+            train_oof, candidates, usable, feature_cache=feature_cache
+        )
         if len(meta_train) < MIN_META_SAMPLES // 2:
             continue
         direction_model = new_directional()
         train_matrix, train_medians = _direction_matrix(
-            usable, candidates, train_indices, asset_columns, np
+            usable,
+            candidates,
+            train_indices,
+            asset_columns,
+            np,
+            feature_cache=feature_cache,
         )
         direction_model.fit(train_matrix, y_win[train_indices])
         test_indices = [
@@ -297,13 +285,20 @@ def train_two_model_package(
         if not test_indices:
             continue
         test_matrix = _direction_matrix_with_medians(
-            usable, candidates, test_indices, train_medians, asset_columns, np
+            usable,
+            candidates,
+            test_indices,
+            train_medians,
+            asset_columns,
+            np,
+            feature_cache=feature_cache,
         )
         test_prob = direction_model.predict_proba(test_matrix)[:, 1]
         test_meta = _build_meta_rows(
             dict(zip(test_indices, (float(v) for v in test_prob))),
             candidates,
             usable,
+            feature_cache=feature_cache,
         )
         filter_model, preprocessor = _fit_filter(
             meta_train, new_filter, asset_columns, np
@@ -319,21 +314,20 @@ def train_two_model_package(
             }
         )
 
-    training_slice = non_tie[: max(4, int(len(usable) * 0.60))]
-    activity_values = [
-        float(usable[candidates[i].event_index]["features"].get("atr_7_pct_price"))
-        for i in training_slice
-        if "atr_7_pct_price"
-        in usable[candidates[i].event_index]["features"]
-    ]
-    _ = activity_values  # retained for diagnostics only; no regime policy
-
-    # Final models: directional on every non-tie candidate, filter on full OOF.
-    final_medians = _direction_medians(usable, candidates, non_tie, np)
+    # Final directional model on every non-tie candidate.
+    final_medians = _direction_medians(
+        usable, candidates, non_tie, np, feature_cache=feature_cache
+    )
     final_direction = new_directional()
     final_direction.fit(
         _direction_matrix_with_medians(
-            usable, candidates, non_tie, final_medians, asset_columns, np
+            usable,
+            candidates,
+            non_tie,
+            final_medians,
+            asset_columns,
+            np,
+            feature_cache=feature_cache,
         ),
         y_win[non_tie],
     )
@@ -347,8 +341,11 @@ def train_two_model_package(
         new_directional,
         asset_columns,
         np,
+        feature_cache=feature_cache,
     )
-    final_meta = _build_meta_rows(full_oof, candidates, usable)
+    final_meta = _build_meta_rows(
+        full_oof, candidates, usable, feature_cache=feature_cache
+    )
     if len(final_meta) < MIN_META_SAMPLES // 2:
         raise ValueError(
             f"Insufficient meta-labelled rows for {assets}: {len(final_meta)}"
@@ -359,27 +356,16 @@ def train_two_model_package(
     oof_meta, oof_raw_scores = _oof_filter_scores(
         final_meta, new_filter, asset_columns, np
     )
-    if oof_meta and len(set(1 if r.win else 0 for r in oof_meta)) >= 2:
-        calibration = _fit_calibration(
-            oof_raw_scores,
-            [1 if row.win else 0 for row in oof_meta],
-            IsotonicRegression,
-            np,
-        )
-        calibrated_for_threshold = _calibrate(oof_raw_scores, calibration, np)
+    if oof_meta and oof_raw_scores and len(oof_meta) >= MIN_META_SAMPLES // 2:
+        calibration = {"x": [0.0, 1.0], "y": [0.0, 1.0]}
+        calibrated_for_threshold = [float(v) for v in oof_raw_scores]
         threshold_rows = oof_meta
-    elif evaluation_rows and len(set(1 if r.win else 0 for r in evaluation_rows)) >= 2:
-        calibration = _fit_calibration(
-            evaluation_raw_scores,
-            [1 if row.win else 0 for row in evaluation_rows],
-            IsotonicRegression,
-            np,
-        )
-        calibrated_for_threshold = _calibrate(evaluation_raw_scores, calibration, np)
-        threshold_rows = evaluation_rows
     else:
         calibration = {"x": [0.0, 1.0], "y": [0.0, 1.0]}
-        calibrated_for_threshold = [0.5 for _ in final_meta]
+        filter_scores = _score_meta_rows(
+            final_filter, preprocessor, final_meta, np
+        )
+        calibrated_for_threshold = [float(v) for v in filter_scores]
         threshold_rows = final_meta
     filter_threshold, pooled = _select_threshold(
         threshold_rows,
@@ -427,14 +413,15 @@ def train_two_model_package(
         "candidate_policy": candidate_policy,
         "package_kind": "asset_specific" if len(asset_columns) == 1 else "pooled",
         "feature_schema_version": FEATURE_SCHEMA_VERSION,
-        "feature_names": list(FEATURE_NAMES),
-        "directional_derived_features": list(DIRECTION_LOCATION_FEATURES),
+        "event_feature_names": list(FEATURE_NAMES),
+        "directional_feature_schema_version": PATH_MODEL_FEATURE_SCHEMA_VERSION,
+        "directional_feature_names": list(MODEL_FEATURE_NAMES),
+        "directional_derived_features": [],
         "filter_feature_schema_version": FILTER_FEATURE_SCHEMA_VERSION,
         "filter_feature_names": list(FILTER_FEATURES),
         "filter_core_features": list(CORE_FILTER_FEATURES),
-        "filter_location_features": list(LOCATION_FILTER_FEATURES),
         "filter_proxy_features": list(PROXY_FILTER_FEATURES),
-        "directional_missing_policy": "median_with_availability_indicator",
+        "directional_missing_policy": "median",
         "assets": list(asset_columns),
         "asset_columns": list(asset_columns),
         "unknown_asset_policy": "all_zero_one_hot",
@@ -453,20 +440,20 @@ def train_two_model_package(
             ),
         },
         "directional": {
-            "estimator": "HistGradientBoostingClassifier",
+            "estimator": "LogisticRegression",
             "direction_rule": "candidate_direction(reading,event_direction,price,poc_3)",
-            "derived_features": list(DIRECTION_LOCATION_FEATURES),
+            "derived_features": [],
             "preprocessor": {
                 "medians": final_medians,
                 "feature_columns": _direction_columns(asset_columns),
-                "missing_policy": "median_with_availability_indicator",
+                "missing_policy": "median",
                 "asset_columns": list(asset_columns),
                 "unknown_asset_policy": "all_zero_one_hot",
             },
             "metrics": directional_metrics,
         },
         "filter": {
-            "estimator": "RandomForestClassifier",
+            "estimator": "LogisticRegression",
             "threshold": float(filter_threshold),
             "threshold_selection": "calibrated_ev_with_coverage_floor",
             "payout_rate": float(payout_rate),
@@ -576,7 +563,7 @@ def _build_candidates(
     rows: Sequence[Mapping[str, object]],
     deltas,
     tie_rule: str,
-    candidate_policy: str = CANDIDATE_POLICY_EDGE_ROTATION,
+    candidate_policy: str = CANDIDATE_POLICY_FULL,
 ) -> List[_Candidate]:
     if candidate_policy not in CANDIDATE_POLICIES:
         raise ValueError(f"Unknown candidate policy: {candidate_policy!r}")
@@ -615,29 +602,58 @@ def _contract_win(delta: float, side: int, tie_rule: str) -> bool:
     return (side > 0 and delta > 0) or (side < 0 and delta < 0)
 
 
-def _direction_columns(asset_columns: Sequence[str]) -> List[str]:
-    return (
-        list(FEATURE_NAMES)
-        + list(DIRECTION_LOCATION_FEATURES)
-        + [f"{name}__available" for name in FEATURE_NAMES]
-        + [f"asset::{name}" for name in asset_columns]
-    )
-
-
-def _candidate_location_values(
+def _candidate_features(
     row: Mapping[str, object], candidate: _Candidate
 ) -> Dict[str, float]:
-    return direction_location_values(
-        features=row["features"],
-        levels=row["levels"],
-        price=float(row["event_price"]),
-        event_id=int(row["event_id"]),
-        event_direction=int(row["event_direction"]),
-        trigger_level=str(row["trigger_level"]),
-        timestamp=float(row["timestamp"]),
-        reading=candidate.reading,
-        side=int(candidate.side),
+    path_context = row.get("path_context") or {}
+    levels = row.get("levels") or {}
+    atr7 = float(
+        path_context.get("atr7", levels.get("atr_7", 0.0)) or 0.0
     )
+    range3 = float(
+        path_context.get(
+            "range3",
+            float(levels.get("high_3", 0.0) or 0.0)
+            - float(levels.get("low_3", 0.0) or 0.0),
+        )
+        or 0.0
+    )
+    atr3 = float(path_context.get("atr3", atr7) or atr7 or 1e-12)
+    zone = float((row.get("features") or {}).get("zone_3", 0.0) or 0.0)
+    return build_model_features(
+        row.get("path_ticks") or [],
+        side=int(candidate.side),
+        event_direction=int(row["event_direction"]),
+        event_id=int(row["event_id"]),
+        reading=candidate.reading,
+        trigger_level=str(row["trigger_level"]),
+        zone_3=zone,
+        atr3=atr3,
+        atr7=atr7,
+        range3=range3,
+    )
+
+
+def _build_feature_cache(
+    rows: Sequence[Mapping[str, object]],
+    candidates: Sequence[_Candidate],
+) -> List[Dict[str, float]]:
+    return [_candidate_features(rows[c.event_index], c) for c in candidates]
+
+
+def _features_for(
+    rows: Sequence[Mapping[str, object]],
+    candidate: _Candidate,
+    feature_cache: Optional[Sequence[Mapping[str, float]]],
+    index: int,
+) -> Mapping[str, float]:
+    if feature_cache is not None:
+        return feature_cache[index]
+    return _candidate_features(rows[candidate.event_index], candidate)
+
+
+def _direction_columns(asset_columns: Sequence[str]) -> List[str]:
+    return list(MODEL_FEATURE_NAMES) + [f"asset::{name}" for name in asset_columns]
 
 
 def _direction_medians(
@@ -645,23 +661,14 @@ def _direction_medians(
     candidates: Sequence[_Candidate],
     indices: Sequence[int],
     np,
+    *,
+    feature_cache: Optional[Sequence[Mapping[str, float]]] = None,
 ) -> Dict[str, float]:
     medians: Dict[str, float] = {}
-    for name in FEATURE_NAMES:
+    for name in MODEL_FEATURE_NAMES:
         values = [
-            float(rows[candidates[i].event_index]["features"][name])
-            for i in indices
-            if name in rows[candidates[i].event_index]["features"]
-        ]
-        medians[name] = float(median(values)) if values else 0.0
-    for name in DIRECTION_LOCATION_FEATURES:
-        values = [
-            float(
-                _candidate_location_values(
-                    rows[candidates[i].event_index], candidates[i]
-                )[name]
-            )
-            for i in indices
+            float(_features_for(rows, candidates[index], feature_cache, index)[name])
+            for index in indices
         ]
         medians[name] = float(median(values)) if values else 0.0
     return medians
@@ -674,22 +681,15 @@ def _direction_matrix_with_medians(
     medians: Mapping[str, float],
     asset_columns: Sequence[str],
     np,
+    *,
+    feature_cache: Optional[Sequence[Mapping[str, float]]] = None,
 ):
     matrix = []
     for index in indices:
         candidate = candidates[index]
         row = rows[candidate.event_index]
-        features = row["features"]
-        location = _candidate_location_values(row, candidate)
-        vector = []
-        for name in FEATURE_NAMES:
-            if name in features:
-                vector.append(float(features[name]))
-            else:
-                vector.append(float(medians.get(name, 0.0)))
-        for name in DIRECTION_LOCATION_FEATURES:
-            vector.append(float(location.get(name, medians.get(name, 0.0))))
-        vector.extend(1.0 if name in features else 0.0 for name in FEATURE_NAMES)
+        features = _features_for(rows, candidate, feature_cache, index)
+        vector = [float(features.get(name, medians.get(name, 0.0))) for name in MODEL_FEATURE_NAMES]
         asset = str(row["asset"])
         vector.extend(1.0 if asset == column else 0.0 for column in asset_columns)
         matrix.append(vector)
@@ -702,11 +702,21 @@ def _direction_matrix(
     indices: Sequence[int],
     asset_columns: Sequence[str],
     np,
+    *,
+    feature_cache: Optional[Sequence[Mapping[str, float]]] = None,
 ):
-    medians = _direction_medians(rows, candidates, indices, np)
+    medians = _direction_medians(
+        rows, candidates, indices, np, feature_cache=feature_cache
+    )
     return (
         _direction_matrix_with_medians(
-            rows, candidates, indices, medians, asset_columns, np
+            rows,
+            candidates,
+            indices,
+            medians,
+            asset_columns,
+            np,
+            feature_cache=feature_cache,
         ),
         medians,
     )
@@ -722,6 +732,8 @@ def _oof_probabilities(
     new_model,
     asset_columns: Sequence[str],
     np,
+    *,
+    feature_cache: Optional[Sequence[Mapping[str, float]]] = None,
 ) -> Dict[int, float]:
     block = sorted(int(i) for i in indices)
     if len(block) < 4:
@@ -751,11 +763,22 @@ def _oof_probabilities(
             continue
         model = new_model()
         X_fit, medians = _direction_matrix(
-            rows, candidates, fit_indices, asset_columns, np
+            rows,
+            candidates,
+            fit_indices,
+            asset_columns,
+            np,
+            feature_cache=feature_cache,
         )
         model.fit(X_fit, [int(y[i]) for i in fit_indices])
         X_val = _direction_matrix_with_medians(
-            rows, candidates, val_indices, medians, asset_columns, np
+            rows,
+            candidates,
+            val_indices,
+            medians,
+            asset_columns,
+            np,
+            feature_cache=feature_cache,
         )
         probabilities = model.predict_proba(X_val)[:, 1]
         for index, probability in zip(val_indices, probabilities):
@@ -767,6 +790,8 @@ def _build_meta_rows(
     oof: Mapping[int, float],
     candidates: Sequence[_Candidate],
     rows: Sequence[Mapping[str, object]],
+    *,
+    feature_cache: Optional[Sequence[Mapping[str, float]]] = None,
 ) -> List[_MetaRow]:
     meta: List[_MetaRow] = []
     for index, probability in sorted(
@@ -776,24 +801,8 @@ def _build_meta_rows(
         if candidate.is_tie:
             continue
         row = rows[candidate.event_index]
-        event_id = int(row["event_id"])
-        event_direction = int(row["event_direction"])
-        trigger_level = str(row["trigger_level"])
-        levels = row["levels"]
-        price = float(row["event_price"])
-        filter_values = dict(row["filter_features"])
-        filter_values.update(
-            filter_location_values(
-                event_features=row["features"],
-                levels=levels,
-                price=price,
-                event_id=event_id,
-                event_direction=event_direction,
-                trigger_level=trigger_level,
-                reading=candidate.reading,
-                side=int(candidate.side),
-                timestamp=float(row["timestamp"]),
-            )
+        filter_values = dict(
+            _features_for(rows, candidate, feature_cache, index)
         )
         meta.append(
             _MetaRow(
@@ -803,15 +812,15 @@ def _build_meta_rows(
                 up_score=float(probability),
                 margin=abs(float(probability) - 0.5),
                 filter_values=filter_values,
-                readiness=str(row["filter_readiness"]),
+                readiness=str(row.get("filter_readiness", "core")),
                 direction_correct=bool(candidate.win),
                 win=bool(candidate.win),
                 reading=candidate.reading,
-                event_id=event_id,
-                event_direction=event_direction,
-                trigger_level=trigger_level,
+                event_id=int(row["event_id"]),
+                event_direction=int(row["event_direction"]),
+                trigger_level=str(row["trigger_level"]),
                 activity_value=float(
-                    row["features"].get("atr_7_pct_price", float("nan"))
+                    (row.get("features") or {}).get("atr_7_pct_price", float("nan"))
                 ),
             )
         )
@@ -826,24 +835,13 @@ def _filter_matrix(
 ):
     matrix = []
     for row in rows:
-        values = []
-        for name in FILTER_FEATURES:
-            value = row.filter_values.get(name)
-            values.append(
-                float(value) if value is not None else float(medians[name])
-            )
-        values.append(
-            1.0
-            if any(name in row.filter_values for name in TICK_WINDOW_FEATURES)
-            else 0.0
-        )
-        values.append(1.0 if row.readiness == "proxy" else 0.0)
-        values.append(float(row.side))
+        values = [
+            float(row.filter_values.get(name, medians.get(name, 0.0)))
+            for name in FILTER_FEATURES
+        ]
         values.append(float(row.up_score))
         values.append(float(row.margin))
-        values.extend(
-            1.0 if row.asset == column else 0.0 for column in asset_columns
-        )
+        values.extend(1.0 if row.asset == column else 0.0 for column in asset_columns)
         matrix.append(values)
     return np.asarray(matrix, dtype=float)
 
@@ -851,16 +849,17 @@ def _filter_matrix(
 def _feature_columns(asset_columns: Sequence[str]) -> List[str]:
     return (
         list(FILTER_FEATURES)
-        + [
-            "available_tick_window",
-            "available_proxy",
-            *MODEL1_FEATURE_COLUMNS,
-        ]
+        + list(MODEL1_FEATURE_COLUMNS)
         + [f"asset::{name}" for name in asset_columns]
     )
 
 
-def _fit_filter(rows: Sequence[_MetaRow], new_filter, asset_columns, np):
+def _fit_filter(
+    rows: Sequence[_MetaRow],
+    new_filter,
+    asset_columns,
+    np,
+):
     medians = {}
     for name in FILTER_FEATURES:
         values = [
@@ -885,8 +884,8 @@ def _fit_filter(rows: Sequence[_MetaRow], new_filter, asset_columns, np):
     }
 
 
-def _oof_filter_scores(rows: Sequence[_MetaRow], new_filter, asset_columns, np):
-    """Time-ordered out-of-fold filter scores for calibration/threshold."""
+def _oof_filter_scores(rows, new_filter, asset_columns, np):
+    """Time-ordered out-of-fold filter probabilities for threshold selection."""
 
     if len(rows) < 20:
         return [], []
@@ -910,7 +909,7 @@ def _oof_filter_scores(rows: Sequence[_MetaRow], new_filter, asset_columns, np):
     return scored_rows, scored
 
 
-def _score_filter(model, preprocessor, rows: Sequence[_MetaRow], np):
+def _score_filter(model, preprocessor, rows, np):
     X = _filter_matrix(
         rows,
         preprocessor["medians"],
@@ -920,22 +919,8 @@ def _score_filter(model, preprocessor, rows: Sequence[_MetaRow], np):
     return model.predict_proba(X)[:, 1]
 
 
-def _score_meta_rows(model, preprocessor, rows: Sequence[_MetaRow], np):
+def _score_meta_rows(model, preprocessor, rows, np):
     return [float(value) for value in _score_filter(model, preprocessor, rows, np)]
-
-
-def _fit_calibration(scores: Sequence[float], wins: Sequence[int], isotonic, np):
-    x = np.asarray([float(v) for v in scores], dtype=float)
-    y = np.asarray([int(v) for v in wins], dtype=int)
-    if len(x) < 4 or len(set(int(v) for v in y)) < 2:
-        return {"x": [0.0, 1.0], "y": [0.0, 1.0]}
-    model = isotonic(out_of_bounds="clip")
-    model.fit(x, y)
-    xs = [float(v) for v in model.X_thresholds_]
-    ys = [float(v) for v in model.y_thresholds_]
-    if len(xs) < 2:
-        return {"x": [0.0, 1.0], "y": [0.0, 1.0]}
-    return {"x": xs, "y": ys}
 
 
 def _calibrate(scores: Sequence[float], calibration: Mapping[str, object], np):
@@ -959,8 +944,6 @@ def _select_threshold(
     roc_auc_score,
     np,
 ):
-    from statistics import mean
-
     minimum_trades = 3 if allow_small else 10
     wins = np.asarray([1 if row.win else 0 for row in rows], dtype=float)
     values = np.asarray([float(v) for v in scores], dtype=float)
@@ -1000,24 +983,19 @@ def _select_threshold(
             auc = float(roc_auc_score(wins, values))
         except ValueError:
             auc = None
-    passed_win_rate = win_rate
     metrics = {
         "candidates": len(rows),
         "passed": count,
         "coverage": (count / len(rows)) if rows else 0.0,
-        "win_rate": passed_win_rate,
+        "win_rate": win_rate,
         "base_win_rate": base_rate,
         "win_lift": (
-            None
-            if passed_win_rate is None
-            else passed_win_rate - base_rate
+            None if win_rate is None else win_rate - base_rate
         ),
         "expected_value": (
             None
-            if passed_win_rate is None
-            else round(
-                passed_win_rate * payout_rate - (1.0 - passed_win_rate), 6
-            )
+            if win_rate is None
+            else round(win_rate * payout_rate - (1.0 - win_rate), 6)
         ),
         "payout_rate": payout_rate,
         "filter_auc": auc,

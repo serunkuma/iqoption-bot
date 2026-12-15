@@ -26,6 +26,7 @@ from .event_detector import EventDetector, EventDetectorConfig
 from .features import EventFeatureBuilder
 from .filter_features import FilterFeatureBuilder, FilterFeatureResult
 from .labels import EXPIRY_SECONDS
+from .path_features import path_context_from_source
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,8 @@ class _PendingEvent:
     max_tick_delay_seconds: float
     filter_result: FilterFeatureResult
     session_id: str
+    path_ticks: Sequence[Mapping[str, object]] = field(default_factory=tuple)
+    path_context: Mapping[str, object] = field(default_factory=dict)
     entry_delay_seconds: float = 0.0
     entry_price: Optional[float] = None
     entry_timestamp: Optional[float] = None
@@ -113,6 +116,8 @@ class _PendingEvent:
             ),
             filter_result=self.filter_result,
             provenance=payload,
+            path_ticks=self.path_ticks,
+            path_context=self.path_context,
         )
 
 
@@ -320,6 +325,9 @@ def build_event_dataset(
         except (InsufficientFeatureData, ValueError):
             continue
         for event in detector.detect(asset, source, result):
+            path = path_context_from_source(
+                source, float(event.timestamp), levels=result.levels
+            )
             try:
                 filter_result = filter_builder.build(
                     snapshot,
@@ -339,6 +347,8 @@ def build_event_dataset(
                     max_tick_delay_seconds=max_tick_delay_seconds,
                     filter_result=filter_result,
                     session_id=session_id,
+                    path_ticks=path["path_ticks"],
+                    path_context=path["path_context"],
                     entry_delay_seconds=entry_delay_seconds,
                 )
             )

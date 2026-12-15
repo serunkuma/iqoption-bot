@@ -21,6 +21,7 @@ from .decision import (
 )
 from .event_detector import EventDetector
 from .feature_schema import EVENT_TYPES, READINGS_BY_EVENT
+from .path_features import path_context_from_source
 from .filter_features import FilterFeatureBuilder
 from .package_inference import TrainedPackageEngine
 from .reentry import CHAIN_NONE, ReentryPolicy
@@ -383,6 +384,7 @@ class TriggerEngine:
                 pip_size = self.calibration.pip_size(event.asset)
             except (KeyError, ValueError):
                 pip_size = 0.0
+            evidence = dict(getattr(evaluation, "evidence", None) or {})
             try:
                 sink(
                     timestamp=event.timestamp,
@@ -406,6 +408,13 @@ class TriggerEngine:
                     regime=evaluation.regime,
                     reentry_chain=sequence["chain"],
                     sequence=sequence,
+                    trigger_level=event.trigger_level,
+                    directional_probability=evidence.get("directional_probability"),
+                    filter_raw_score=evidence.get("filter_raw_score"),
+                    filter_probability=evidence.get("filter_probability"),
+                    model_features=evidence.get("model_features"),
+                    path_ticks=evidence.get("path_ticks"),
+                    path_context=evidence.get("path_context"),
                 )
             except Exception:
                 # Ledger failures must never affect trading.
@@ -460,6 +469,11 @@ class TriggerEngine:
         candidates = []
         for event in events:
             poc_3 = float(event.levels["poc_3"])
+            path_info = path_context_from_source(
+                snapshot.source,
+                float(event.timestamp),
+                levels=event.levels,
+            )
             for reading in candidate_readings(event.event_id, candidate_policy):
                 direction = candidate_direction(
                     reading,
@@ -474,19 +488,19 @@ class TriggerEngine:
                 last = self._recent.get(key)
                 cooling = last is not None and (now - last) < cooldown
                 try:
-                    prediction = engine.predict_direction(
-                        event.features,
-                        state.asset,
-                        event=event,
-                        reading=reading,
-                        side=direction,
-                    )
                     filter_result = self._filter_builder.build(
                         snapshot,
                         event.features,
                         event_id=event.event_id,
                         event_direction=event.event_direction,
                         trigger_level=event.trigger_level,
+                        reading=reading,
+                        side=direction,
+                    )
+                    prediction = engine.predict_direction(
+                        filter_result.features,
+                        state.asset,
+                        event=event,
                         reading=reading,
                         side=direction,
                     )
@@ -524,6 +538,7 @@ class TriggerEngine:
                         "cooling": bool(cooling),
                         "key": key,
                         "passed": bool(passed),
+                        "path_info": path_info,
                     }
                 )
         if not candidates:
@@ -601,6 +616,7 @@ class TriggerEngine:
                     runway_atr=0.0,
                     event=item["event"],
                 )
+            path_info = item.get("path_info") or {}
             evaluations.append(
                 CandidateEvaluation(
                     event=item["event"],
@@ -611,7 +627,16 @@ class TriggerEngine:
                     calibrated=True,
                     admitted=item["action"] == "place",
                     reason=reason,
-                    evidence={},
+                    evidence={
+                        "directional_probability": float(
+                            item["prediction"].up_score
+                        ),
+                        "filter_raw_score": float(item["raw_score"]),
+                        "filter_probability": float(item["probability"]),
+                        "model_features": dict(item["filter_result"].features),
+                        "path_ticks": list(path_info.get("path_ticks") or []),
+                        "path_context": dict(path_info.get("path_context") or {}),
+                    },
                     decision=decision,
                     level=level,
                     min_score=float(item["threshold"]),
@@ -705,7 +730,9 @@ class TriggerEngine:
             snapshot=snapshot,
             mode="trained",
             decision_details={
-                "directional_win_probability": probability,
+                "directional_win_probability": float(
+                    best["prediction"].up_score
+                ),
                 "filter_raw_score": best["raw_score"],
                 "filter_calibrated_probability": probability,
                 "filter_threshold": best["threshold"],

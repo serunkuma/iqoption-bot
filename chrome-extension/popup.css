@@ -33,6 +33,43 @@ body {
   line-height: 1.35;
 }
 
+body.detached {
+  width: 100%;
+  min-width: 420px;
+  min-height: 100vh;
+  overflow-y: auto;
+}
+
+body.detached .app {
+  max-width: 620px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+body.detached .icon-button {
+  display: none;
+}
+
+.icon-button {
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  background: rgba(96, 165, 250, 0.12);
+  color: var(--blue);
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.icon-button:hover {
+  background: rgba(96, 165, 250, 0.22);
+}
+
+.icon-button:active {
+  transform: translateY(1px);
+}
+
 .app {
   padding: 12px;
   display: flex;

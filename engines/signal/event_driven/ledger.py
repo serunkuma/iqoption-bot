@@ -118,6 +118,13 @@ class CandidateLedger:
         regime: Optional[str] = None,
         reentry_chain: Optional[str] = None,
         sequence: Optional[Mapping[str, object]] = None,
+        trigger_level: Optional[str] = None,
+        directional_probability: Optional[float] = None,
+        filter_raw_score: Optional[float] = None,
+        filter_probability: Optional[float] = None,
+        model_features: Optional[Mapping[str, float]] = None,
+        path_ticks: Optional[Sequence[Mapping[str, object]]] = None,
+        path_context: Optional[Mapping[str, object]] = None,
     ) -> Optional[str]:
         """Append one candidate row and schedule its labels."""
         if not self.enabled or self._candidates is None:
@@ -160,6 +167,23 @@ class CandidateLedger:
             ],
             "available_features": sorted(available),
             "levels": {name: float(value) for name, value in (levels or {}).items()},
+            "trigger_level": trigger_level,
+            "directional_probability": (
+                None if directional_probability is None else float(directional_probability)
+            ),
+            "filter_raw_score": (
+                None if filter_raw_score is None else float(filter_raw_score)
+            ),
+            "filter_probability": (
+                None if filter_probability is None else float(filter_probability)
+            ),
+            "model_features": (
+                None
+                if model_features is None
+                else {str(name): float(value) for name, value in model_features.items()}
+            ),
+            "path_ticks": [dict(tick) for tick in (path_ticks or [])],
+            "path_context": dict(path_context or {}),
             "regime": regime,
             "reentry_chain": reentry_chain,
             "sequence": dict(sequence) if sequence is not None else None,

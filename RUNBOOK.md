@@ -101,7 +101,7 @@ History is collected on demand: open the chart, scroll, run one command, press C
 ### 1. Prepare
 
 - IQ Option Traderoom open and logged in.
-- The **IQ Option Tick Bridge** extension loaded (version 1.2+ includes the recovery background worker and the **IQ Bot Status** popup; reload it in `chrome://extensions` after any extension change, then reload the page).
+- The **IQ Option Tick Bridge** extension loaded (version 1.3+ includes the recovery background worker and the **IQ Bot Status** popup with a Detach button for a draggable dashboard window; reload it in `chrome://extensions` after any extension change, then reload the page).
 - The chart set to the timeframe you want (5s for detail, 1m for depth).
 
 ### 2. Harvest
@@ -320,9 +320,11 @@ If nothing arrives:
 | `asset_mismatch` in feed stats | The registry maps that id to a different instrument |
 | Ticks arrive only for some assets | Each lane needs its own open chart; the page streams only what it shows |
 | A lane shows `ticks=0` while others tick | That chart is closed, the `-op`/`:N` session has not opened, or the tab is throttled. The lane shows `feed_waiting`/`stalled`; the run keeps going and requests a page reload when allowed |
+| Packaged v4 has all events | The trained package now uses `candidate_policy=full` (events 1–5, rotation + continuation), logistic directional/filter models, and the last-5-tick path feature schema. Backtest data is under `data/event_datasets/US2000_N/v4_path/` (`eval_v4_*.json`, `v4_backtest_summary.json/.md`) |
 | `feed_stalled` warning or `page_reload_requested` | The page socket went silent; the extension is asked to reload the owning tab. If reloads are exhausted (`needs_manual_recovery`), reload/check the Traderoom manually |
 | `page_reload_unacked` | The extension did not acknowledge the reload request — the IQ Option tab is still running old content scripts. Reload the extension in `chrome://extensions`, then refresh the Traderoom page once |
 | Popup says `WARMING UP` for ~8 minutes | Normal after startup or recovery. The tick model needs 8 completed 1-minute candles and 7 tick-covered candles; the popup shows the candle count and ETA |
+| Need the status on another desktop | Open the toolbar popup and click **Detach**. That opens a normal Chrome window you can drag to any virtual desktop; the toolbar popup remains the quick view |
 | `the broker quoted no payout for active_id ...` at startup | One lane is not tradable right now; the run fails closed. Drop that lane or use its `-OTC` twin |
 | `execution.payout ... is below the ... payout floor` | A lane's paper payout is below the calibration floor; set it at or above the floor |
 

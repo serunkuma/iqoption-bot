@@ -866,10 +866,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     train.add_argument(
         "--candidate-policy",
         choices=CANDIDATE_POLICIES,
-        default=CANDIDATE_POLICY_EDGE_ROTATION,
+        default=CANDIDATE_POLICY_FULL,
         help=(
-            "event candidate universe: edge_rotation (v3: events 1/4/5 "
-            "rotation only) or full (legacy v0-v2)"
+            "event candidate universe: full (all five events and both readings) "
+            "or edge_rotation (legacy v3: events 1/4/5 rotation only)"
         ),
     )
 

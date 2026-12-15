@@ -18,8 +18,8 @@ EVENT_EXPIRY_SECONDS: int = 60
 # hour-context, regime-policy and dead-band gates. Schema 6 adds the candidate
 # policy (v3 serves edge_rotation: events 1/4/5 rotation only).
 TRAINED_ARTIFACT_SCHEMA_VERSION: int = 2
-TRAINED_PACKAGE_SCHEMA_VERSION: int = 6
-SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS: Tuple[int, ...] = (5, 6)
+TRAINED_PACKAGE_SCHEMA_VERSION: int = 7
+SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS: Tuple[int, ...] = (5, 6, 7)
 
 # Training labels keep the tuple shape used by the dataset, ledger and replay
 # code. It contains exactly the one supported event horizon.

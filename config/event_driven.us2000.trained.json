@@ -1,6 +1,6 @@
 {
   "mode": "trained",
   "payout_floor": 0.86,
-  "trained_manifest": "data/models/US2000_N/v3.json",
+  "trained_manifest": "data/models/US2000_N/v4.json",
   "reentry_chain": "chainG"
 }

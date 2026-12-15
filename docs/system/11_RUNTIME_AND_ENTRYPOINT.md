@@ -153,6 +153,12 @@ The popup shows:
 - recent state-transition events and an extension toolbar badge
   (`LIVE` / `OK` / `WAIT` / `ERR` / `OFF`).
 
+The toolbar popup is the compact view. Its **Detach** button opens the same
+dashboard in a normal Chrome window (`chrome.windows.create`), which can be
+dragged to another virtual desktop and stays open. The window ID and bounds are
+remembered in `chrome.storage.session`; clicking Detach again focuses the
+existing window instead of creating a duplicate.
+
 Session statistics live in the runner process and survive feed recovery/page
 reloads; the live-day ledger persists across restarts. A draw is counted
 separately and excluded from the decided win rate; open trades count as opened,

@@ -1,9 +1,73 @@
 const STORAGE_KEY = "iqOperatorStateV1";
+const DASHBOARD_WINDOW_KEY = "iqDashboardWindowId";
+const DASHBOARD_BOUNDS_KEY = "iqDashboardBounds";
 const OFFLINE_AFTER_MS = 15000;
 const PAGE_SAMPLE_STALE_MS = 35000;
+const DASHBOARD_DEFAULT_WIDTH = 460;
+const DASHBOARD_DEFAULT_HEIGHT = 760;
+
+const isDetached = new URLSearchParams(window.location.search).get("detached") === "1";
+if (isDetached) {
+  document.body.classList.add("detached");
+  document.title = "IQ Bot Status — Dashboard";
+}
 
 let previousFrames = null;
 let framesRatePerMinute = null;
+
+async function focusExistingDashboard(windowId) {
+  if (!windowId) return false;
+  try {
+    await chrome.windows.get(windowId);
+    await chrome.windows.update(windowId, { focused: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function openDashboardWindow() {
+  const stored = await chrome.storage.session.get([
+    DASHBOARD_WINDOW_KEY,
+    DASHBOARD_BOUNDS_KEY,
+  ]);
+  const existing = stored[DASHBOARD_WINDOW_KEY];
+  if (await focusExistingDashboard(existing)) {
+    return;
+  }
+  const bounds = stored[DASHBOARD_BOUNDS_KEY] || {};
+  const createOptions = {
+    url: chrome.runtime.getURL("popup.html?detached=1"),
+    type: "popup",
+    width: Number(bounds.width) || DASHBOARD_DEFAULT_WIDTH,
+    height: Number(bounds.height) || DASHBOARD_DEFAULT_HEIGHT,
+    focused: true,
+  };
+  if (Number.isFinite(Number(bounds.left)) && Number.isFinite(Number(bounds.top))) {
+    createOptions.left = Number(bounds.left);
+    createOptions.top = Number(bounds.top);
+  }
+  const created = await chrome.windows.create(createOptions);
+  if (created && created.id !== undefined) {
+    await chrome.storage.session.set({ [DASHBOARD_WINDOW_KEY]: created.id });
+  }
+}
+
+const detachButton = byId("detachButton");
+if (detachButton) {
+  if (isDetached) {
+    detachButton.classList.add("hidden");
+  } else {
+    detachButton.addEventListener("click", async () => {
+      try {
+        await openDashboardWindow();
+      } catch (error) {
+        detachButton.textContent = "Open failed";
+        detachButton.title = String(error);
+      }
+    });
+  }
+}
 
 function byId(id) {
   return document.getElementById(id);

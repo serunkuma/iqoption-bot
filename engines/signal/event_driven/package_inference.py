@@ -22,28 +22,16 @@ from .contract import (
 )
 from .feature_schema import FEATURE_NAMES, FEATURE_SCHEMA_VERSION
 from .filter_features import FILTER_FEATURES, FILTER_FEATURE_SCHEMA_VERSION
-from .location_features import (
-    DIRECTION_LOCATION_FEATURES,
-    direction_location_values,
+from .path_features import (
+    MODEL_FEATURE_NAMES,
+    PATH_MODEL_FEATURE_SCHEMA_VERSION,
 )
 from .trade_classification import (
     CANDIDATE_POLICIES,
     CANDIDATE_POLICY_FULL,
 )
 
-MODEL1_FEATURE_COLUMNS = ("m1_side", "m1_win_probability", "m1_margin")
-TICK_WINDOW_FEATURES = (
-    "velocity_5s",
-    "velocity_15s",
-    "velocity_30s",
-    "acceleration_5s",
-    "acceleration_15s",
-    "jerk_dispersion_30s",
-    "chop_ratio_30s",
-    "sign_flip_rate_30s",
-    "tick_burstiness_5s_30s",
-    "realized_vol_ratio_5s_30s",
-)
+MODEL1_FEATURE_COLUMNS = ("m1_win_probability", "m1_margin")
 
 
 @dataclass(frozen=True)
@@ -88,10 +76,26 @@ class TrainedPackageEngine:
             or filter_preprocessor.get("asset_columns")
             or self.assets
         )
+        self.directional_feature_schema_version = str(
+            metadata.get("directional_feature_schema_version")
+            or metadata.get("feature_schema_version")
+            or ""
+        )
+        self.directional_feature_names = list(
+            metadata.get("directional_feature_names")
+            or metadata.get("feature_names")
+            or MODEL_FEATURE_NAMES
+        )
+        self.filter_feature_names = list(
+            metadata.get("filter_feature_names") or FILTER_FEATURES
+        )
+        self.filter_feature_schema_version = str(
+            metadata.get("filter_feature_schema_version") or ""
+        )
         self.direction_derived_features = list(
             metadata.get("directional_derived_features")
             or (metadata.get("directional") or {}).get("derived_features")
-            or DIRECTION_LOCATION_FEATURES
+            or ()
         )
         self.directional_model = joblib.load(
             self.artifact_path / f"directional_{EVENT_EXPIRY_SECONDS}s.joblib"
@@ -116,14 +120,22 @@ class TrainedPackageEngine:
             policy = policy_value
         if policy not in CANDIDATE_POLICIES:
             raise ValueError(f"Unsupported candidate policy: {policy!r}")
-        if metadata.get("feature_schema_version") != FEATURE_SCHEMA_VERSION:
-            raise ValueError("Package directional feature contract is incompatible")
-        if metadata.get("feature_names") != list(FEATURE_NAMES):
-            raise ValueError("Package directional feature ordering is incompatible")
-        if metadata.get("filter_feature_schema_version") != FILTER_FEATURE_SCHEMA_VERSION:
-            raise ValueError("Package filter feature contract is incompatible")
-        if metadata.get("filter_feature_names") != list(FILTER_FEATURES):
-            raise ValueError("Package filter feature ordering is incompatible")
+        if schema >= 7:
+            if (
+                metadata.get("directional_feature_schema_version")
+                != PATH_MODEL_FEATURE_SCHEMA_VERSION
+            ):
+                raise ValueError("Package directional path feature contract is incompatible")
+            if metadata.get("directional_feature_names") != list(MODEL_FEATURE_NAMES):
+                raise ValueError("Package directional feature ordering is incompatible")
+            if metadata.get("filter_feature_schema_version") != FILTER_FEATURE_SCHEMA_VERSION:
+                raise ValueError("Package filter feature contract is incompatible")
+            if metadata.get("filter_feature_names") != list(FILTER_FEATURES):
+                raise ValueError("Package filter feature ordering is incompatible")
+        else:
+            raise ValueError(
+                "Package artifact schema is older than the path-feature contract; retrain v4"
+            )
         if metadata.get("fixed_expiry_seconds") != EVENT_EXPIRY_SECONDS:
             raise ValueError("Package does not declare the fixed 60-second horizon")
         assets = metadata.get("assets") or [metadata.get("asset")]
@@ -158,42 +170,13 @@ class TrainedPackageEngine:
 
         import numpy as np
 
-        if event is not None:
-            levels = getattr(event, "levels", levels)
-            event_id = int(getattr(event, "event_id", event_id))
-            event_direction = int(getattr(event, "event_direction", event_direction))
-            trigger_level = str(getattr(event, "trigger_level", trigger_level))
-            price = float(getattr(event, "price", 0.0))
-        else:
-            price = float(features.get("price", 0.0)) if "price" in features else 0.0
-        derived = direction_location_values(
-            features=features,
-            levels=levels or {},
-            price=price,
-            event_id=event_id,
-            event_direction=event_direction,
-            trigger_level=trigger_level,
-            timestamp=(
-                float(getattr(event, "timestamp", 0.0)) if event is not None else 0.0
-            ),
-            reading=reading,
-            side=int(side),
-        )
         vector = []
-        for name in FEATURE_NAMES:
+        for name in self.directional_feature_names:
             vector.append(
                 float(features[name])
-                if name in features
+                if name in features and features[name] is not None
                 else float(self.direction_medians.get(name, 0.0))
             )
-        for name in self.direction_derived_features:
-            value = derived.get(name)
-            vector.append(
-                float(value)
-                if value is not None
-                else float(self.direction_medians.get(name, 0.0))
-            )
-        vector.extend(1.0 if name in features else 0.0 for name in FEATURE_NAMES)
         vector.extend(1.0 if asset == column else 0.0 for column in self.asset_columns)
         matrix = np.asarray([vector], dtype=float)
         probability = float(self.directional_model.predict_proba(matrix)[0, 1])
@@ -243,20 +226,13 @@ class TrainedPackageEngine:
         import numpy as np
 
         values = []
-        for name in FILTER_FEATURES:
+        for name in self.filter_feature_names:
             value = filter_features.get(name)
             values.append(
                 float(value)
                 if value is not None
                 else float(self.filter_medians.get(name, 0.0))
             )
-        values.append(
-            1.0
-            if any(name in filter_features for name in TICK_WINDOW_FEATURES)
-            else 0.0
-        )
-        values.append(1.0 if readiness == "proxy" else 0.0)
-        values.append(float(side))
         values.append(float(up_score))
         values.append(float(margin))
         values.extend(

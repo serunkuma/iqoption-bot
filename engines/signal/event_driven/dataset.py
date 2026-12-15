@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-from typing import Dict, Iterator, Mapping, Optional
+from typing import Dict, Iterator, Mapping, Optional, Sequence
 
 from .feature_schema import (
     EVENT_TYPES,
@@ -24,15 +24,8 @@ from .filter_features import (
 )
 from .labels import EXPIRY_SECONDS, ForwardLabels
 
-DATASET_SCHEMA_VERSION = 6
-SUPPORTED_FILTER_FEATURE_SCHEMAS = ("1.0.0", FILTER_FEATURE_SCHEMA_VERSION)
-LEGACY_FILTER_FEATURES = frozenset(
-    {
-        "physics_energy_score",
-        "physics_exhaustion_score",
-        "physics_momentum_slope_norm",
-    }
-)
+DATASET_SCHEMA_VERSION = 7
+SUPPORTED_FILTER_FEATURE_SCHEMAS = (FILTER_FEATURE_SCHEMA_VERSION,)
 
 
 def event_training_record(
@@ -43,6 +36,8 @@ def event_training_record(
     filter_result: FilterFeatureResult,
     provenance: Optional[Mapping[str, object]] = None,
     decision: Optional[Mapping[str, object]] = None,
+    path_ticks: Optional[Sequence[Mapping[str, object]]] = None,
+    path_context: Optional[Mapping[str, object]] = None,
 ) -> Dict[str, object]:
     if not math.isfinite(pip_size) or pip_size <= 0:
         raise ValueError("Pip size must be finite and positive")
@@ -69,6 +64,8 @@ def event_training_record(
             name: float(value) for name, value in filter_result.features.items()
         },
         "filter_available_features": sorted(filter_result.available_features),
+        "path_ticks": [dict(tick) for tick in (path_ticks or [])],
+        "path_context": dict(path_context or {}),
         "decision": dict(decision) if decision is not None else None,
         "delta_pips_by_expiry": {
             str(expiry): delta
@@ -120,8 +117,8 @@ def validate_training_record(record: Mapping[str, object]) -> None:
     if record.get("dataset_schema_version") != DATASET_SCHEMA_VERSION:
         raise ValueError(
             "Unsupported training dataset schema version; rebuild at schema "
-            f"{DATASET_SCHEMA_VERSION} with 60-second labels and the filter "
-            "feature block"
+            f"{DATASET_SCHEMA_VERSION} with 60-second labels, path features, "
+            "and the filter feature block"
         )
     if record.get("feature_schema_version") != FEATURE_SCHEMA_VERSION:
         raise ValueError("Incompatible feature schema version")
@@ -166,9 +163,7 @@ def validate_training_record(record: Mapping[str, object]) -> None:
     filter_features = record.get("filter_features")
     if not isinstance(filter_features, Mapping) or not filter_features:
         raise ValueError("Training record filter features must be a non-empty mapping")
-    unknown_filter = (
-        set(filter_features) - set(FILTER_FEATURES) - LEGACY_FILTER_FEATURES
-    )
+    unknown_filter = set(filter_features) - set(FILTER_FEATURES)
     if unknown_filter:
         raise ValueError(
             f"Training record has unknown filter features: {sorted(unknown_filter)}"
@@ -207,6 +202,43 @@ def validate_training_record(record: Mapping[str, object]) -> None:
                 or not math.isfinite(float(value))
             ):
                 raise ValueError("Training record levels must be finite numeric")
+
+    path_ticks = record.get("path_ticks")
+    if not isinstance(path_ticks, list) or len(path_ticks) > 5:
+        raise ValueError("Training record path_ticks must be a list of at most 5 ticks")
+    previous_tick_time = None
+    for raw_tick in path_ticks:
+        if not isinstance(raw_tick, Mapping):
+            raise ValueError("Each path tick must be a mapping")
+        tick_time = raw_tick.get("timestamp")
+        tick_price = raw_tick.get("price")
+        if (
+            isinstance(tick_time, bool)
+            or not isinstance(tick_time, (int, float))
+            or not math.isfinite(float(tick_time))
+            or isinstance(tick_price, bool)
+            or not isinstance(tick_price, (int, float))
+            or not math.isfinite(float(tick_price))
+            or float(tick_price) <= 0
+        ):
+            raise ValueError("Path tick timestamp and price must be finite positive numbers")
+        if float(tick_time) >= float(record["timestamp"]):
+            raise ValueError("Path ticks must be strictly before the event timestamp")
+        if previous_tick_time is not None and float(tick_time) < previous_tick_time:
+            raise ValueError("Path tick timestamps must not move backwards")
+        previous_tick_time = float(tick_time)
+    path_context = record.get("path_context")
+    if not isinstance(path_context, Mapping):
+        raise ValueError("Training record path_context must be a mapping")
+    for field in ("atr3", "atr7", "range3"):
+        value = path_context.get(field)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+            or float(value) <= 0
+        ):
+            raise ValueError(f"Training record path_context.{field} must be positive")
 
     decision = record.get("decision")
     if decision is not None and not isinstance(decision, Mapping):

@@ -167,4 +167,36 @@ if (chrome.alarms && chrome.alarms.onAlarm) {
     updateBadge();
   });
 }
+if (chrome.windows && chrome.windows.onRemoved) {
+  chrome.windows.onRemoved.addListener(async (windowId) => {
+    try {
+      const stored = await chrome.storage.session.get("iqDashboardWindowId");
+      if (stored.iqDashboardWindowId === windowId) {
+        await chrome.storage.session.remove("iqDashboardWindowId");
+      }
+    } catch {
+      // Window bookkeeping is best-effort.
+    }
+  });
+}
+if (chrome.windows && chrome.windows.onBoundsChanged) {
+  chrome.windows.onBoundsChanged.addListener(async (window) => {
+    try {
+      const stored = await chrome.storage.session.get("iqDashboardWindowId");
+      if (stored.iqDashboardWindowId !== window.id) {
+        return;
+      }
+      await chrome.storage.session.set({
+        iqDashboardBounds: {
+          left: window.left,
+          top: window.top,
+          width: window.width,
+          height: window.height,
+        },
+      });
+    } catch {
+      // Window bookkeeping is best-effort.
+    }
+  });
+}
 ensureSweepAlarm();
