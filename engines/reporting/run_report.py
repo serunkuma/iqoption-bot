@@ -120,6 +120,7 @@ class RunReport:
     hourly: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     daily: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     by_asset: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    by_level: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     candidates: Dict[str, Any] = field(default_factory=dict)
     reconciliation: Dict[str, Any] = field(default_factory=dict)
     issues: List[ReconciliationIssue] = field(default_factory=list)
@@ -168,6 +169,7 @@ class RunReport:
             "hourly": self.hourly,
             "daily": self.daily,
             "by_asset": self.by_asset,
+            "by_level": self.by_level,
             "candidates": self.candidates,
             "reconciliation": self.reconciliation,
             "issues": [issue.to_dict() for issue in self.issues],
@@ -229,6 +231,22 @@ class RunReport:
                 lines.append(
                     f"| {name} | {bucket['trades']} | {bucket['wins']} | "
                     f"{bucket['losses']} | {bucket['unresolved']} | "
+                    f"{bucket['net']:+.4f} |"
+                )
+            lines.append("")
+        if self.by_level:
+            lines.extend(
+                [
+                    "## By martingale level",
+                    "",
+                    "| Level | Trades | Wins | Losses | Draws | Net |",
+                    "|---|---:|---:|---:|---:|---:|",
+                ]
+            )
+            for name, bucket in self.by_level.items():
+                lines.append(
+                    f"| {name} | {bucket['trades']} | {bucket['wins']} | "
+                    f"{bucket['losses']} | {bucket['draws']} | "
                     f"{bucket['net']:+.4f} |"
                 )
             lines.append("")
@@ -433,6 +451,7 @@ def build_report(
     hourly: Dict[str, Dict[str, Any]] = {}
     daily: Dict[str, Dict[str, Any]] = {}
     per_asset: Dict[str, Dict[str, Any]] = {}
+    per_level: Dict[str, Dict[str, Any]] = {}
     payouts: List[float] = []
     stakes: List[float] = []
     resolved_stakes: List[float] = []
@@ -458,6 +477,28 @@ def build_report(
         )
         asset_bucket["trades"] += 1
         asset_bucket["net"] += float(trade.get("profit") or 0.0)
+        try:
+            level_key = str(max(1, int(trade.get("martingale_level") or 1)))
+        except (TypeError, ValueError):
+            level_key = "1"
+        level_bucket = per_level.setdefault(
+            level_key,
+            {
+                "trades": 0,
+                "wins": 0,
+                "losses": 0,
+                "draws": 0,
+                "net": 0.0,
+            },
+        )
+        level_bucket["trades"] += 1
+        level_bucket["net"] += float(trade.get("profit") or 0.0)
+        if outcome == "win":
+            level_bucket["wins"] += 1
+        elif outcome == "loss":
+            level_bucket["losses"] += 1
+        elif outcome == "draw":
+            level_bucket["draws"] += 1
         if resolved:
             report.resolved += 1
             asset_bucket["resolved"] += 1
@@ -527,6 +568,9 @@ def build_report(
     report.hourly = dict(sorted(hourly.items()))
     report.daily = dict(sorted(daily.items()))
     report.by_asset = dict(sorted(per_asset.items()))
+    report.by_level = dict(
+        sorted(per_level.items(), key=lambda item: int(item[0]) if item[0].isdigit() else 0)
+    )
     if report.resolved:
         report.win_rate = report.wins / report.resolved
         report.ev_per_trade = report.net / report.resolved

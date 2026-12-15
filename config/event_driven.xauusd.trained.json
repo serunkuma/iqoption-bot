@@ -1,0 +1,13 @@
+{
+  "mode": "trained",
+  "payout_floor": 0.86,
+  "trained_manifest": "data/models/XAUUSD_op/v4.json",
+  "signal_cooldown_seconds": 60.0,
+  "min_tick_sizes": {
+    "XAUUSD_op": 0.005
+  },
+  "pip_sizes": {
+    "XAUUSD_op": 0.1
+  },
+  "reentry_chain": "chainF"
+}

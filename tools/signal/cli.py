@@ -34,6 +34,7 @@ from engines.signal.event_driven.replay import build_event_dataset
 from engines.signal.event_driven.trade_classification import (
     CANDIDATE_POLICIES,
     CANDIDATE_POLICY_EDGE_ROTATION,
+    CANDIDATE_POLICY_FULL,
 )
 from engines.storage.history_csv import read_candles, safe_asset_name
 from settings import load_settings

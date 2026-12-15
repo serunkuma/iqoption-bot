@@ -94,6 +94,63 @@ or extension manually.
 
 ---
 
+## Gold Demo Lane
+
+`settings.demo.json` runs only the trained gold lane (`XAUUSD_op`), mode `demo`,
+fixed stake **$1**, `reentry_chain: chainF`, signal cooldown 60s, and the UTC+03:00
+gold schedule. It uses the paper-scope manifest `data/models/XAUUSD_op/v4.json`,
+pins demo balance **`108121381`**, writes to `data/trade/gold-demo-orders.jsonl`,
+and listens on bridge port **`8767`**. One bridge port belongs to one account/Chrome
+profile, so this lane can run alongside the live `8766` runner.
+
+One Chrome profile per account, one bridge port per profile. Keep the live profile on
+`8766` and give the demo profile `8767`.
+
+For reliable separation (especially on macOS, where Chrome profiles can merge), launch
+one Chrome **user-data-dir** per account instead of relying on the profile picker:
+
+```bash
+# macOS
+open -na "Google Chrome" --args --user-data-dir="$HOME/.iqbot/chrome-live" --no-first-run
+open -na "Google Chrome" --args --user-data-dir="$HOME/.iqbot/chrome-demo" --no-first-run
+```
+
+```powershell
+# Windows PowerShell
+& "C:\Program Files\Google\Chrome\Application\chrome.exe" --user-data-dir="$env:USERPROFILE\.iqbot\chrome-live" --no-first-run
+& "C:\Program Files\Google\Chrome\Application\chrome.exe" --user-data-dir="$env:USERPROFILE\.iqbot\chrome-demo" --no-first-run
+```
+
+Each instance has its own cookies, extension storage, and extension copy:
+
+1. Load `chrome-extension/` (v1.7+) unpacked in both instances and reload after updates.
+2. Live instance: log into the live account, open `US2000_N`, and set the popup top
+   **Bridge port** card to `8766`; click **Apply**.
+3. Demo instance: log into the demo account, open `XAUUSD_op`, and set the popup top
+   **Bridge port** card to `8767`; click **Apply**.
+   Extension v1.7 does not auto-connect until a port is selected; the popup shows
+   **BRIDGE PORT NOT SET** until then.
+4. The extension connects to `ws://127.0.0.1:<port>` (IPv4), so it works the same on
+   macOS and Windows.
+
+Verify the account and quote, then start:
+
+```powershell
+# Confirm demo balance 108121381 (type 4) and gold payout >= 86%
+.\.venv\Scripts\python.exe -m tools trade balance --settings settings.demo.json
+.\.venv\Scripts\python.exe -m tools trade quote --asset XAUUSD_op --settings settings.demo.json
+
+# Validate package, stake, schedule, demo balance, and bridge port locally
+.\.venv\Scripts\python.exe runner.py check --settings settings.demo.json
+
+# Start the gold demo lane (XAUUSD_op chart open in the 8767 profile)
+.\.venv\Scripts\python.exe runner.py paper --settings settings.demo.json
+```
+
+On macOS/Linux use `.venv/bin/python` in place of `.\.venv\Scripts\python.exe`.
+
+---
+
 ## Data Collection (Active)
 
 History is collected on demand: open the chart, scroll, run one command, press Ctrl+C.
@@ -101,7 +158,7 @@ History is collected on demand: open the chart, scroll, run one command, press C
 ### 1. Prepare
 
 - IQ Option Traderoom open and logged in.
-- The **IQ Option Tick Bridge** extension loaded (version 1.3+ includes the recovery background worker and the **IQ Bot Status** popup with a Detach button for a draggable dashboard window; reload it in `chrome://extensions` after any extension change, then reload the page).
+- The **IQ Option Tick Bridge** extension loaded (version 1.7+ includes the recovery background worker, the **IQ Bot Status** popup with Detach, and an explicit per-Chrome-profile **Bridge port** card; select the port before expecting a connection; reload it in `chrome://extensions` after any extension change, then reload the page).
 - The chart set to the timeframe you want (5s for detail, 1m for depth).
 
 ### 2. Harvest
@@ -227,8 +284,8 @@ Expected output:
 
 ```text
 check ok: run_mode=paper adapter=paper lanes=5 max_open_trades=5 max_open_trades_per_asset=1 stake=1 payout=0.86 min_payout=86 kill_switch=...
-  lane US2000_N: active_id=1473 engine=event_driven engine_mode=trained min_tick=0.01 floor=0.8600 min_payout=86 payout=0.86 stake=1 calibration=... package=v1/paper grid=close-5s-v1
-  lane XAUUSD_op: active_id=1912 engine=event_driven engine_mode=manual min_tick=0.005 floor=0.8600 min_payout=86 payout=0.86 stake=1 calibration=event_driven.manual.json package=none (rule/manual mode) grid=tick
+  lane US2000_N: active_id=1473 engine=event_driven engine_mode=trained min_tick=0.01 floor=0.8600 min_payout=86 payout=0.86 stake=1 calibration=event_driven.us2000.trained.json package=v4/paper grid=tick schedule=UTC+03:00 weekly
+  lane XAUUSD_op: active_id=1912 engine=event_driven engine_mode=trained min_tick=0.005 floor=0.8600 min_payout=86 payout=0.86 stake=1 calibration=event_driven.xauusd.trained.json package=v4/paper grid=tick schedule=UTC+03:00 weekly
 ```
 
 One line per lane. For `mode: demo` the adapter is `blitz_demo` and the command prints a warning that the run will place Blitz demo orders.
@@ -266,8 +323,8 @@ Then open or reload the IQ Option Traderoom with the extension enabled.
 
 For the configured lanes, open **one chart per asset** before starting: the
 extension only forwards the chart that is open in each tab, and each lane subscribes
-to its own `active_id`. The US 2000 lane logs `observation grid close-5s-v1` and
-aggregates raw ticks into 5s bars before the engine; the manual lanes run on ticks.
+to its own `active_id`. The US 2000 and gold lanes run trained v4 packages on the
+tick grid; the remaining manual lanes (`USSPX500_N`, `USOUSD_op`, `DXY`) also run on ticks.
 Raw ticks are written to `data/ticks/{asset}/{day}.csv`, one file per lane.
 
 Warm-up is wall clock, not tick count. Measured on five live charts at roughly one
@@ -294,7 +351,7 @@ Before switching `mode` to `demo`:
 - [ ] `execution.demo_only` is `true`.
 - [ ] `execution.kill_switch_path` is known; create the file to stop orders.
 - [ ] `execution.min_payout` is at least the payout you are willing to take.
-- [ ] `execution.stake` is the fixed amount you intend; there is no martingale.
+- [ ] `execution.stake` is the fixed amount you intend, or run `tools martingale calc` / `set` and verify the ladder, `max_level`, and full exposure before enabling martingale.
 - [ ] `execution.max_open_trades` and `execution.max_open_trades_per_asset` are what you accept.
 - [ ] No position is open, or you accept that it will be adopted and settled first.
 - [ ] Every configured chart is open in its own tab.
@@ -322,6 +379,7 @@ If nothing arrives:
 | A lane shows `ticks=0` while others tick | That chart is closed, the `-op`/`:N` session has not opened, or the tab is throttled. The lane shows `feed_waiting`/`stalled`; the run keeps going and requests a page reload when allowed |
 | Packaged v4 has all events | The trained package now uses `candidate_policy=full` (events 1–5, rotation + continuation), logistic directional/filter models, and the last-5-tick path feature schema. Backtest data is under `data/event_datasets/US2000_N/v4_path/` (`eval_v4_*.json`, `v4_backtest_summary.json/.md`) |
 | Signal cooldown | Set `signal_cooldown_seconds` in the lane calibration file (`config/event_driven.us2000.live.json`, `.trained.json`, or `.manual.json`); default is **60s**. This is separate from `execution.cooldown_seconds` in `settings.live.json` |
+| Gold trained package | `XAUUSD_op` uses `config/event_driven.xauusd.trained.json` with paper manifest `data/models/XAUUSD_op/v4.json` (v4 path-feature logistic, synthetic Dec 7–11 gold corpus), `reentry_chain: chainF`, stake **$1**. Its UTC+03:00 weekly schedule is in `settings.json`; `settings.demo.json` is the one-lane gold demo document on bridge port **8767**, pinned demo balance **108121381**, journal `data/trade/gold-demo-orders.jsonl`. Set the demo profile's Bridge port to 8767 from its popup; live profile stays on 8766. Backtests and chain grid are under `data/event_datasets/XAUUSD_op/v4_path/`. No gold live manifest exists yet |
 | `feed_stalled` warning or `page_reload_requested` | The page socket went silent; the extension is asked to reload the owning tab. If reloads are exhausted (`needs_manual_recovery`), reload/check the Traderoom manually |
 | `page_reload_unacked` | The extension did not acknowledge the reload request — the IQ Option tab is still running old content scripts. Reload the extension in `chrome://extensions`, then refresh the Traderoom page once |
 | Popup says `WARMING UP` for ~8 minutes | Normal after startup or recovery. The tick model needs 8 completed 1-minute candles and 7 tick-covered candles; the popup shows the candle count and ETA |
@@ -329,9 +387,9 @@ If nothing arrives:
 | `the broker quoted no payout for active_id ...` at startup | One lane is not tradable right now; the run fails closed. Drop that lane or use its `-OTC` twin |
 | `execution.payout ... is below the ... payout floor` | A lane's paper payout is below the calibration floor; set it at or above the floor |
 
-Every open chart forwards to the same bridge, so `runner.py asset-discover` with all
-charts open should list every `active_id` you configured. If one is missing, that tab
-is not streaming.
+Every open chart in a Chrome profile forwards to that profile's configured bridge port, so
+`runner.py asset-discover` with all charts open should list every `active_id` connected to
+that port. If one is missing, that chart is not streaming or its profile points at another port.
 
 ### 6. Confirm readiness
 
@@ -412,6 +470,83 @@ change without waiting for the market.
 | No signals for a long time | Warmup incomplete, or thresholds are strict | Check heartbeat readiness fields |
 | Paper trade never settles | No ticks after expiry | Check the feed; a late tick is marked `late_estimate` |
 | Demo trade never settles | The broker has not pushed `position-changed` | The lane halts and marks `unresolved_broker`; check `tools trade positions` |
+
+---
+
+## Martingale Staking (Optional)
+
+Martingale is **off by default**. `execution.stake` stays the fixed stake unless
+`execution.martingale.enabled` is true. The ladder uses the **86% payout floor**
+and can have any `max_level` (default 3); `on_bust` defaults to `reset` and
+`halt_scope` defaults to `lane`.
+
+```powershell
+# Calculate a ladder (1 -> 3 -> 6 at 86%, whole-dollar ceiling)
+.\.venv\Scripts\python.exe -m tools martingale calc --stake 1
+
+# Deeper ladder and exposure check
+.\.venv\Scripts\python.exe -m tools martingale calc --stake 1 --max-level 5
+.\.venv\Scripts\python.exe -m tools martingale calc --stake 1 --balance 8.06 --busts 10
+
+# Write and enable/disable in a settings file (backup + atomic write)
+.\.venv\Scripts\python.exe -m tools martingale set --stake 1 --settings settings.live.json --dry-run
+.\.venv\Scripts\python.exe -m tools martingale set --stake 1 --max-level 5 --settings settings.live.json --enable
+.\.venv\Scripts\python.exe -m tools martingale set --settings settings.live.json --disable
+
+# Inspect config + persisted per-asset ladder state; clear a streak
+.\.venv\Scripts\python.exe -m tools martingale show --settings settings.live.json
+.\.venv\Scripts\python.exe -m tools martingale reset --asset US2000_N --settings settings.live.json
+```
+
+Behavior:
+
+- Per-asset lane ladder state persists in `data/trade/martingale-state.json`;
+  a win resets to level 1, a **draw stays on the same level and streak**, and a
+  loss advances one level.
+- A loss at `max_level` resets that asset lane to level 1 by default
+  (`on_bust: "reset"`) and keeps trading. Set `on_bust: "halt"` with
+  `halt_scope: "lane"` to halt only that lane (`martingale_bust_halted`), or
+  `halt_scope: "account"` to halt every lane through the shared guard.
+- A lane halt persists across restarts until `tools martingale reset --asset ...`
+  is run; restart the runner afterwards to resume trading.
+- `runner.py check` prints `martingale=off` or `ladder=... max_level=... 
+  full_exposure=... max_stake=...`.
+- The broker client `max_stake` is raised to the ladder maximum; each order's
+  balance must cover the **current rung** or the guard refuses it.
+- If the persisted level exceeds a later lowered `max_level`, startup fails
+  closed; run `tools martingale reset` first.
+- `--rounding cent` gives tighter ladders but fractional stakes are not yet
+  broker-verified; use the default dollar rounding unless tested on demo.
+
+---
+
+## Investigating a Trade (`eval_trade`)
+
+`eval_trade` reconstructs one recorded trade or candidate from **asset + local
+time** using only run journals, candidate ledgers, ticks, and model artifacts.
+It is read-only and offline; it never binds the bridge or sends an order.
+
+```powershell
+# trade at 10:56 local (asset schedule timezone; US 2000 = UTC+03:00)
+.\.venv\Scripts\python.exe -m tools eval_trade --asset US2000_N --time "2026-12-15 10:56"
+
+# candidate ledger row, even when it was rejected or never traded
+.\.venv\Scripts\python.exe -m tools eval_trade --asset US2000_N --time "2026-12-15 10:52:02" --candidate
+
+# JSON or Markdown; --write saves both under data/research/trades
+.\.venv\Scripts\python.exe -m tools eval_trade --asset US2000_N --time "2026-12-15 10:56" --json
+.\.venv\Scripts\python.exe -m tools eval_trade --asset US2000_N --time "2026-12-15 10:56" --write
+
+# compare with historical eval artifacts (in-sample / holdout / live)
+.\.venv\Scripts\python.exe -m tools eval_trade --asset US2000_N --time "2026-12-15 10:56" --compare
+```
+
+The card shows the verdict, a 180s **tick walk** narrative before the trigger,
+signal receipt with chain state, logistic feature contributions, execution
+audit, MFE/MAE and key ticks, 1m bars and trend context, same-trigger
+candidates/counterfactuals, optional analogs, and exact evidence paths.
+Naive times use the asset's schedule timezone; use `--utc` or `--tz` to
+override.
 
 ---
 

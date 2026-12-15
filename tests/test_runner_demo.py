@@ -111,6 +111,34 @@ class RunnerDemoTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"mode": "demo"', trades)
         self.assertIn('"outcome": "win"', trades)
 
+    async def test_demo_lane_uses_pinned_demo_balance_and_journal(self) -> None:
+        settings = write_settings(
+            self.root,
+            mode="demo",
+            payout=None,
+            active_id=2148,
+            engine="cycle_driven",
+            calibration_path=str(self.settings.signal.calibration_path),
+            execution={
+                "demo_balance_id": 108121381,
+                "demo_journal_path": "data/trade/gold-demo-orders.jsonl",
+            },
+        )
+        client = FakeBrokerClient(order=make_order(), settlement=make_settlement())
+        with mock.patch.object(runner, "_build_client", return_value=client):
+            with mock.patch.object(runner, "BridgeFeed", FakeFeed):
+                code = await runner._run_paper_async(settings, include_ticks=False)
+        self.assertEqual(0, code)
+        self.assertEqual((True, 108121381), client.balance_calls[0])
+        self.assertEqual(108121381, client.buy_calls[0]["balance_id"])
+        runs = sorted((self.root / "data" / "runs").iterdir())
+        payload = json.loads((runs[-1] / "run.json").read_text(encoding="utf-8"))
+        self.assertTrue(
+            payload["execution"]["broker_journal"].endswith(
+                "gold-demo-orders.jsonl"
+            )
+        )
+
     async def test_live_lane_uses_pinned_balance_and_day_ledger(self) -> None:
         settings = write_settings(
             self.root,

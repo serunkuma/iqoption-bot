@@ -15,6 +15,8 @@
             <span id="assetName">—</span>
             <span class="sep">·</span>
             <span id="activeId">—</span>
+            <span class="sep">·</span>
+            <span id="headerBridgePort">port —</span>
           </div>
         </div>
         <div class="header-right">
@@ -31,6 +33,31 @@
           </button>
         </div>
       </header>
+
+      <section id="bridgeConfigCard" class="card bridge-card needs-config">
+        <div class="card-title">
+          <span>Bridge port</span>
+          <span id="bridgeConfigPill" class="mini-pill warn">not configured</span>
+        </div>
+        <div class="bridge-config">
+          <input
+            id="bridgePortInput"
+            class="port-input"
+            type="number"
+            min="1"
+            max="65535"
+            step="1"
+            inputmode="numeric"
+            placeholder="8766 or 8767"
+          />
+          <button id="saveBridgePort" class="icon-button" type="button">Apply</button>
+          <span id="bridgePortStatus" class="hint">Set 8766 for live, 8767 for gold demo</span>
+        </div>
+        <div class="small dim">
+          One Chrome profile/user-data-dir per account. This port applies to every IQ Option
+          tab in this Chrome profile and is stored locally.
+        </div>
+      </section>
 
       <div id="offlineBanner" class="banner hidden">
         <strong>Runner offline.</strong>

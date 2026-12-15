@@ -45,7 +45,7 @@ Use these terms exactly. Do not invent synonyms in individual documents.
 | **Execution Engine** | Blitz order placement, position tracking, settlement. Unique to this repository. | paper bookkeeping only |
 | **Lane** | One configured asset plus the signal engine that trades it: its own tick subscription, runtime, observation grid, and execution engine. The account (bridge, client, guard, ledger) is shared. | a separate account or a second bridge |
 | **IQ Option API** | The private in-repo package `iqoption_api/`: the extension bridge, tick subscriptions, and Blitz order placement. | the donor project |
-| **Bridge** | The one local socket on `ws://127.0.0.1:8766` that receives every broker frame and can send frames back. | a second session |
+| **Bridge** | The local socket on `ws://127.0.0.1:{bridge.port}` (default `8766`; one port per account/Chrome profile) that receives broker frames from that profile and can send frames back. | a shared multi-account multiplexer or broker side channel |
 | **Tick subscription** | A filter and queue over that one stream for one `active_id`. Does not ask the broker for anything. | a broker subscribe request |
 | **Absorbed engine** | Donor code copied once into `engines/`; now IQ-owned and editable. | an installed dependency |
 | **Concept donor** | Pocket Auto v3: a design source we borrow from. | an upstream of this repository |
@@ -59,7 +59,7 @@ Use these terms exactly. Do not invent synonyms in individual documents.
 
 Four layers, in order:
 
-1. **Tick ingress** — a Chrome extension forwards IQ Option WebSocket frames to one bridge, which validates the envelope, stamps `received_at`, and fans ticks out to per-asset subscriptions. Unique to this repository.
+1. **Tick ingress** — a Chrome extension forwards IQ Option WebSocket frames to a bridge, which validates the envelope, stamps `received_at`, and fans ticks out to per-asset subscriptions. Unique to this repository.
 2. **Data Engine** — `engines/data/` turns ticks into clock-aligned candles, tick profiles, and a market snapshot. Concept borrowed from the donor project.
 3. **Signal Engine** — `engines/signal/` evaluates the snapshot and proposes candidate events. Concept borrowed from the donor project.
 4. **Execution Engine** — `iqoption_api/` places Blitz orders through the extension bridge, one per lane; `engines/execution/` selects paper, demo, or live settlement and holds the shared portfolio guard.
@@ -69,7 +69,7 @@ subscription, a signal runtime, an observation grid, and an execution engine; th
 account is shared. A command — an order, an account request — is sent to exactly one
 tab: the one whose chart streams that `active_id`.
 
-**Implemented but unproven:** a real-money Blitz path on a pinned account with a fixed stake, one position per asset, a payout floor, a kill switch, and a persistent day ledger. **Not implemented:** a complete risk manager (the owner disabled the loss cap), instrument *rotation* (adding a lane is a config edit, removing one mid-run is not), and any demonstrated edge on real data. Never describe this as a working trading bot.
+**Implemented but unproven:** a real-money Blitz path on a pinned account with a fixed stake by default (optional payout-aware martingale ladder, disabled by default), one position per asset, a payout floor, a kill switch, and a persistent day ledger. **Not implemented:** a complete risk manager (the owner disabled the loss cap), instrument *rotation* (adding a lane is a config edit, removing one mid-run is not), and any demonstrated edge on real data. Never describe this as a working trading bot.
 
 Trading is **Blitz only**: a rolling contract that expires `created + expiration_size` seconds after the broker accepts it. Start on the demo account.
 
@@ -85,8 +85,10 @@ iqoption-bot/
 ├── asset_names.json                # Generated asset registry: active_id -> name + metadata
 ├── config/
 │   ├── cycle_driven.bch.rule.json        # Cycle rule lane (kept as dead code)
-│   ├── event_driven.us2000.trained.json  # US 2000 lane (5s trained package)
-│   └── event_driven.manual.json          # Manual lane overlay: tick sizes for the other four
+│   ├── event_driven.us2000.trained.json  # US 2000 lane (v4 trained package)
+│   ├── event_driven.us2000.live.json     # US 2000 live calibration (v4-live)
+│   ├── event_driven.xauusd.trained.json  # Gold XAUUSD_op lane (v4 trained package)
+│   └── event_driven.manual.json          # Manual lane overlay: tick sizes for USSPX500_N, USOUSD_op, DXY
 ├── iqoption_api/                   # Bridge, tick subscriptions, protocol shapes, Blitz orders
 │   ├── transport.py                # ws 8766 bridge, per-tab client ids, command routing
 │   ├── ticks.py                    # per-asset tick subscriptions over that one stream
@@ -101,13 +103,15 @@ iqoption-bot/
 │   ├── market/                     # Asset registry, subscription -> TickData feed
 │   ├── signal/                     # Calibration, package preflight, runtime, lanes
 │   ├── execution/                  # Protocol, paper engine, portfolio, guard, settlement
-│   ├── risk/                       # Fixed stake
+│   ├── risk/                       # Fixed stake and payout-aware martingale ladder
 │   ├── runtime/                    # RunSession identity/journals/report, provenance
 │   ├── storage/                    # Runs, journals, candidates, tick store, dataset writer
 │   └── telemetry/                  # Heartbeat and event lines
 ├── tools/                          # CLI hub: python -m tools <command>
 │   ├── __main__.py
+│   ├── eval_trade/                 # Trade/candidate reconstruction (read-only offline)
 │   ├── history_data/               # Data acquisition: harvest | status
+│   ├── martingale/                 # Ladder calc | set | show | reset (86% payout floor)
 │   ├── signal/                     # report | dataset | train | evaluate | inspect
 │   ├── trade/                      # Demo Blitz orders: balance | positions | buy | watch | inspect
 │   ├── check_docs.py
@@ -155,7 +159,7 @@ History is collected on demand: open the chart, scroll, run one command, press C
 
 Output lands in `data/history/assets/{asset}/` as `candles-{size}s.csv` (`broker_seed`) and `derived-ticks.csv` (`candle_derived`).
 
-The history tool, the trade tool, and the paper lane all bind the single bridge on port `8766`, so run one at a time.
+The history tool, the trade tool, and a runner all bind the bridge port from their settings (default `8766`), so run one process at a time per port. One bridge port belongs to one account/Chrome profile; `settings.demo.json` uses `8767` so the gold demo lane can run alongside the live `8766` runner.
 
 ### Trading (demo only)
 
@@ -199,6 +203,13 @@ A trade run and the paper lane both want the bridge, so a live order and a live 
 
 # Validate settings, every lane's calibration, executor, and packages
 .\.venv\Scripts\python.exe runner.py check
+
+# Optional martingale ladder (86% floor; disabled until --enable)
+.\.venv\Scripts\python.exe -m tools martingale calc --stake 1
+.\.venv\Scripts\python.exe -m tools martingale calc --stake 1 --max-level 5 --balance 8.06
+.\.venv\Scripts\python.exe -m tools martingale set --stake 1 --settings settings.live.json --enable --dry-run
+.\.venv\Scripts\python.exe -m tools martingale show --settings settings.live.json
+.\.venv\Scripts\python.exe -m tools martingale reset --asset US2000_N --settings settings.live.json
 
 # Deterministic fixture replay, no browser (always paper, primary lane)
 .\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
@@ -263,7 +274,7 @@ silently changes the tick-profile bin floor.
 2. **Load unpacked**, select `chrome-extension/`.
 3. Open or reload an IQ Option page. The forwarder reconnects every two seconds and queues up to 2000 frames while disconnected.
 
-The extension has one endpoint, `ws://localhost:8766`. Deleting the old tick forwarder means an already-loaded copy must be reloaded before the paper lane can see ticks.
+Extension v1.7+ requires an explicit per-Chrome-profile **Bridge port** selection (stored in `chrome.storage.local` as `iqBridgePort`; popup shows a top **Bridge port** card and footer/header port). The extension does **not** auto-connect until a port is set. It connects to `ws://127.0.0.1:<port>` rather than `localhost` so IPv4-bound bridges work on macOS. One Chrome profile/user-data-dir per account owns one bridge port; live profile uses `8766`, gold demo profile uses `8767`. Operator state is versioned under `iqOperatorStateV2`; legacy `iqOperatorStateV1` and `iqTabBridgePortsV1` session keys are cleared. For macOS, use separate `--user-data-dir` instances to prevent Chrome profiles from merging. After changing the extension or port, reload the extension and page in that profile. Deleting the old tick forwarder means an already-loaded copy must be reloaded before the lane can see ticks.
 
 ---
 
@@ -274,7 +285,7 @@ IQ Option Traderoom
   -> chrome-extension/inject.js      (MAIN world; observes the page WebSocket)
   -> window.postMessage              (source = IQ_CAPTURE, direction = in | out)
   -> chrome-extension/content.js     (validated forwarder, reconnect + queue)
-  -> ws://localhost:8766             (the only endpoint)
+  -> ws://127.0.0.1:<bridge.port>    (default 8766; configured per Chrome profile)
   -> iqoption_api/transport.py       (bridge: envelope, frame memory, sinks, send)
   -> iqoption_api/ticks.py           (per-asset subscription: received_at, stale guard)
   -> engines/market/                 (normalize to TickData for the configured asset)
@@ -311,7 +322,8 @@ signal        -> (future) broker order -> live Blitz (demo proven first)
 | `signal` | `engine` | `cycle_driven` or `event_driven`; exactly one runs per lane |
 | `signal` | `calibration_path` | That engine's calibration overlay |
 | `bridge` | `host`, `port` | Extension bridge bind address and port (default `127.0.0.1:8766`) |
-| `execution` | `stake` | Fixed stake; no martingale |
+| `execution` | `stake` | Fixed base stake; level 1 when martingale is enabled |
+| `execution` | `martingale` | Optional payout-aware ladder: `enabled` (default false), `payout_rate` (default 0.86, must not exceed floor), `max_level` (default 3, any depth), `amounts` (`level_1..level_N`, `level_1 == stake`), `on_bust` (`reset` default or `halt`), `halt_scope` (`lane` default or `account`, used for `halt`); draw stays on the same level/streak. Per-asset lane state persists in `data/trade/martingale-state.json` |
 | `execution` | `payout` | Paper only; required for paper settlement |
 | `execution` | `min_payout` | Demo percent floor; the live quote must meet it |
 | `execution` | `max_open_trades` | Account-wide concurrent positions; `1 .. number of lanes` |
@@ -321,11 +333,12 @@ signal        -> (future) broker order -> live Blitz (demo proven first)
 | `execution` | `settlement_timeout_seconds`, `shutdown_settle_seconds` | Broker settlement waits |
 | `execution` | `demo_only`, `kill_switch_path`, `payout_refresh_seconds`, `payout_max_age_seconds` | Demo safety and quote refresh |
 | `execution` | `live_balance_id`, `live_journal_path`, `live_ledger_root` | Real path: pinned account id, order journal, and the persistent UTC-day ledger (`by_asset` breakdown) |
+| `execution` | `demo_balance_id`, `demo_journal_path` | Demo path: optional pinned type-4 balance id (for example gold demo `108121381`) and per-account order journal (default `data/trade/orders.jsonl`) |
 | `reporting` | `enabled`, `markdown`, `html` | Run report outputs |
 | `storage` | `data_root`, `run_root`, `ledger_root`, `model_root`, `manifest_root`, `history_root`, `datasets_root`, `tick_root`, `payout_root` | Local artifact roots |
 | `telemetry` | `heartbeat_seconds` | Heartbeat interval |
 
-Bridge host and port may be overridden per run; the staleness window (`STALE_AFTER_SECONDS = 5`) and queue depth (`DEFAULT_QUEUE = 4096`) are fixed in `iqoption_api/ticks.py` and deliberately not configurable.
+Bridge host and port may be overridden per run and per Chrome profile; one process owns a port at a time. The staleness window (`STALE_AFTER_SECONDS = 5`) and queue depth (`DEFAULT_QUEUE = 4096`) are fixed in `iqoption_api/ticks.py` and deliberately not configurable.
 
 The symbol is the identity; `active_id` is a wire detail. The registry at `asset_names.json` is resolved from the captured instrument catalogue during `history_data harvest`, and `AssetRegistry` resolves id ↔ name at runtime. A frame whose id does not resolve to a configured symbol is rejected, never silently attributed to it.
 
@@ -438,11 +451,15 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 | 2026-12-14 | Event engine v3: candidate policy `edge_rotation` (rotation events 1, 4, 5 only; events 2 and 3 produce no candidates), package artifact schema 6, v3/v3-live promoted | Data analysis showed events 2 and 3 and all continuation readings were below the 53.76% break-even on every available day, while event 1/4/5 rotation candidates held ~54-55% across days. Restricting the candidate universe produced the first package above the gate on held-out Dec 11: 627 placed at 28.9/h, 58.21% win (CI 54.31-62.01), EV +0.083, +$51.90 at $1; validation folds 56.32%. One synthetic day only; live-tick validation still required |
 | 2026-12-14 | Re-entry chains `none`/`chainA`..`chainG` as a calibration setting (`reentry_chain`), default active `chainG`; runtime and evaluator share `ReentryPolicy`; ledger rows carry sequence state and untraded candidates remain labelled shadow trades | Losing streaks cluster by market regime, not event type; strict event alternation failed. Re-entry confirmation lets a chain change conditions by loss depth without stopping trading. chainG holdout Dec 11: 508 placed (23.4/h), 60.63% win (CI 56.32-64.78), +$64.88 at $1, max losing streak 6 and max DD -$12.76 both down from baseline; all-chain grid at `data/event_datasets/US2000_N/v3_edge_rotation/reentry_chain_grid.*`. One synthetic day only |
 | 2026-12-14 | Live stake reduced from $10 to $5 per trade by owner request (gitignored `settings.live.json`) | Lower risk per trade on the pinned real account; fixed stake, no martingale |
+| 2026-12-15 | Live trial prepared on the pinned real account with **v4-live** (`candidate_policy=full`), **stake $1**, **chainF**, signal cooldown 60s; operator starts the runner manually | Owner wants to test v4 on US 2000 with smaller fixed stake and the best v4 Dec11 chain result; no live order is placed by preparation. Account balance was verified at $8.06 (`type=2`, pinned id in gitignored `settings.live.json`); no loss cap |
 | 2026-12-14 | Non-stop runner recovery: feed silence is a wait state (`feed_waiting`, never a shutdown), scheduled-closed startup waits for open with deferred payout, flat open-market silence after 120s asks the owning IQ Option tab to reload via extension background worker (300s cooldown, max 3, then manual recovery), and resume resets market state for fresh warm-up | Last live run stopped at 22:32 local (market open) because the page socket went silent for 300s while the extension stayed connected; scheduled closure was not the cause. Waiting plus controlled page reload keeps the process alive without disrupting open positions; `feed_stalled` remains a warning/report event only. Requires extension v1.1 reload in Chrome |
 | 2026-12-14 | Operator status + Chrome extension v1.2 popup: runner pushes a compact `IQ_SYSTEM_STATUS` document over the existing bridge each heartbeat; popup shows overall state, warm-up progress/ETA, blocking gate, session stats, live-day ledger, open trade countdown, feed/bridge/page-socket health, reload acknowledgement, and recent events; reload requests are verified by `IQ_ACK` with an unacked timeout warning; session stats are tracked in Python (settlement outcome/profit) and preserved across feed recovery | The 23:17→23:25 recovery showed the system was healthy but in an unobservable 8-minute warm-up: status showed `null` readiness and a generic rejection, and a silently ignored reload request looked like a successful attempt. The popup makes every wait state and failure visible without reading huge `[STATUS]` lines; session stats and the persistent day ledger are shown separately |
 | 2026-12-15 | Event engine v4 (`candidate_policy=full`, events 1–5, rotation + continuation): the shared causal 5-trigger-tick path feature block replaces the old filter and directional feature sets; both directional and filter models are `LogisticRegression`; package schema 7, filter schema 4.0.0, directional path schema 7.0.0; v4 and v4-live packages trained on synthetic Dec7-10 + live train and evaluated against Dec11 + live holdout | The live v3 directional AUC was ~0.52, the old filter selected worse than the raw rules, and the synthetic-trained v3 had no transfer to live ticks. The path feature layer keeps only the last 5 pre-trigger ticks (favorable/approach orientations, ATR3/ATR7/range3 normalization) plus `zone_3` and candidate identity. The package was switched to full event coverage; account was $3.82 below the $5 live stake so no live order can place until funded or stake reduced |
 | 2026-12-15 | Signal cooldown default changed from 120s to 60s (`signal_cooldown_seconds`), exposed explicitly in `config/event_driven.us2000.trained.json`, `.live.json` and `.manual.json`; CLI `signal evaluate` now reads the lane calibration cooldown unless `--cooldown-seconds` is passed | The old 120s was a code default that suppressed about 23% of filter-passed candidates; 60s matches one 60s contract plus one contract wait and is operator-tunable through the calibration overlay. Separate from `execution.cooldown_seconds` |
 | 2026-12-14 | Asset market schedule `asset.schedule` (UTC offset + weekly local windows + 60s pre-close entry buffer); US 2000 configured as UTC+03:00 local schedule; watchdog ignores scheduled closures and blocks entries during closure/pre-close | User provided US 2000 hours in their UTC+03:00 local time (confirmed by owner): Mon 03:00-23:59; Tue-Fri 00:00-01:00, 02:00-23:59; closed Sat. The 01:00-02:00 local break equals 22:00-23:00 UTC, matching the missing 22:00 UTC hour in stored 5s candles. Sunday is set closed (Monday opens 03:00). Prevents 60s orders spanning the break and feed_stalled falsely stopping during a scheduled closure |
+| 2026-12-15 | Gold `XAUUSD_op` v4 path-feature logistic package trained on the synthetic Dec7-10 gold tick corpus (487,339 synthetic ticks from 81,900 5s gold candles, live-profile `tick_size=0.005`): schema 7, filter 4.0.0, directional path 7.0.0, `candidate_policy=full`; paper manifest `data/models/XAUUSD_op/v4.json`; lane switched from manual to `config/event_driven.xauusd.trained.json` with UTC+03:00 weekly schedule; no `v4-live` manifest and no `settings.live.json` change | Owner requested gold trained with v4 on synthetic ticks and demo-first rollout. Synthetic Dec11 holdout: 325 placed, 64.00% win, EV +0.1904, +$61.88 at $1; Dec14 38-minute live holdout: 4 placed, 50.00%, -$0.28 at $1. Synthetic holdout edge is not live-tick evidence |
+| 2026-12-15 | Optional payout-aware martingale ladder (`execution.martingale`, disabled by default; 86% floor; configurable `max_level` default 3; `on_bust` default `reset`, `halt` available with `halt_scope` lane/account, superseding `on_bust=halt` default; per-asset persisted state; `tools martingale calc|set|show|reset`); `engines/risk/bust.py` generalized to N levels; fixed stake remains default | Owner requested tunable martingale with arbitrary depth; explicit ladder + payout floor + max_level + bust behavior keeps exposure bounded; tool warns on full exposure and verifies settings before writing |
+| 2026-12-15 | Martingale semantics refined: draw keeps the same level and loss streak (no advance/reset); default `on_bust=reset` resets only that asset lane to level 1 and keeps trading; `on_bust=halt` supports `halt_scope=lane` (persisted lane halt, other lanes continue) or `account` (shared guard halts all lanes) | Owner decision: draw is neutral, default bust resets the asset lane, and account-wide halt remains opt-in |
 
 ### Known Limitations
 
@@ -455,6 +472,7 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 - Blitz has a 30-second expiry floor; a one-second contract is not offered by this broker.
 - A dataset, training, and evaluation pipeline exists (`tools signal dataset|train|evaluate`), but no IQ-trained artifact has been validated on held-out live ticks.
 - No introduced-model edge on real data has been demonstrated. The shipped cycle package is a wiring and gate check, not evidence.
+- Gold v4 is trained on synthetic ticks derived from Dec 7–11 gold 5s candles; its only live holdout is 38 minutes on Dec 14 (4 placed trades), so its synthetic holdout edge is not yet a live-tick edge.
 - The cycle rule report is a baseline with bar-close settlement; it is not a tick-path backtest and not evidence of an edge.
 - Every traded asset needs its own open chart; the page streams `candle-generated` only for the chart it shows. A lane whose chart is closed idles.
 - A lane that cannot be quoted refuses the whole run (`start()` fails closed), so a demo or live start needs every lane tradable at that moment. Outside an instrument's session, drop that lane from `settings.assets` or swap it for its `-OTC` twin.
@@ -493,7 +511,7 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 - Describing IQ Option Bot as Pocket Auto v3, or `engines/` as "the vendored engine".
 - Importing or transferring Pocket-trained artifacts.
 - Training on broker candles when tick-profile features are used at inference.
-- Adding a second socket, a second port, or a second capture path; the bridge is the only endpoint.
+- Adding a second socket or port inside one account/profile; one bridge port per account/Chrome profile, and one process per port.
 - Treating a tick subscription as a request the broker answers.
 - Treating the payload `volume` field as real traded volume.
 - Assuming `at` is a tick timestamp without verification.
@@ -504,7 +522,7 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 - Lowering `min_ev` or a threshold until trades appear.
 - Reporting AUC or accuracy as profitability.
 - Mapping a tie or a missing exit to a direction.
-- Martingale or loss-doubling without explicit limits.
+- Martingale or loss-doubling without an explicit validated ladder, payout floor, `max_level`, and `on_bust` limit.
 - Live trading without a risk layer, kill switch, and audit log.
 - Hard-coding configuration that belongs in `settings.json`.
 - Writing bare `python` or `pytest`; use the virtual environment path.
@@ -538,7 +556,7 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 20. **Capture through `tools history_data harvest`.** Do not add a second capture path or bind the bridge twice.
 21. **Every wire-protocol claim cites a fixture hash.** No guessed frame names.
 22. **Journal the order intent before sending.** Never retry a `buy` frame.
-23. **Keep paper risk fixed.** One open trade, fixed stake, no martingale, no sequence tracker.
+23. **Keep fixed stake as the default.** One open trade; martingale is opt-in (`execution.martingale.enabled`), must use an explicit validated 86%-floor ladder with `max_level` and `on_bust`, and keeps per-asset persisted state. No hidden loss-doubling.
 24. **Wait for live warmup.** Do not replay historical ticks to fake readiness.
 25. **Keep `broker_seed` and `candle_derived` distinct** in every dataset and artifact.
 26. **Pin the feature schema in every model manifest.** A schema or engine change invalidates old artifacts.
@@ -595,9 +613,20 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 | 2026-12-15 | Extension v1.3: toolbar popup keeps the compact view and adds **Detach**, which opens/focuses a normal Chrome dashboard window (`chrome.windows.create`) whose ID and bounds persist in `chrome.storage.session` | Chrome extension popups are anchored and cannot be dragged to another virtual desktop; a real Chrome window solves that without changing the status feed or trading path |
 | 2026-12-15 | Implemented v4 path-feature event stack: `path_features.py` causal 5-tick path layer; filter schema 4.0.0 and directional path schema 7.0.0; logistic-regression directional and filter models; full event policy (events 1–5, both readings); dataset schema 7 with raw path + context; v4/v4-live manifests and config switch; backtest JSON/Markdown under `data/event_datasets/US2000_N/v4_path/` | Replaces the old 3.0.0 filter block and v3 directional block per the operator plan; gives a reproducible holdout (Dec 11 synthetic + live tail) and keeps old v3 artifacts untouched |
 | 2026-12-15 | Signal cooldown defaults to 60s and is tunable via lane calibration `signal_cooldown_seconds`; evaluation defaults to the lane config and reran v4 backtests/chain grid with 60s | Config files are now the source of truth for live and backtest placement cooldown; v4 training PnL rose to +$194.00 at $1 and Dec11 holdout to +$30.82 after the 60s setting |
+| 2026-12-15 | Prepared live v4 trial: `settings.live.json` stake 1.0 on pinned real account; `config/event_driven.us2000.live.json` uses `v4-live`, `chainF`, signal cooldown 60s; `runner.py check` validates; balance 8.06 USD | Owner requested stake $1 and chainF for the v4 US 2000 live trial; runner intentionally not started by agent |
+| 2026-12-15 | Gold XAUUSD_op v4 package built: generated `data/history/assets/XAUUSD-op/synthetic-5s-ticks.csv` from Dec7-11 gold candles using the Dec14 live gold tick profile; built schema-7 datasets under `data/event_datasets/XAUUSD_op/v4_path/`; trained and promoted paper-scope package `data/models/event_xauusd/XAUUSD_op/v4` with manifest `data/models/XAUUSD_op/v4.json`; added `config/event_driven.xauusd.trained.json`; switched XAUUSD_op lane from manual to trained calibration and added its UTC+03:00 schedule in `settings.json`; evaluated train/Dec11/live holdout and all-chain grid | Owner requested a gold trained package and trade data on XAUUSD_op; demo-first rollout with trained packages only. No live manifest or `settings.live.json` change |
+| 2026-12-15 | Extension v1.4 per-profile bridge port (superseded 2026-12-15: per-tab port in extension v1.5); `settings.demo.json` on `8767` with pinned demo balance `108121381` and gold-demo journal; added demo balance/journal settings support and tests | Live runner stays on `8766`; gold demo uses a second Chrome profile whose extension port is `8767` |
+| 2026-12-15 | Extension v1.5 per-tab bridge port and per-tab operator state (superseded 2026-12-15: reverted in extension v1.6 to one Chrome profile per account) | Owner wanted two IQ Option tabs in one Chrome profile, but the per-tab port handshake did not connect in practice |
+| 2026-12-15 | Gold demo lane prepared: `config/event_driven.xauusd.trained.json` uses `reentry_chain: chainF`; `XAUUSD_op` lane has explicit `stake: 1.0`; added `settings.demo.json` (mode demo, one trained gold lane, max_open_trades=1, $1 fixed stake); gold eval artifacts regenerated for chainF; added RUNBOOK gold demo commands | Owner requested gold ready for trading at $1 stake with chainF; demo uses trained package only. No gold live manifest or `settings.live.json` change |
+| 2026-12-15 | One bridge port per account: `settings.demo.json` moved to `8767`, pinned demo balance `108121381`, demo journal `data/trade/gold-demo-orders.jsonl`; added `execution.demo_balance_id` and `demo_journal_path`; live runner stays on `8766` (superseded 2026-12-15: extension v1.5 routes bridge port per tab instead of per profile) | Owner runs live and demo accounts concurrently and chose one bridge port per account. Supersedes the single-endpoint 8766 rule for multi-account operation |
+| 2026-12-15 | Added read-only/offline `tools eval_trade` reconstruction tool (`engines/research/trade_reconstruction.py`): asset + local time finds a trade or candidate and renders verdict, 180s tick walk narrative, signal/model receipt, logistic attribution, chain state, execution audit, price reconstruction, 1m bars/trends, same-trigger candidates/counterfactuals, optional historical analogs, and text/JSON/Markdown output | Owner requested repeatable trade-investigation cards after the 10:56 live loss review; tool defaults to asset schedule timezone, supports `--candidate`, never opens the bridge or trades |
+| 2026-12-15 | Extension v1.6: reverted to one Chrome profile per account with profile-wide `iqBridgePort` in `chrome.storage.local`; extension connects to `ws://127.0.0.1:<port>` (IPv4-safe on macOS) and adds `http://127.0.0.1/*` host permission; added macOS separate `--user-data-dir` profile instructions to RUNBOOK | Per-tab port failed to connect (`8767` listener got no extension client); owner chose one Chrome profile per account. Separate user-data-dir instances prevent Chrome profile merging on macOS |
+| 2026-12-15 | Extension v1.7 explicit port UX: top Bridge port card, no default auto-connect, unconfigured banner, port shown in header/offline message, versioned operator state V2 + legacy key cleanup | Reported popup stuck at `Runner offline` with unset port and stopped runner; explicit selection makes the target port and missing-runner condition visible |
+| 2026-12-15 | Added optional payout-aware martingale sizing: `engines/risk/bust.py` generalized to N levels at 86% with dollar/cent rounding, `engines/risk/stake.py` adds `MartingaleStakePolicy`, persistent per-mode/account/asset state, settings validation, runtime integration in paper/Blitz, client `max_stake`, balance-per-rung guard, status/report fields, and `tools martingale calc|set|show|reset` | Fixed stake stays default; martingale is opt-in, supports arbitrary `max_level` (default 3), warns on full exposure, and backs up settings before write |
+| 2026-12-15 | Refined martingale outcomes: draw holds level/streak; default `on_bust=reset` resets asset lane; `halt_scope=lane|account` added for `on_bust=halt`; persisted lane halt prevents that lane only; CLI `--on-bust`/`--halt-scope` and show/reset updated | Owner requested neutral draw, per-lane reset default, and configurable lane/account halt scope |
 
 ---
 
 ## 13. Last Updated
 
-**2026-12-15 — v4 event stack (full events 1–5, both readings; logistic directional + filter; causal 5-tick path features; schema 7 / filter 4.0.0 / path 7.0.0) trained on synthetic Dec 7–10 + live train and backtested on Friday Dec 11 + live tail; signal cooldown default now 60s and tunable via lane calibration config (v4 backtests rerun at 60s). v4 holdout Dec 11: 17,659 candidates, 503 placed, 57.06% win, EV +0.0613, +$30.82 at $1; live tail 579 candidates, 14 placed, 50.00% win, EV −0.0700, −$0.98 at $1. Account remains $3.82 below the $5 live stake; no live order can place until funded or stake reduced. Live-tick edge still unproven.**
+**2026-12-15 - v4 event stack (full events 1-5, both readings; logistic directional + filter; causal 5-tick path features; schema 7 / filter 4.0.0 / path 7.0.0) trained on synthetic Dec 7-10 + live train and backtested on Friday Dec 11 + live tail; signal cooldown default 60s and tunable via lane calibration config. Live trial prepared on the pinned real account with `v4-live`, **$1 fixed stake**, **chainF**, cooldown 60s; balance verified at $8.06 and `runner.py check --settings settings.live.json` passes. Runner not started by the agent. v4 holdout Dec 11 (60s cooldown): 503 placed, 57.06% win, EV +0.0613, +$30.82 at $1; live tail 579 candidates, 14 placed, 50.00% win, EV -0.0700, -$0.98 at $1. Gold XAUUSD_op v4 path-feature package trained on synthetic Dec 7-10 gold ticks with paper-scope manifest `data/models/XAUUSD_op/v4.json` and switched to trained calibration `config/event_driven.xauusd.trained.json`; gold demo ready in `settings.demo.json` with **$1 fixed stake**, **`reentry_chain: chainF`**, bridge port **8767**, pinned demo balance **108121381**, and journal `data/trade/gold-demo-orders.jsonl`. Extension v1.7 requires explicit per-profile bridge-port selection (no default auto-connect); live profile uses `8766`, gold demo profile uses `8767`, popup shows a top Bridge port card and configured URL, operator state is versioned `iqOperatorStateV2`, and macOS uses separate `--user-data-dir` instances to avoid profile merging. chainF results: train 1,488 placed, 58.67% win, EV +0.0912, +$135.78 at $1; synthetic Dec 11 holdout 344 placed, 63.66% win, EV +0.1841, +$63.34 at $1; live Dec 14 holdout 4 placed, 50.00%, -$0.28 at $1. No gold live manifest or `settings.live.json` change. Live-tick edge still unproven. Added read-only/offline `tools eval_trade` trade-autopsy tool with 180s tick walk, model attribution, execution audit, candidate funnel, and optional historical analogs. Added optional payout-aware martingale sizing (`execution.martingale`, disabled by default, 86% floor, configurable `max_level`, draw holds level, default `on_bust=reset` with configurable `halt_scope=lane|account`, per-asset persisted state) and `tools martingale` calculator/settings tool.**

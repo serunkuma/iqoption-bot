@@ -62,7 +62,9 @@ a one-lane document. `asset` and `assets` together is an error.
 
 The overlay is intentionally small: the default calibration supplies detector bands, weights, expiry, and the asset tick sizes. Several lanes may share one overlay —
 `config/event_driven.manual.json` carries the measured tick and pip sizes for
-`US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op`, and `DXY`. See [Signal Engines](21_SIGNAL_ENGINES.md).
+`USSPX500_N`, `USOUSD_op`, and `DXY`. `US2000_N` and `XAUUSD_op` each have a
+dedicated trained overlay (`config/event_driven.us2000.trained.json`,
+`config/event_driven.xauusd.trained.json`). See [Signal Engines](21_SIGNAL_ENGINES.md).
 
 Every lane's overlay must define `min_tick_sizes` **and** `pip_sizes` for that lane's
 symbol, or the lane refuses to start. ```Min tick size``` is the observed price
@@ -76,15 +78,17 @@ quantum, not a guess: measure it from the stored corpus (see
 | Key | Default | Meaning |
 |---|---|---|
 | `host` | `127.0.0.1` | Bind address for the extension bridge |
-| `port` | `8766` | WebSocket port; the extension's only endpoint |
+| `port` | `8766` | WebSocket port; one port per account/Chrome profile (profile setting must match; `settings.demo.json` uses `8767`) |
 
 The bridge is `iqoption_api/transport.py`. Other constants stay in `iqoption_api/ticks.py`: `STALE_AFTER_SECONDS` (5 s), `DEFAULT_QUEUE` (4096), and `CANDLE_FRAME`.
 
-One process binds the bridge and receives frames from **every open IQ tab**. A
-subscription filters that one stream by `active_id`, and a command is sent back to
-exactly one tab — the one whose chart streams the asset. Only one process can bind the
-port, so the lane, `tools trade`, and `tools history_data harvest` are mutually
-exclusive.
+One process binds each bridge port and receives frames from **every open IQ tab in that
+Chrome profile**. A subscription filters that stream by `active_id`, and a command is sent
+back to exactly one tab — the one whose chart streams the asset. Only one process can
+bind a port, so the lane, `tools trade`, and `tools history_data harvest` sharing that
+port are mutually exclusive. Different accounts/profiles use different ports (extension
+popup top **Bridge port** card, explicit selection required before connecting; connects
+to `ws://127.0.0.1:<port>`).
 
 ---
 
@@ -92,7 +96,7 @@ exclusive.
 
 | Key | Default | Validation |
 |---|---|---|
-| `stake` | `1.0` | Positive; fixed |
+| `stake` | `1.0` | Positive; fixed unless `execution.martingale.enabled` |
 | `payout` | `null` | Required for paper mode unless every lane sets its own; positive, below 5.0 |
 | `max_open_trades` | `1` | Account-wide cap; `1 .. number of lanes` |
 | `max_open_trades_per_asset` | `1` | Per-asset cap; `1 .. max_open_trades` |
@@ -105,13 +109,19 @@ exclusive.
 | `live_balance_id` | `null` | Required in live mode; the exact real account id |
 | `live_journal_path` | `data/trade/live-orders.jsonl` | Real order journal |
 | `live_ledger_root` | `data/trade/live-ledger` | Persistent UTC-day settlement ledger, with a `by_asset` breakdown |
+| `demo_balance_id` | `null` | Optional pinned type-4 demo balance id (for example `108121381`) |
+| `demo_journal_path` | `data/trade/orders.jsonl` | Demo order journal; use one per demo account |
 | `kill_switch_path` | `data/trade/KILL` | Required; presence blocks every demo and live send |
 | `payout_refresh_seconds` | `30.0` | Non-negative; `0` disables the refresh |
 | `payout_max_age_seconds` | `90.0` | Positive; a stale quote is re-requested before an order |
+| `martingale` | disabled | Optional recovery ladder: `enabled` (bool, default `false`), `payout_rate` (default `0.86`, must not exceed the effective payout floor), `max_level` (positive int, default `3`; any depth), `amounts` (`level_1..level_N`, positive and strictly increasing; `level_1 == stake`), `on_bust` (`reset` default or `halt`), `halt_scope` (`lane` default or `account`, used when `on_bust=halt`). A draw keeps the current level/streak. When enabled, lane stake overrides must equal `level_1` |
 
 Paper mode fails closed when `payout` is `null`, because profit and breakeven are
 undefined without it. Demo mode ignores `payout` and uses the broker quote; it
 fails closed when the quote is below `min_payout`.
+
+`tools martingale calc|set|show|reset` owns the ladder arithmetic, settings
+edits, and persisted per-asset streak state. See [tools/martingale/README.md](../../tools/martingale/README.md).
 
 ---
 

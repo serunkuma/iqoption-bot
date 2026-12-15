@@ -51,6 +51,10 @@ def file_hash(path: Path) -> str:
 def broker_journal_path(settings: Settings) -> Path:
     if settings.mode == "live":
         return Path(settings.execution.live_journal_path)
+    if settings.mode == "demo":
+        demo_journal = getattr(settings.execution, "demo_journal_path", None)
+        if demo_journal is not None:
+            return Path(demo_journal)
     return settings.storage.data_root / "trade" / "orders.jsonl"
 
 
@@ -146,6 +150,18 @@ def run_metadata(
             "demo_only": settings.execution.demo_only,
             "kill_switch_path": str(settings.execution.kill_switch_path),
             "broker_journal": str(broker_journal_path(settings)),
+            "martingale": (
+                {
+                    "enabled": settings.execution.martingale.enabled,
+                    "payout_rate": settings.execution.martingale.payout_rate,
+                    "max_level": settings.execution.martingale.max_level,
+                    "amounts": settings.execution.martingale.amount_map(),
+                    "on_bust": settings.execution.martingale.on_bust,
+                    "halt_scope": settings.execution.martingale.halt_scope,
+                }
+                if hasattr(settings.execution, "martingale")
+                else None
+            ),
         },
         "settings": settings.to_dict(),
     }

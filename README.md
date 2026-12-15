@@ -18,7 +18,7 @@ Four layers:
 IQ trains **its own models on its own data**. No Pocket-trained artifact is imported.
 
 > [!WARNING]
-> Not a working trading bot. The live path is an owner-authorized trial: $10 fixed stake on one pinned real account, no loss cap, a kill switch, and a persistent day ledger. There is no demonstrated edge on real data.
+> Not a working trading bot. The live path is an owner-authorized trial: fixed stake by default (optional payout-aware martingale ladder, disabled by default) on one pinned real account, no loss cap, a kill switch, and a persistent day ledger. There is no demonstrated edge on real data.
 
 ## Data Collection (Active)
 
@@ -86,10 +86,18 @@ Blitz orders on the demo balance and settles from the broker.
 
 # Run report and broker reconciliation
 .\.venv\Scripts\python.exe -m tools report --run latest
+
+# Reconstruct and explain one recorded trade or candidate
+.\.venv\Scripts\python.exe -m tools eval_trade --asset US2000_N --time "2026-12-15 10:56"
+
+# Optional martingale ladder calculator / settings tool (86% payout floor)
+.\.venv\Scripts\python.exe -m tools martingale calc --stake 1
 ```
 
-Both modes use one position per asset, a fixed stake, and no martingale. Demo and
-live add a live payout floor, a kill switch, adopt-on-start, and broker settlement.
+Both modes use one position per asset and a fixed stake by default; an optional
+payout-aware martingale ladder (`execution.martingale`, disabled by default) can be
+calculated and configured with `tools martingale`. Demo and live add a live payout
+floor, a kill switch, adopt-on-start, and broker settlement.
 Each lane runs its own signal engine; a rule or manual lane needs no artifact, and a
 trained lane fails closed without one. See
 [Execution and Resolution](docs/system/14_EXECUTION_AND_RESOLUTION.md),
@@ -126,7 +134,7 @@ If the prices match the platform, capture is working. `volume` is not verified t
 IQ Option Traderoom (one tab per traded asset)
   -> chrome-extension/inject.js       observe page WebSocket (MAIN world)
   -> chrome-extension/content.js      validated forwarder, reconnect + queue
-  -> ws://localhost:8766              the only endpoint
+  -> ws://127.0.0.1:<bridge.port>     default 8766; set per Chrome profile
   -> iqoption_api/transport.py        bridge: envelope, frame memory, sinks,
                                       one client id per tab, active_id -> owner
   -> iqoption_api/ticks.py            per-asset subscription, received_at, stale guard
@@ -157,7 +165,7 @@ iqoption-bot/
 ├── config/                 # Signal calibration overlays (US2000 trained, manual lanes)
 ├── iqoption_api/           # Bridge, tick subscriptions, protocol shapes, Blitz orders
 ├── engines/                # Contracts, data, events, market, signal, execution, risk, storage, telemetry
-├── chrome-extension/       # MV3 capture extension (single endpoint: 8766)
+├── chrome-extension/       # MV3 capture extension (explicit bridge port per Chrome profile)
 ├── tools/                  # history_data, trade, repo maintenance
 ├── data/                   # Local artifacts (gitignored)
 ├── tests/                  # Focused unittest coverage
@@ -166,7 +174,7 @@ iqoption-bot/
 
 ## What It Does Not Do Yet
 
-- No complete risk manager beyond fixed stake, one position per asset, payout floor, a kill switch, and a day ledger; the owner disabled daily-loss and session caps.
+- No complete risk manager beyond fixed stake or an optional explicit martingale ladder, one position per asset, payout floor, a kill switch, and a day ledger; the owner disabled daily-loss and session caps.
 - No second real account, no fallback: live is pinned to `execution.live_balance_id`.
 - Every traded asset needs its own open chart, and only `-op`/`:N` instruments are streamed during exchange hours.
 - No evidence of positive expected value after payout.

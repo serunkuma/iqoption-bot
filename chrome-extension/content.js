@@ -1,10 +1,47 @@
-const CAPTURE_URL = "ws://localhost:8766";
+const BRIDGE_PORT_STORAGE_KEY = "iqBridgePort";
 const RECONNECT_DELAY_MS = 2000;
 const MAX_QUEUED_CAPTURE = 2000;
 const HEALTH_REPORT_MS = 3000;
 
 let framesForwarded = 0;
 let lastFrameAt = 0;
+let captureForwarder = null;
+let bridgePort = null;
+const pendingFrames = [];
+
+function parseBridgePort(value) {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+  const port = Number(value);
+  if (Number.isInteger(port) && port >= 1 && port <= 65535) {
+    return port;
+  }
+  return null;
+}
+
+function bridgeUrlForPort(port) {
+  return port === null ? null : `ws://127.0.0.1:${port}`;
+}
+
+function bridgeConnected() {
+  return Boolean(
+    captureForwarder &&
+      captureForwarder.socket &&
+      captureForwarder.socket.readyState === WebSocket.OPEN
+  );
+}
+
+function sendCapture(text) {
+  if (captureForwarder) {
+    captureForwarder.send(text);
+    return;
+  }
+  if (pendingFrames.length >= MAX_QUEUED_CAPTURE) {
+    pendingFrames.shift();
+  }
+  pendingFrames.push(text);
+}
 
 function sendToBackground(message) {
   try {
@@ -29,10 +66,14 @@ class Forwarder {
     this.socket = null;
     this.timer = null;
     this.queue = [];
+    this.stopped = false;
     this.connect();
   }
 
   connect() {
+    if (this.stopped) {
+      return;
+    }
     if (
       this.socket &&
       (this.socket.readyState === WebSocket.CONNECTING ||
@@ -82,6 +123,9 @@ class Forwarder {
   }
 
   scheduleReconnect() {
+    if (this.stopped) {
+      return;
+    }
     if (this.timer === null) {
       this.timer = setTimeout(() => {
         this.timer = null;
@@ -102,6 +146,28 @@ class Forwarder {
     }
     this.queue.push(text);
   }
+
+  close() {
+    this.stopped = true;
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    const socket = this.socket;
+    this.socket = null;
+    this.onStateChange = null;
+    if (socket) {
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onclose = null;
+      socket.onerror = null;
+      try {
+        socket.close();
+      } catch {
+        // Already closed.
+      }
+    }
+  }
 }
 
 // Commands arrive from the Python tool and are relayed into the page.
@@ -119,8 +185,10 @@ function relayCommand(text) {
     sendToBackground({
       action: "system_status",
       status: command.status || null,
-      bridge_connected:
-        captureForwarder.socket?.readyState === WebSocket.OPEN,
+      bridge_connected: bridgeConnected(),
+      bridge_configured: bridgePort !== null,
+      bridge_port: bridgePort,
+      bridge_url: bridgeUrlForPort(bridgePort),
       frames_forwarded: framesForwarded,
       last_frame_at: lastFrameAt,
     });
@@ -136,7 +204,7 @@ function relayCommand(text) {
         (response) => {
           const ok = Boolean(response && response.ok);
           void chrome.runtime.lastError;
-          captureForwarder.send(
+          sendCapture(
             JSON.stringify({
               source: "IQ_ACK",
               action: "reload_tab",
@@ -147,7 +215,7 @@ function relayCommand(text) {
         }
       );
     } catch (error) {
-      captureForwarder.send(
+      sendCapture(
         JSON.stringify({
           source: "IQ_ACK",
           action: "reload_tab",
@@ -172,29 +240,91 @@ function relayCommand(text) {
   );
 }
 
-const captureForwarder = new Forwarder(
-  CAPTURE_URL,
-  "frame capture",
-  MAX_QUEUED_CAPTURE,
-  relayCommand
-);
-
-captureForwarder.onStateChange = (connected) => {
-  sendToBackground({ action: "bridge_state", connected });
-};
+function startForwarder(port) {
+  const normalized = parseBridgePort(port);
+  if (normalized === null) {
+    if (captureForwarder) {
+      captureForwarder.close();
+      captureForwarder = null;
+    }
+    bridgePort = null;
+    sendToBackground({
+      action: "bridge_state",
+      connected: false,
+      bridge_configured: false,
+      bridge_port: null,
+      bridge_url: null,
+    });
+    reportHealth();
+    return;
+  }
+  const url = bridgeUrlForPort(normalized);
+  if (captureForwarder && captureForwarder.url === url) {
+    bridgePort = normalized;
+    return;
+  }
+  if (captureForwarder) {
+    captureForwarder.close();
+  }
+  bridgePort = normalized;
+  const forwarder = new Forwarder(
+    url,
+    `frame capture :${normalized}`,
+    MAX_QUEUED_CAPTURE,
+    relayCommand
+  );
+  captureForwarder = forwarder;
+  while (pendingFrames.length > 0) {
+    forwarder.send(pendingFrames.shift());
+  }
+  forwarder.onStateChange = (connected) => {
+    sendToBackground({
+      action: "bridge_state",
+      connected,
+      bridge_configured: true,
+      bridge_port: normalized,
+      bridge_url: url,
+    });
+  };
+  reportHealth();
+}
 
 function reportHealth() {
   sendToBackground({
     action: "content_health",
-    bridge_connected:
-      captureForwarder.socket?.readyState === WebSocket.OPEN,
+    bridge_connected: bridgeConnected(),
+    bridge_configured: bridgePort !== null,
+    bridge_port: bridgePort,
+    bridge_url: bridgeUrlForPort(bridgePort),
     frames_forwarded: framesForwarded,
     last_frame_at: lastFrameAt,
   });
 }
 
+async function initBridge() {
+  let port = null;
+  try {
+    const got = await chrome.storage.local.get(BRIDGE_PORT_STORAGE_KEY);
+    port = parseBridgePort(got[BRIDGE_PORT_STORAGE_KEY]);
+  } catch {
+    port = null;
+  }
+  startForwarder(port);
+  if (chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local" || !changes[BRIDGE_PORT_STORAGE_KEY]) {
+        return;
+      }
+      startForwarder(
+        parseBridgePort(changes[BRIDGE_PORT_STORAGE_KEY].newValue)
+      );
+    });
+  }
+}
+
 setInterval(reportHealth, HEALTH_REPORT_MS);
 reportHealth();
+initBridge();
 
 window.addEventListener("message", (event) => {
   if (event.source !== window || event.origin !== window.location.origin) {
@@ -210,7 +340,7 @@ window.addEventListener("message", (event) => {
   ) {
     framesForwarded += 1;
     lastFrameAt = Date.now();
-    captureForwarder.send(
+    sendCapture(
       JSON.stringify({
         source: "IQ_CAPTURE",
         direction: data.direction,
@@ -222,7 +352,7 @@ window.addEventListener("message", (event) => {
   }
 
   if (data?.source === "IQ_ACK") {
-    captureForwarder.send(
+    sendCapture(
       JSON.stringify({
         source: "IQ_ACK",
         action: data.action,
@@ -234,7 +364,7 @@ window.addEventListener("message", (event) => {
   }
 
   if (data?.source === "IQ_STATUS") {
-    captureForwarder.send(
+    sendCapture(
       JSON.stringify({
         source: "IQ_STATUS",
         t: data.t,

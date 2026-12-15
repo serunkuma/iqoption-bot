@@ -19,31 +19,63 @@ from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 LEVEL_KEYS = ("level_1", "level_2", "level_3")
+DEFAULT_PAYOUT_RATE = 0.86
+DEFAULT_LEVELS = 3
+ROUNDING_DOLLAR = "dollar"
+ROUNDING_CENT = "cent"
 DEFAULT_BUST_BUDGET_PCT = 0.10
-# A bust is the third consecutive loss. This is deliberately independent of
-# how many stakes are configured.
-BUST_LOSSES = 3
+#: Default ladder depth; the runtime can use any configured max_level.
+BUST_LOSSES = DEFAULT_LEVELS
 
 
-def compute_martingale_amounts(base: float, payout: float = 0.87) -> Dict[str, float]:
-    """Derive L2/L3 so a win at any level returns the same net profit as L1.
+def _round_up(value: float, rounding: str) -> float:
+    if rounding not in (ROUNDING_DOLLAR, ROUNDING_CENT):
+        raise ValueError(f"unknown martingale rounding {rounding!r}")
+    unit = 1.0 if rounding == ROUNDING_DOLLAR else 0.01
+    # The tiny epsilon avoids 3.0000000000000004 style floating drift.
+    rounded = math.ceil((value / unit) - 1e-9) * unit
+    return round(float(rounded), 6)
+
+
+def compute_martingale_amounts(
+    base: float,
+    payout: float = DEFAULT_PAYOUT_RATE,
+    *,
+    levels: int = DEFAULT_LEVELS,
+    rounding: str = ROUNDING_DOLLAR,
+) -> Dict[str, float]:
+    """Derive an N-level recovery ladder from a base stake and payout rate.
 
     ``profit_target = base * payout``
-    ``L2 = ceil((L1 + profit_target) / payout)``
-    ``L3 = ceil((L1 + L2 + profit_target) / payout)``
+    ``L_n = round_up((sum(L_1 .. L_{n-1}) + profit_target) / payout)``
+
+    With ``rounding='dollar'`` the original whole-currency ceiling is kept.
+    With ``rounding='cent'`` the ladder rounds up to cents, which recovers the
+    target more tightly but requires the broker to accept fractional stakes.
     """
-    if base <= 0:
+    try:
+        base_value = float(base)
+        payout_value = float(payout)
+        levels_value = int(levels)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("base, payout, and levels must be numeric") from exc
+    if not math.isfinite(base_value) or base_value <= 0:
         raise ValueError("base must be > 0")
-    if payout <= 0:
+    if not math.isfinite(payout_value) or payout_value <= 0:
         raise ValueError("payout must be > 0")
-    profit_target = base * payout
-    level_2 = math.ceil((base + profit_target) / payout)
-    level_3 = math.ceil((base + level_2 + profit_target) / payout)
-    return {
-        "level_1": float(base),
-        "level_2": float(level_2),
-        "level_3": float(level_3),
-    }
+    if levels_value < 1:
+        raise ValueError("levels must be >= 1")
+    if rounding not in (ROUNDING_DOLLAR, ROUNDING_CENT):
+        raise ValueError(f"unknown martingale rounding {rounding!r}")
+    profit_target = base_value * payout_value
+    amounts: Dict[str, float] = {"level_1": float(base_value)}
+    cumulative_loss = float(base_value)
+    for level in range(2, levels_value + 1):
+        required = (cumulative_loss + profit_target) / payout_value
+        stake = _round_up(required, rounding)
+        amounts[f"level_{level}"] = float(stake)
+        cumulative_loss += stake
+    return amounts
 
 
 def level_stake_multiplier(multiplier: float, level: int) -> float:
@@ -68,14 +100,22 @@ def level_stake_multiplier(multiplier: float, level: int) -> float:
     return 1.0 if parsed_level > 1 else value
 
 
-def choose_l1_for_bust_target(bust_target: float, payout: float = 0.87) -> float:
-    """Largest whole-currency L1 whose full three-level bust fits the target."""
+def choose_l1_for_bust_target(
+    bust_target: float,
+    payout: float = DEFAULT_PAYOUT_RATE,
+    *,
+    levels: int = DEFAULT_LEVELS,
+    rounding: str = ROUNDING_DOLLAR,
+) -> float:
+    """Largest whole-currency L1 whose full ladder fits the bust target."""
     if bust_target <= 0:
         raise ValueError("bust_target must be > 0")
     safe_l1 = 1.0
     upper = max(1, int(math.floor(bust_target)))
     for candidate in range(1, upper + 1):
-        amounts = compute_martingale_amounts(float(candidate), payout)
+        amounts = compute_martingale_amounts(
+            float(candidate), payout, levels=levels, rounding=rounding
+        )
         if bust_exposure(amounts) <= bust_target:
             safe_l1 = float(candidate)
         else:
@@ -83,21 +123,47 @@ def choose_l1_for_bust_target(bust_target: float, payout: float = 0.87) -> float
     return safe_l1
 
 
-def _ordered_amounts(amounts: Mapping[Any, float]) -> list:
-    values = []
-    for index, key in enumerate(LEVEL_KEYS, start=1):
-        if key in amounts:
-            values.append(float(amounts[key]))
-        elif index in amounts:
-            values.append(float(amounts[index]))
-        elif str(index) in amounts:
-            values.append(float(amounts[str(index)]))
+def _level_number(key: Any) -> Optional[int]:
+    if isinstance(key, bool):
+        return None
+    if isinstance(key, int):
+        return key if key >= 1 else None
+    text = str(key).strip()
+    if text.startswith("level_"):
+        text = text[6:]
+    try:
+        number = int(text)
+    except (TypeError, ValueError):
+        return None
+    return number if number >= 1 else None
+
+
+def _ordered_amounts(
+    amounts: Mapping[Any, float],
+    max_level: Optional[int] = None,
+) -> list:
+    keyed = []
+    for key, value in amounts.items():
+        level = _level_number(key)
+        if level is None:
+            continue
+        keyed.append((level, float(value)))
+    if keyed:
+        keyed.sort(key=lambda item: item[0])
+        values = [value for _, value in keyed]
+    else:
+        values = [float(value) for value in amounts.values()]
+    if max_level is not None:
+        values = values[: max(1, int(max_level))]
     return values
 
 
-def bust_exposure(amounts: Mapping[Any, float], max_level: int = 3) -> float:
-    """Total stake lost by a full bust at ``max_level``."""
-    values = _ordered_amounts(amounts)[: max(1, min(3, int(max_level)))]
+def bust_exposure(
+    amounts: Mapping[Any, float],
+    max_level: Optional[int] = None,
+) -> float:
+    """Total stake lost by a full bust, over all levels or up to max_level."""
+    values = _ordered_amounts(amounts, max_level)
     return float(sum(values))
 
 
@@ -133,18 +199,21 @@ def assess_bust_budget(
     balance: Optional[float],
     budget_pct: float,
     amounts: Mapping[Any, float],
-    max_level: int = 3,
+    max_level: Optional[int] = None,
 ) -> BustBudget:
     """Compare configured sizing with the allowed fraction of the balance."""
     balance_value = max(0.0, float(balance or 0.0))
     pct = max(0.0, float(budget_pct))
     exposure = bust_exposure(amounts, max_level)
+    effective_levels = (
+        max_level if max_level is not None else len(_ordered_amounts(amounts))
+    )
     return BustBudget(
         balance=balance_value,
         budget_pct=pct,
         budget=balance_value * pct,
         exposure=exposure,
-        max_level=max(1, min(3, int(max_level))),
+        max_level=max(1, int(effective_levels)),
     )
 
 
@@ -245,7 +314,11 @@ __all__ = [
     "BUST_LOSSES",
     "BustBudget",
     "DEFAULT_BUST_BUDGET_PCT",
+    "DEFAULT_LEVELS",
+    "DEFAULT_PAYOUT_RATE",
     "LEVEL_KEYS",
+    "ROUNDING_CENT",
+    "ROUNDING_DOLLAR",
     "assess_bust_budget",
     "bust_cap_probability",
     "bust_exposure",

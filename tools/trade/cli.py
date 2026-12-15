@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from engines.market.assets import AssetRegistry, default_registry_path
+from engines.runtime.session import broker_journal_path
 from iqoption_api import IQClient, IQOptionError, OrderLimits
 from iqoption_api import inspect as frame_inspect
 from settings import SettingsError, load_settings
@@ -138,7 +139,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _journal_path(settings) -> Path:
-    return settings.storage.data_root / "trade" / "orders.jsonl"
+    return broker_journal_path(settings)
 
 
 def _resolve_active_id(symbol: str) -> tuple[int, str]:
@@ -216,8 +217,11 @@ def _quote(args) -> int:
 
 
 def _positions(args) -> int:
+    settings = load_settings(args.settings, repo_root=ROOT)
+    balance_id = settings.execution.demo_balance_id
+
     async def action(client: IQClient):
-        return await client.positions(timeout=3.0)
+        return await client.positions(balance_id=balance_id, timeout=3.0)
 
     positions = asyncio.run(_run(args, action))
     if not positions:
@@ -230,9 +234,9 @@ def _positions(args) -> int:
 
 def _buy(args) -> int:
     active_id, name = _resolve_active_id(args.asset)
-    client_min_payout = int(
-        load_settings(args.settings, repo_root=ROOT).execution.min_payout
-    )
+    settings = load_settings(args.settings, repo_root=ROOT)
+    client_min_payout = int(settings.execution.min_payout)
+    demo_balance_id = settings.execution.demo_balance_id
 
     async def action(client: IQClient):
         order = await client.buy(
@@ -241,6 +245,8 @@ def _buy(args) -> int:
             stake=args.stake,
             expiration_size=args.size,
             payout=args.payout,
+            demo=True,
+            balance_id=demo_balance_id,
             dry_run=args.dry_run,
             expired_in=args.expired_in,
             min_payout=(
@@ -263,7 +269,7 @@ def _buy(args) -> int:
         return 0
 
     print(order.describe())
-    print(f"journal : {_journal_path(load_settings(args.settings, repo_root=ROOT))}")
+    print(f"journal : {_journal_path(settings)}")
     if args.watch:
         if settlement is None:
             print("settlement: not seen before the timeout; run `trade positions`")

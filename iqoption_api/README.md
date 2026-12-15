@@ -29,7 +29,7 @@ async with client:
 
 | Module | Responsibility |
 |---|---|
-| `transport.py` | Local bridge on `ws://127.0.0.1:8766`: receive frames from every tab, send a frame to **one** client, fan out to sinks, wait for a predicate |
+| `transport.py` | Local bridge on `ws://127.0.0.1:<bridge.port>` (default `8766`): receive frames from every tab in that Chrome profile, send a frame to **one** client, fan out to sinks, wait for a predicate |
 | `ticks.py` | Per-asset tick subscriptions over that one stream: `received_at`, staleness guard, bounded queues |
 | `protocol.py` | Frame builders and parsers, one per captured shape |
 | `session.py` | Balance discovery and demo/real selection |

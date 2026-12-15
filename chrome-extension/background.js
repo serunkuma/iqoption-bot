@@ -1,6 +1,15 @@
 // Recovery worker and operator-status store for the extension popup.
-const STORAGE_KEY = "iqOperatorStateV1";
+const STORAGE_KEY = "iqOperatorStateV2";
+const LEGACY_KEYS = ["iqOperatorStateV1", "iqTabBridgePortsV1"];
 const OFFLINE_AFTER_MS = 15000;
+
+async function cleanupLegacyState() {
+  try {
+    await chrome.storage.session.remove(LEGACY_KEYS);
+  } catch {
+    // Legacy cleanup is best-effort.
+  }
+}
 
 async function readState() {
   try {
@@ -69,6 +78,9 @@ async function handleContentMessage(message, sender) {
         status: message.status || null,
         received_at: now,
         bridge_connected: Boolean(message.bridge_connected),
+        bridge_configured: Boolean(message.bridge_configured),
+        bridge_port: message.bridge_port || null,
+        bridge_url: message.bridge_url || null,
         frames_forwarded: Number(message.frames_forwarded || 0),
         last_frame_at: message.last_frame_at || null,
         tab_id: tab && typeof tab.id === "number" ? tab.id : null,
@@ -80,6 +92,9 @@ async function handleContentMessage(message, sender) {
     await patchState({
       bridge: {
         connected: Boolean(message.connected),
+        configured: Boolean(message.bridge_configured),
+        port: message.bridge_port || null,
+        url: message.bridge_url || null,
         at: now,
       },
     });
@@ -102,6 +117,9 @@ async function handleContentMessage(message, sender) {
     await patchState({
       health: {
         bridge_connected: Boolean(message.bridge_connected),
+        bridge_configured: Boolean(message.bridge_configured),
+        bridge_port: message.bridge_port || null,
+        bridge_url: message.bridge_url || null,
         frames_forwarded: Number(message.frames_forwarded || 0),
         last_frame_at: message.last_frame_at || null,
         received_at: now,
@@ -155,13 +173,16 @@ function ensureSweepAlarm() {
 }
 
 chrome.runtime.onInstalled.addListener(() => {
+  cleanupLegacyState();
   ensureSweepAlarm();
   updateBadge();
 });
 chrome.runtime.onStartup.addListener(() => {
+  cleanupLegacyState();
   ensureSweepAlarm();
   updateBadge();
 });
+cleanupLegacyState();
 if (chrome.alarms && chrome.alarms.onAlarm) {
   chrome.alarms.onAlarm.addListener(() => {
     updateBadge();

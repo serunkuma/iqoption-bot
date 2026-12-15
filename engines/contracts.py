@@ -121,7 +121,7 @@ class RuntimeState:
 
     # Money management state
     consecutive_losses: int = 0
-    martingale_level: int = 1  # 1, 2, or 3
+    martingale_level: int = 1  # 1..configured max martingale level
     last_trade_result: Optional[str] = None  # "win" or "loss"
 
     # Event-model funnel counters for reports (matched/abstain/proposal/selected)

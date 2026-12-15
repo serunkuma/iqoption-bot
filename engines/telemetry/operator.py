@@ -597,6 +597,8 @@ def build_operator_status(
         if payload.get("payout") is not None
         else None,
         "stake": _finite_round(payload.get("stake"), 2),
+        "martingale_level": primary.get("martingale_level"),
+        "stake_policy": payload.get("stake_policy"),
         "min_payout": payload.get("min_payout"),
         "kill_switch_path": guard.get("kill_switch_path")
         if isinstance(guard, Mapping)

@@ -52,6 +52,12 @@ class SettingsTest(unittest.TestCase):
             write_settings(self.root, bridge={"port": 0})
         with self.assertRaises(SettingsError):
             write_settings(self.root, execution={"min_payout": 0})
+        with self.assertRaises(SettingsError):
+            write_settings(self.root, execution={"demo_balance_id": 0})
+        with self.assertRaises(SettingsError):
+            write_settings(self.root, execution={"demo_balance_id": "bad"})
+        with self.assertRaises(SettingsError):
+            write_settings(self.root, execution={"demo_journal_path": ""})
 
     def test_live_mode_requires_pinned_balance_and_no_demo_only(self) -> None:
         calibration = self.root / "config" / "test_event.json"
@@ -85,6 +91,27 @@ class SettingsTest(unittest.TestCase):
         settings.validate_for_mode()
         self.assertEqual("demo", settings.mode)
         self.assertTrue(settings.execution.demo_only)
+
+    def test_demo_mode_can_pin_balance_and_journal(self) -> None:
+        calibration = self.root / "config" / "test_event.json"
+        calibration.parent.mkdir(parents=True)
+        calibration.write_text("{}\n", encoding="utf-8")
+        settings = write_settings(
+            self.root,
+            mode="demo",
+            payout=None,
+            execution={
+                "demo_balance_id": 108121381,
+                "demo_journal_path": "data/trade/gold-demo-orders.jsonl",
+            },
+        )
+        settings.validate_for_mode()
+        self.assertEqual(108121381, settings.execution.demo_balance_id)
+        self.assertEqual(
+            self.root / "data" / "trade" / "gold-demo-orders.jsonl",
+            settings.execution.demo_journal_path,
+        )
+        json.dumps(settings.to_dict())
 
     def test_demo_mode_requires_demo_only(self) -> None:
         calibration = self.root / "config" / "test_event.json"

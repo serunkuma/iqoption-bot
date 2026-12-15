@@ -33,6 +33,7 @@ from engines.data.bars import BarAggregator, bar_close_ticks, bar_size_from_grid
 from engines.market.assets import AssetRegistry, default_registry_path
 from engines.market.feed import BridgeFeed
 from engines.market.ticks import TickRejected, normalize_tick
+from engines.risk.stake import max_stake_limit
 from engines.runtime.session import (
     RunSession,
     broker_journal_path,
@@ -497,6 +498,14 @@ def _heartbeat_payload(
             "payout": getattr(lane.runtime.state, "payout_rate", None),
             "observation_grid": _observation_grid(lane.plan),
             "feed": lane.feed.stats,
+            "martingale_level": int(
+                getattr(lane.runtime.state, "martingale_level", 1) or 1
+            ),
+            "stake_policy": (
+                lane.execution.stake_policy.snapshot()
+                if hasattr(lane.execution, "stake_policy")
+                else None
+            ),
             "rejection": getattr(getattr(lane.runtime, "trigger", None), "last_rejection", None),
             "pipeline": dict(getattr(lane.runtime.state, "pipeline", {}) or {}),
             "event_funnel": dict(
@@ -1042,7 +1051,7 @@ def _build_client(settings: Settings, registry: AssetRegistry) -> IQClient:
         port=settings.bridge.port,
         journal_path=broker_journal_path(settings),
         limits=OrderLimits(
-            max_stake=settings.execution.stake,
+            max_stake=max_stake_limit(settings),
             max_open_positions=1,
             max_trades_per_session=None,
             kill_switch_path=settings.execution.kill_switch_path,
@@ -1076,6 +1085,12 @@ def _build_execution(
     calibration_floor = getattr(calibration, "payout_floor", None)
     if calibration_floor is not None:
         floor = max(floor, int(round(float(calibration_floor) * 100)))
+    demo = settings.mode != "live"
+    balance_id = (
+        settings.execution.demo_balance_id
+        if demo
+        else settings.execution.live_balance_id
+    )
     return BlitzExecutionEngine(
         settings,
         client,
@@ -1089,8 +1104,8 @@ def _build_execution(
             settings.storage.payout_root,
             source=settings.mode,
         ),
-        demo=settings.mode != "live",
-        balance_id=settings.execution.live_balance_id,
+        demo=demo,
+        balance_id=balance_id,
         portfolio=portfolio,
     )
 
@@ -1220,14 +1235,30 @@ async def _run_paper_async(
             settings.execution.kill_switch_path,
         )
     elif settings.mode == "live":
-        LOGGER.warning(
-            "[MODE] LIVE - REAL-MONEY orders WILL be sent on balance %s at "
-            "%s per trade; %d lane(s); no loss cap; kill switch %s",
-            settings.execution.live_balance_id,
-            settings.execution.stake,
-            len(plans),
-            settings.execution.kill_switch_path,
-        )
+        martingale = settings.execution.martingale
+        if martingale.enabled:
+            ladder = "/".join(f"{value:g}" for value in martingale.amounts)
+            LOGGER.warning(
+                "[MODE] LIVE - REAL-MONEY orders WILL be sent on balance %s at "
+                "%s base stake, martingale ON ladder=%s max_level=%d "
+                "full_exposure=%g; %d lane(s); no loss cap; kill switch %s",
+                settings.execution.live_balance_id,
+                settings.execution.stake,
+                ladder,
+                martingale.max_level,
+                sum(martingale.amounts),
+                len(plans),
+                settings.execution.kill_switch_path,
+            )
+        else:
+            LOGGER.warning(
+                "[MODE] LIVE - REAL-MONEY orders WILL be sent on balance %s at "
+                "%s per trade; %d lane(s); no loss cap; kill switch %s",
+                settings.execution.live_balance_id,
+                settings.execution.stake,
+                len(plans),
+                settings.execution.kill_switch_path,
+            )
     else:
         LOGGER.info(
             "[MODE] paper - local settlement only; no broker order is sent"
@@ -1396,6 +1427,17 @@ def _run_check(settings: Settings) -> int:
         if settings.mode == "live"
         else "blitz_demo"
     )
+    martingale = settings.execution.martingale
+    if martingale.enabled:
+        ladder = "/".join(f"{value:g}" for value in martingale.amounts)
+        martingale_text = (
+            f"on ladder={ladder} max_level={martingale.max_level} "
+            f"payout_rate={martingale.payout_rate:g} "
+            f"full_exposure={sum(martingale.amounts):g} "
+            f"on_bust={martingale.on_bust} halt_scope={martingale.halt_scope}"
+        )
+    else:
+        martingale_text = "off"
     print(
         "check ok: "
         f"run_mode={settings.mode} adapter={adapter} "
@@ -1403,6 +1445,8 @@ def _run_check(settings: Settings) -> int:
         f"max_open_trades={settings.execution.max_open_trades} "
         f"max_open_trades_per_asset={settings.execution.max_open_trades_per_asset} "
         f"stake={settings.execution.stake:g} "
+        f"max_stake={max_stake_limit(settings):g} "
+        f"martingale={martingale_text} "
         f"payout={settings.execution.payout} "
         f"min_payout={int(settings.execution.min_payout)} "
         f"kill_switch={settings.execution.kill_switch_path}"
@@ -1444,14 +1488,32 @@ def _run_check(settings: Settings) -> int:
             f"{details}{schedule_text}"
         )
     if settings.mode == "demo":
+        balance_note = (
+            f" {settings.execution.demo_balance_id}"
+            if settings.execution.demo_balance_id is not None
+            else ""
+        )
+        stake_note = (
+            f"martingale max_level={martingale.max_level} "
+            f"full_exposure={sum(martingale.amounts):g}"
+            if martingale.enabled
+            else "fixed stake"
+        )
         print(
-            "warning: mode=demo places Blitz orders on the demo account; "
-            "one position per asset, fixed stake, demo balance only"
+            "warning: mode=demo places Blitz orders on the demo account"
+            f"{balance_note} via ws://{settings.bridge.host}:{settings.bridge.port}; "
+            f"one position per asset, {stake_note}, demo balance only"
         )
     elif settings.mode == "live":
+        extra = (
+            f"; martingale {martingale_text} "
+            "(warn if balance < full exposure; orders refused if balance < current rung)"
+            if martingale.enabled
+            else ""
+        )
         print(
             "warning: mode=live sends REAL-MONEY orders on balance "
-            f"{settings.execution.live_balance_id}; no loss cap"
+            f"{settings.execution.live_balance_id}; no loss cap{extra}"
         )
     return 0
 

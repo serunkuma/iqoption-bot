@@ -72,7 +72,7 @@ every lane.
 ```text
 check ok: run_mode=paper adapter=paper lanes=5 max_open_trades=5 max_open_trades_per_asset=1 ...
   lane US2000_N: active_id=1473 engine=event_driven engine_mode=trained min_tick=0.01 ...
-  lane XAUUSD_op: active_id=1912 engine=event_driven engine_mode=manual min_tick=0.005 ...
+  lane XAUUSD_op: active_id=1912 engine=event_driven engine_mode=trained min_tick=0.005 ...
 ```
 
 One line per lane. Exit `2` means a settings, calibration, executor, or package error. Use it as the pre-flight before `paper`. In `demo` and `live` it also prints what the run will send and on which balance.
@@ -131,10 +131,14 @@ Ctrl+C/SIGTERM or fatal errors end the run.
 ## Operator Status Popup
 
 Each heartbeat (and immediately on start) the runner builds an operator status
-document (`engines/telemetry/operator.py`) and pushes it over the existing
-bridge as `IQ_SYSTEM_STATUS`. The extension v1.2 content script forwards it to
-its background service worker, which stores it in `chrome.storage.session` and
-renders it in the **IQ Bot Status** popup.
+document (`engines/telemetry/operator.py`) and pushes it over its bridge as
+`IQ_SYSTEM_STATUS`. The extension v1.2+ content script forwards it to its
+background service worker, which stores it in `chrome.storage.session` and
+renders it in the **IQ Bot Status** popup. Extension v1.7 requires an explicit
+per-Chrome-profile **Bridge port** selection (top popup card) so each account/profile
+points at its own runner port (`8766` live, `8767` gold demo); it does not auto-connect
+until a port is chosen. The extension connects to `ws://127.0.0.1:<port>` so it works
+on macOS IPv4-only bridges.
 
 The popup shows:
 

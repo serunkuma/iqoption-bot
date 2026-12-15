@@ -94,6 +94,16 @@ class ExecutionGuard:
         if not math.isfinite(float(stake)) or float(stake) <= 0:
             return GuardDecision(False, "invalid_stake")
         if (
+            balance is not None
+            and math.isfinite(float(balance))
+            and float(balance) + 1e-9 < float(stake)
+        ):
+            return GuardDecision(
+                False,
+                "balance_below_stake",
+                {"balance": float(balance), "stake": float(stake)},
+            )
+        if (
             payout_percent is None
             or int(payout_percent) < int(self.config.min_payout_percent)
         ):
@@ -146,8 +156,9 @@ class ExecutionGuard:
         self.last_settlement_time = float(at)
         if value < 0:
             self.consecutive_losses += 1
-        else:
+        elif value > 0:
             self.consecutive_losses = 0
+        # A draw (0) is neither a win nor a loss; keep the streak unchanged.
 
     def to_dict(self) -> dict[str, Any]:
         return {

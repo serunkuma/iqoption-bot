@@ -18,7 +18,7 @@ No broker credentials, no TLS handshake, no second session.
 
 ```text
 iqoption_api/
-├── transport.py     extension bridge: ws 8766, send(frame), wait_for(predicate)
+├── transport.py     extension bridge: ws <bridge.port> (default 8766), send(frame), wait_for(predicate)
 ├── protocol.py      frame builders and parsers
 ├── session.py       balance discovery, demo/real selection
 ├── orders.py        hard limits

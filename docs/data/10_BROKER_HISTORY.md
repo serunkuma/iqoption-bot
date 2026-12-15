@@ -31,7 +31,7 @@ The response echoes `request_id`, so pairing is exact — no guessing, no orderi
 
 | Step | What happens |
 |---|---|
-| 1 | listener starts on `ws://127.0.0.1:8766` |
+| 1 | listener starts on `ws://127.0.0.1:<bridge.port>` (default `8766`) |
 | 2 | you set the timeframe and scroll left |
 | 3 | a counter shows frames and candle responses arriving |
 | 4 | `Ctrl+C` |

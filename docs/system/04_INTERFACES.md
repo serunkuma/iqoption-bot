@@ -8,7 +8,7 @@ Status: Current
 
 ## 1. Browser → Bridge
 
-`content.js` opens `ws://localhost:8766` — the only endpoint — and forwards **every** broker frame in both directions inside a capture envelope:
+`content.js` opens the Chrome profile's explicitly configured bridge URL (`ws://127.0.0.1:<port>`; extension v1.7 top popup **Bridge port** card; no auto-connect until set) and forwards **every** broker frame in both directions inside a capture envelope:
 
 ```json
 { "source": "IQ_CAPTURE", "direction": "in", "t": 1797103874123, "payload": "<raw broker frame>" }

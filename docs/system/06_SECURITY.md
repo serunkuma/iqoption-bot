@@ -37,7 +37,7 @@ Controls in place:
 | Kill switch | `execution.kill_switch_path`, checked by the guard, the client, and the runner before connect |
 | Journal-before-send | `IQClient` fsyncs the intent before the frame leaves (live writes `data/trade/live-orders.jsonl`) |
 | At-most-once | No retry of a `buy`; a timeout halts the lane |
-| Caps | Fixed stake, one open position, payout floor, solvency floor |
+| Caps | Fixed stake by default; optional payout-aware martingale ladder (disabled by default, 86% floor, configurable `max_level`, `on_bust=reset` default, `halt_scope=lane|account` for `halt`, full exposure warned); one open position; payout floor; solvency check against the current rung |
 | Pinned account | `execution.live_balance_id` must match exactly; a demo or wrong-type balance is refused |
 | Reconcile on start | An open position is adopted; an unidentifiable one halts |
 | Live scope | The package manifest must say `promotion_scope: live` in live mode |
@@ -47,6 +47,13 @@ There is **no daily-loss or session cap** in live; that is an explicit owner
 decision, not a default. `data/trade/live-ledger/{UTC-day}.json` records every
 settlement and survives restarts. Do not add a second account, a fallback
 balance, or an automatic retry.
+
+Martingale is opt-in (`execution.martingale.enabled`) and per-asset persistent
+in `data/trade/martingale-state.json`; by default a bust resets only that asset
+lane to level 1, while `on_bust=halt` supports `halt_scope: "lane"` (halt only
+that lane, persisted) or `"account"` (shared guard halts every lane). The broker
+client's `max_stake` is raised only to the ladder maximum, and any rung the
+balance cannot cover is refused.
 
 ---
 

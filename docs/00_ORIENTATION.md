@@ -110,7 +110,7 @@ runner.py                  entry point
 settings.json              configuration
 engines/                  contracts, data, events, market, signal, execution, risk, storage, telemetry
 iqoption_api/             bridge, frame shapes, tick subscriptions, Blitz orders
-chrome-extension/         MV3 capture extension (single endpoint: ws://localhost:8766)
+chrome-extension/         MV3 capture extension (configurable bridge port; default ws://localhost:8766)
 data/                     local artifacts (gitignored)
 ```
 

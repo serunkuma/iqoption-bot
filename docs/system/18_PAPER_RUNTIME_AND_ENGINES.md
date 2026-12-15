@@ -36,8 +36,9 @@ engines/
   telemetry/                    heartbeat, event journal, run log
 runner.py                       paper | check | asset-discover | replay
 settings.json                   assets, bridge, execution, storage
-config/event_driven.us2000.trained.json   US 2000 lane (5s trained package)
-config/event_driven.manual.json           manual lane overlay for the other four
+config/event_driven.us2000.trained.json   US 2000 lane (v4 trained package)
+config/event_driven.xauusd.trained.json   gold XAUUSD_op lane (v4 trained package)
+config/event_driven.manual.json           manual lane overlay for the other three
 ```
 
 No runtime import of the donor's `core` or `engines` packages. See [Donor Absorption Record](../reference/DONOR_ABSORPTION.md).
@@ -130,8 +131,9 @@ Warmup is **live only**. Historical replay is a validation tool, never a product
 
 ## Execution and Settlement
 
-`settings.mode` selects the adapter. Both share the one-open-trade and fixed-stake
-rules.
+`settings.mode` selects the adapter. Both share the one-open-trade rule and use a
+fixed stake by default; `execution.martingale.enabled` switches each asset lane to
+its configured payout-aware recovery ladder (see [Configuration](03_CONFIGURATION.md)).
 
 ### Paper
 
@@ -174,6 +176,7 @@ See [Execution and Resolution](14_EXECUTION_AND_RESOLUTION.md).
 | `data/runs/{run_id}/report.json` / `.md` / `.html` | generated run report |
 | `data/runs/{run_id}/run.log` | full file log |
 | `data/trade/orders.jsonl` | broker order journal (durable) |
+| `data/trade/martingale-state.json` | per mode/account/asset ladder level, loss streak, bust count |
 | `data/event_ledger/{mode}/{run_id}/` | candidate ledger (`paper` or `demo`) |
 | `data/ticks/{asset}/{UTC-day}.csv` | canonical live tick corpus (`provenance=live`) |
 | `data/signal_models/{asset}/{version}/` | package directory |
@@ -193,7 +196,8 @@ Required:
   (discover and pin it), and an optional per-lane `signal`.
 - `signal.engine` and `signal.calibration_path` — the lane default; a lane may
   override both.
-- `execution.stake`, `execution.max_open_trades` (account cap),
+- `execution.stake` and optional `execution.martingale` (disabled by default),
+  `execution.max_open_trades` (account cap),
   `execution.max_open_trades_per_asset`, and either `execution.payout` (paper) or
   `execution.min_payout` (demo/live).
 - `execution.demo_only = true` and the kill-switch path for demo.
@@ -250,7 +254,7 @@ See [Configuration](03_CONFIGURATION.md).
 ## Out of Scope
 
 - A loss cap or session cap in live; the owner disabled both.
-- Martingale, sequence tracking, bust budgets, daily loss limits.
+- Daily loss limits; martingale is limited to the explicit configured ladder.
 - Multi-asset rotation.
 - Model training and artifact promotion.
 - The donor's `ModelRunner`, arbiter, and proposal models.

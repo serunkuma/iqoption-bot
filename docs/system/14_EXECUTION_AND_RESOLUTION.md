@@ -147,13 +147,14 @@ operator must reconcile with `tools trade positions`.
 | One open trade per asset | yes | yes, plus the broker's own per-asset position check |
 | Account-wide trade cap | `max_open_trades` | same, plus the broker's total position count |
 | Shared halt | one guard for every lane | same |
-| Fixed stake | yes | yes |
+| Stake | fixed by default; optional martingale ladder per asset | same (ladder max in client cap; current rung must be covered) |
 | Payout floor | settings payout | live quote ≥ `execution.min_payout` |
 | Kill switch | not needed | `execution.kill_switch_path`, checked per order |
 | Journal before send | not needed | client intent, fsynced before the frame |
 | No retry | n/a | a timeout halts; a rate refusal corrects once only if still above the floor |
 | Reconcile on start | not needed | adopt or halt, per asset |
 | Session/loss caps | none | none (deliberate first-lane default) |
+| Martingale bust | `on_bust: reset` (default) or `halt` with `halt_scope: lane` (lane only) / `account` (shared guard) | same |
 
 ---
 

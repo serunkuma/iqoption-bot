@@ -29,7 +29,7 @@ Rejection reasons are counted, not raised: `asset_mismatch`, `asset_unresolved`,
 
 ```text
 IQ Option chart (you scroll)
-  -> extension forwards every frame to ws://127.0.0.1:8766
+  -> extension forwards every frame to ws://127.0.0.1:<bridge.port> (default 8766)
   -> data/capture/{session}/frames.jsonl
   -> history_data harvest: pair request_id -> active_id + size
   -> data/history/assets/{asset}/candles-{size}s.csv      (broker_seed)

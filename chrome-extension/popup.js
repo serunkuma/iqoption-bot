@@ -1,10 +1,78 @@
-const STORAGE_KEY = "iqOperatorStateV1";
+const STORAGE_KEY = "iqOperatorStateV2";
 const DASHBOARD_WINDOW_KEY = "iqDashboardWindowId";
 const DASHBOARD_BOUNDS_KEY = "iqDashboardBounds";
+const BRIDGE_PORT_KEY = "iqBridgePort";
 const OFFLINE_AFTER_MS = 15000;
 const PAGE_SAMPLE_STALE_MS = 35000;
 const DASHBOARD_DEFAULT_WIDTH = 460;
 const DASHBOARD_DEFAULT_HEIGHT = 760;
+
+let bridgePort = null;
+
+function parseBridgePort(value) {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+  const port = Number(value);
+  if (Number.isInteger(port) && port >= 1 && port <= 65535) {
+    return port;
+  }
+  return null;
+}
+
+function syncBridgePortUi(note) {
+  const input = byId("bridgePortInput");
+  if (input && document.activeElement !== input) {
+    input.value = bridgePort === null ? "" : String(bridgePort);
+  }
+  const headerPort = byId("headerBridgePort");
+  if (headerPort) {
+    headerPort.textContent = bridgePort === null ? "port —" : `port ${bridgePort}`;
+  }
+  const status = byId("bridgePortStatus");
+  if (status) {
+    status.textContent =
+      note ||
+      (bridgePort === null
+        ? "Set 8766 for live, 8767 for gold demo"
+        : `ws://127.0.0.1:${bridgePort}`);
+  }
+  const card = byId("bridgeConfigCard");
+  if (card) {
+    card.className = `card bridge-card${bridgePort === null ? " needs-config" : ""}`;
+  }
+  const pill = byId("bridgeConfigPill");
+  if (pill) {
+    pill.textContent = bridgePort === null ? "not configured" : `port ${bridgePort}`;
+    pill.className = `mini-pill ${bridgePort === null ? "warn" : "good"}`;
+  }
+}
+
+async function loadBridgePortSetting() {
+  try {
+    const got = await chrome.storage.local.get(BRIDGE_PORT_KEY);
+    bridgePort = parseBridgePort(got[BRIDGE_PORT_KEY]);
+  } catch {
+    bridgePort = null;
+  }
+  syncBridgePortUi();
+}
+
+async function saveBridgePortSetting() {
+  const input = byId("bridgePortInput");
+  const raw = parseBridgePort(input ? input.value : null);
+  if (raw === null) {
+    setText("bridgePortStatus", "enter port 1-65535");
+    return;
+  }
+  try {
+    await chrome.storage.local.set({ [BRIDGE_PORT_KEY]: raw });
+    bridgePort = raw;
+    syncBridgePortUi(`${bridgePort} saved — reconnecting`);
+  } catch (error) {
+    setText("bridgePortStatus", `save failed: ${error}`);
+  }
+}
 
 const isDetached = new URLSearchParams(window.location.search).get("detached") === "1";
 if (isDetached) {
@@ -67,6 +135,13 @@ if (detachButton) {
       }
     });
   }
+}
+
+const saveBridgePortButton = byId("saveBridgePort");
+if (saveBridgePortButton) {
+  saveBridgePortButton.addEventListener("click", async () => {
+    await saveBridgePortSetting();
+  });
 }
 
 function byId(id) {
@@ -148,6 +223,10 @@ function renderHeader(state, runner) {
   const status = runner && runner.status ? runner.status : null;
   setText("assetName", status ? status.asset : "no runner status");
   setText("activeId", status && status.active_id !== null ? `active_id ${status.active_id}` : "active_id —");
+  setText(
+    "headerBridgePort",
+    bridgePort === null ? "port —" : `port ${bridgePort}`
+  );
   const mode = status ? String(status.mode || "unknown").toLowerCase() : "unknown";
   setText("modeBadge", mode.toUpperCase());
   setClass(byId("modeBadge"), `pill mode-${mode}`);
@@ -166,15 +245,42 @@ function renderOffline(state, runnerStatus, runnerAge) {
     return false;
   }
   banner.classList.remove("hidden");
+  if (bridgePort === null) {
+    setText(
+      "offlineText",
+      "No bridge port configured for this Chrome profile."
+    );
+    setText("stateHeadline", "BRIDGE PORT NOT SET");
+    setText(
+      "stateDetail",
+      "Choose 8766 for live or 8767 for gold demo in Bridge port above, then start runner.py."
+    );
+    setText("updatedAge", "no bridge port");
+    setClass(byId("stateCard"), "card state-card state-offline");
+    return true;
+  }
+  const bridgeUrl = `ws://127.0.0.1:${bridgePort}`;
   if (!runnerStatus) {
-    setText("offlineText", "No status received yet. Start the runner.");
+    setText(
+      "offlineText",
+      `No status received on ${bridgeUrl} yet. Start the runner for port ${bridgePort}.`
+    );
     setText("stateHeadline", "WAITING FOR RUNNER");
-    setText("stateDetail", "Start runner.py; this popup updates when the first heartbeat arrives.");
+    setText(
+      "stateDetail",
+      `Start runner.py bound to port ${bridgePort}; this popup updates when the first heartbeat arrives.`
+    );
     setText("updatedAge", "no heartbeat");
   } else {
-    setText("offlineText", `Last heartbeat ${formatAge(runnerAge)}.`);
+    setText(
+      "offlineText",
+      `Last heartbeat ${formatAge(runnerAge)} on ${bridgeUrl}.`
+    );
     setText("stateHeadline", "RUNNER OFFLINE");
-    setText("stateDetail", `No heartbeat for ${formatAge(runnerAge)} — check the terminal.`);
+    setText(
+      "stateDetail",
+      `No heartbeat for ${formatAge(runnerAge)} — check the runner bound to port ${bridgePort}.`
+    );
     setText("updatedAge", `last heartbeat ${formatAge(runnerAge)}`);
   }
   setClass(byId("stateCard"), "card state-card state-offline");
@@ -420,7 +526,12 @@ function renderFeed(status, state, now) {
   const bridgeEl = byId("bridgeState");
   bridgeEl.textContent = bridgeConnected ? "CONNECTED" : "DISCONNECTED";
   bridgeEl.className = `health-value ${bridgeConnected ? "good-text" : "bad-text"}`;
-  setText("bridgeClients", `${Number(extension.clients || 0)} tab client(s) · ws 8766`);
+  setText(
+    "bridgeClients",
+    bridgePort === null
+      ? "ws not configured"
+      : `${Number(extension.clients || 0)} tab client(s) · ws ${bridgePort}`
+  );
 
   if (health && Number.isFinite(Number(health.frames_forwarded))) {
     const frames = Number(health.frames_forwarded);
@@ -604,5 +715,19 @@ async function refresh() {
   }
 }
 
+async function initBridgePort() {
+  await loadBridgePortSetting();
+  if (chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local" || !changes[BRIDGE_PORT_KEY]) {
+        return;
+      }
+      bridgePort = parseBridgePort(changes[BRIDGE_PORT_KEY].newValue);
+      syncBridgePortUi();
+    });
+  }
+}
+
+initBridgePort();
 refresh();
 setInterval(refresh, 1000);

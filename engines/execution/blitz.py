@@ -36,6 +36,7 @@ from iqoption_api import (
     Rejected,
     Timeout,
 )
+from engines.risk.stake import build_stake_policy
 from iqoption_api.models import Order
 from settings import Settings
 
@@ -80,6 +81,9 @@ class BlitzExecutionEngine:
         # One portfolio per process; a lone engine (tests, tools) gets its own.
         self.portfolio = portfolio or Portfolio(settings, live_ledger=live_ledger)
         self._live_ledger = live_ledger or self.portfolio.live_ledger
+        self.stake_policy = build_stake_policy(
+            settings, asset=getattr(settings.asset, "symbol", None)
+        )
         self.min_payout = int(
             min_payout if min_payout is not None else settings.execution.min_payout
         )
@@ -93,6 +97,7 @@ class BlitzExecutionEngine:
         self._balance: Optional[Any] = None
         self._sequence = 0
         self.state.active_trade = None
+        self._sync_state()
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -110,12 +115,17 @@ class BlitzExecutionEngine:
                 f"balance {self._balance.id} is a demo balance; the live lane "
                 "requires a real account"
             )
-        if not self.demo and float(self._balance.amount) < float(
-            self.execution.stake
-        ):
+        required_stake = float(self.stake_policy.current_amount())
+        if float(self._balance.amount) < required_stake:
+            level = int(getattr(self.stake_policy, "current_level", 1))
             raise IQOptionError(
-                f"live balance {self._balance.id} holds "
-                f"{self._balance.amount:g}, below the {self.execution.stake:g} "
+                f"balance {self._balance.id} holds {self._balance.amount:g}, "
+                f"below the required martingale level {level} stake "
+                f"{required_stake:g}; refusing to start"
+                if getattr(self.settings.execution, "martingale", None)
+                and self.settings.execution.martingale.enabled
+                else f"balance {self._balance.id} holds "
+                f"{self._balance.amount:g}, below the {required_stake:g} "
                 "stake; refusing to start"
             )
         schedule = getattr(self.settings.asset, "schedule", None)
@@ -147,6 +157,25 @@ class BlitzExecutionEngine:
                     f"{int(self.min_payout)}%; refusing to start"
                 )
             self._set_payout(payout)
+        policy_snapshot = self.stake_policy.snapshot()
+        if policy_snapshot.get("enabled") and float(
+            policy_snapshot.get("full_bust_exposure") or 0.0
+        ) > float(self._balance.amount):
+            LOGGER.warning(
+                "[MARTINGALE] full ladder exposure %s exceeds balance %s; "
+                "higher rungs may be refused",
+                policy_snapshot.get("full_bust_exposure"),
+                self._balance.amount,
+            )
+            self._event(
+                "martingale_warning",
+                reason="balance_below_full_exposure",
+                balance=float(self._balance.amount),
+                full_bust_exposure=float(
+                    policy_snapshot.get("full_bust_exposure") or 0.0
+                ),
+                max_level=policy_snapshot.get("max_level"),
+            )
         self._event(
             "broker_ready",
             balance=self._balance.amount,
@@ -202,6 +231,7 @@ class BlitzExecutionEngine:
             else 60.0
         )
         self._sequence += 1
+        adopted_level = int(getattr(self.stake_policy, "current_level", 1))
         trade = TradeRecord(
             trade_id=f"{self.run_id}-demo-adopted-{position.option_id}",
             mode="demo",
@@ -211,7 +241,7 @@ class BlitzExecutionEngine:
             entry_price=float(position.open_price),
             entry_time=now,
             expiry_time=now + duration,
-            stake=float(self.execution.stake),
+            stake=float(self.stake_policy.current_amount()),
             payout=float(self.state.payout_rate or 0.0),
             status="adopted",
             settlement_source="broker",
@@ -219,7 +249,12 @@ class BlitzExecutionEngine:
             broker_created=int(now),
             broker_expiry=int(now + duration),
             payout_percent=self._payout_percent,
-            signal_context={"adopted": True, "position_id": position.id},
+            martingale_level=adopted_level,
+            signal_context={
+                "adopted": True,
+                "position_id": position.id,
+                "martingale_level": adopted_level,
+            },
         )
         self._active = trade
         self.state.active_trade = trade.to_row()
@@ -335,9 +370,11 @@ class BlitzExecutionEngine:
                     age=round(float(payout_age or 0.0), 1),
                 )
                 return None
+        stake = float(self.stake_policy.current_amount())
+        level = int(getattr(self.stake_policy, "current_level", 1))
         decision = self._guard.check(
             now=float(tick_time),
-            stake=float(self.execution.stake),
+            stake=stake,
             payout_percent=payout_percent,
             has_open_trade=self.portfolio.has_open(self.settings.asset.symbol),
             balance=self._balance.amount if self._balance is not None else None,
@@ -356,7 +393,8 @@ class BlitzExecutionEngine:
         self._event(
             "order_intent",
             direction=direction,
-            stake=float(self.execution.stake),
+            stake=stake,
+            martingale_level=level,
             payout=payout_percent,
             duration=duration,
             signal_entry=float(signal.entry_price),
@@ -366,7 +404,7 @@ class BlitzExecutionEngine:
             order = await self.client.buy(
                 active_id=self.active_id,
                 direction=direction.lower(),
-                stake=float(self.execution.stake),
+                stake=stake,
                 expiration_size=duration,
                 payout=payout_percent,
                 demo=self.demo,
@@ -407,7 +445,10 @@ class BlitzExecutionEngine:
             broker_expiry=int(order.expiry),
             payout_percent=int(payout_percent),
             raw=dict(order.raw),
-            signal_context=_signal_context(signal, duration),
+            martingale_level=level,
+            signal_context=_signal_context(
+                signal, duration, martingale_level=level
+            ),
         )
         self._active = trade
         self.state.active_trade = trade.to_row()
@@ -481,6 +522,28 @@ class BlitzExecutionEngine:
             exit_price=trade.exit_price,
         )
         self._guard.on_settlement(trade.profit or 0.0, at=now)
+        if outcome in ("win", "loss", "draw"):
+            policy_outcome = self.stake_policy.on_settlement(outcome)
+            if policy_outcome == "bust_halt":
+                scope = str(getattr(self.stake_policy, "halt_scope", "lane"))
+                reason = str(
+                    getattr(self.stake_policy, "halt_reason", None)
+                    or ("martingale_bust" if scope == "account" else "martingale_bust_halted")
+                )
+                self._event(
+                    "martingale_bust",
+                    option_id=option_id,
+                    action="halt_account" if scope == "account" else "halt_lane",
+                    scope=scope,
+                    reason=reason,
+                    level=int(getattr(self.stake_policy, "max_level", 1)),
+                )
+                if scope == "account":
+                    self._halt(reason)
+                else:
+                    self.state.trading_halted = True
+                    self.state.halt_reason = reason
+            self._sync_state()
         if not self.demo and self._live_ledger is not None:
             try:
                 self._live_ledger.record(
@@ -497,7 +560,7 @@ class BlitzExecutionEngine:
         self._active = None
         self.portfolio.release(self.settings.asset.symbol)
         self.state.active_trade = None
-        self.state.martingale_level = 1
+        self._sync_state()
         self._completed.append(
             Settlement(settled=True, trade=trade, reason="broker")
         )
@@ -518,6 +581,7 @@ class BlitzExecutionEngine:
         self._active = None
         self.portfolio.release(self.settings.asset.symbol)
         self.state.active_trade = None
+        self._sync_state()
         self._completed.append(
             Settlement(settled=False, trade=trade, reason=reason)
         )
@@ -641,6 +705,7 @@ class BlitzExecutionEngine:
             "open_trade": self._active is not None,
             "guard": self._guard.to_dict(),
             "portfolio": self.portfolio.status(),
+            "stake_policy": self.stake_policy.snapshot(),
             "account": {
                 "id": self._balance.id if self._balance is not None else self.balance_id,
                 "type": self._balance.type if self._balance is not None else None,
@@ -653,6 +718,24 @@ class BlitzExecutionEngine:
             except Exception:
                 LOGGER.exception("live day ledger snapshot failed")
         return payload
+
+    def _sync_state(self) -> None:
+        self.state.martingale_level = int(
+            getattr(self.stake_policy, "current_level", 1) or 1
+        )
+        self.state.consecutive_losses = int(
+            getattr(self.stake_policy, "consecutive_losses", 0) or 0
+        )
+        if bool(getattr(self.stake_policy, "halted", False)):
+            scope = str(getattr(self.stake_policy, "halt_scope", "lane"))
+            reason = str(
+                getattr(self.stake_policy, "halt_reason", None)
+                or ("martingale_bust" if scope == "account" else "martingale_bust_halted")
+            )
+            if scope == "account" and not self._guard.halted:
+                self._guard.halt(reason)
+            self.state.trading_halted = True
+            self.state.halt_reason = reason
 
     def _halt(self, reason: str) -> None:
         self._guard.halt(reason)
@@ -684,8 +767,11 @@ class BlitzExecutionEngine:
             LOGGER.exception("execution event sink failed")
 
 
-def _signal_context(signal: Signal, duration: int) -> dict[str, Any]:
+def _signal_context(
+    signal: Signal, duration: int, *, martingale_level: int = 1
+) -> dict[str, Any]:
     context = {
+        "martingale_level": int(martingale_level),
         "signal_timestamp": float(signal.timestamp),
         "signal_expires_at": float(signal.signal_expires_at or 0.0),
         "duration_seconds": duration,

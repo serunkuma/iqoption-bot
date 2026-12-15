@@ -35,6 +35,7 @@ class TradeRecord:
     broker_expiry: Optional[int] = None
     payout_percent: Optional[int] = None
     raw: Dict[str, Any] = field(default_factory=dict)
+    martingale_level: int = 1
 
     def to_row(self) -> Dict[str, Any]:
         return {
@@ -62,6 +63,7 @@ class TradeRecord:
             "broker_expiry": self.broker_expiry,
             "payout_percent": self.payout_percent,
             "raw": self.raw,
+            "martingale_level": int(self.martingale_level),
         }
 
 

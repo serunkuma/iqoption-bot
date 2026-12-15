@@ -13,7 +13,7 @@ IQ Option Traderoom
   -> chrome-extension/inject.js       (MAIN world; wraps window.WebSocket, forwards every frame)
   -> window.postMessage               (source = IQ_CAPTURE, direction = in | out)
   -> chrome-extension/content.js      (isolated world; validates sender, forwards, reconnects)
-  -> ws://localhost:8766
+  -> ws://127.0.0.1:<bridge.port>     (default 8766; configured per Chrome profile)
   -> iqoption_api/transport.py        (one bridge: envelope, frame memory, sinks, send path)
   -> iqoption_api/ticks.py            (per-asset subscription: received_at, stale guard, queues)
   -> engines/market/                  (normalize to TickData; resolve the configured asset)

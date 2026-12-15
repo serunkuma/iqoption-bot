@@ -22,7 +22,7 @@ Two commands. That's the whole tool.
 
 ### harvest
 
-1. Starts a listener on `ws://127.0.0.1:8766`.
+1. Starts a listener on `ws://127.0.0.1:<bridge.port>` (default `8766`).
 2. You set the chart timeframe and **scroll left**.
 3. A counter shows what is arriving:
 
@@ -317,9 +317,52 @@ settlement. `--names` lists frame counts, `--grep TEXT` searches any payload,
 
 Safety: demo balance only (type 4), one open position, stake cap, intent journaled and fsynced before send, no retry of a buy, stale price refused, kill switch at `data/trade/KILL`.
 
-`history_data`, `trade`, `signal` (when it needs settings), and `runner.py paper` all use the one bridge on port `8766` — run one at a time.
+`history_data`, `trade`, `signal` (when it needs settings), and `runner.py paper` all use the bridge port from their settings (default `8766`; gold demo uses `8767`) — run one process at a time per port. The extension popup sets the port per Chrome profile.
 
 See [IQ Option API](../docs/system/19_IQ_OPTION_API.md) and the [package reference](../iqoption_api/README.md).
+
+---
+
+## eval_trade
+
+Reconstruct and explain one recorded trade or candidate from **asset + time**.
+Read-only and offline; it never opens the bridge or calls the broker.
+
+```powershell
+# trade at 10:56 local (asset schedule timezone; US 2000 = UTC+03:00)
+.\.venv\Scripts\python.exe -m tools eval_trade --asset US2000_N --time "2026-12-15 10:56"
+
+# candidate ledger row, traded or rejected
+.\.venv\Scripts\python.exe -m tools eval_trade --asset US2000_N --time "2026-12-15 10:52:02" --candidate
+
+# structured or saved report
+.\.venv\Scripts\python.exe -m tools eval_trade --asset US2000_N --time "2026-12-15 10:56" --json
+.\.venv\Scripts\python.exe -m tools eval_trade --asset US2000_N --time "2026-12-15 10:56" --write
+.\.venv\Scripts\python.exe -m tools eval_trade --asset US2000_N --time "2026-12-15 10:56" --compare
+```
+
+The card includes the verdict, a **180s tick walk** before the trigger, signal
+receipt and chain state, logistic feature attribution from the package models,
+execution audit, price reconstruction (MFE/MAE, key ticks), 1m bars and trend
+context, same-trigger candidates and counterfactuals, optional historical
+analogs, and evidence paths. See [`tools/eval_trade/README.md`](eval_trade/README.md).
+
+---
+
+## martingale
+
+Calculate and configure payout-aware martingale ladders (86% floor default).
+Martingale is disabled in settings until explicitly enabled.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools martingale calc --stake 1 --max-level 5
+.\.venv\Scripts\python.exe -m tools martingale set --stake 1 --settings settings.live.json --enable
+.\.venv\Scripts\python.exe -m tools martingale show --settings settings.live.json
+.\.venv\Scripts\python.exe -m tools martingale reset --asset US2000_N --settings settings.live.json
+```
+
+See [`tools/martingale/README.md`](martingale/README.md) for the ladder math,
+`--max-level`, cent rounding, and runtime behavior.
 
 ---
 

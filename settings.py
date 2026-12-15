@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping, Optional, Tuple
 
@@ -68,6 +68,71 @@ class BridgeSettings:
 
 
 @dataclass(frozen=True)
+class MartingaleSettings:
+    """Payout-aware recovery ladder configuration (disabled by default)."""
+
+    enabled: bool = False
+    payout_rate: float = 0.86
+    max_level: int = 3
+    amounts: Tuple[float, ...] = ()
+    on_bust: str = "reset"
+    halt_scope: str = "lane"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.enabled, bool):
+            raise ValueError("martingale.enabled must be a boolean")
+        try:
+            payout = float(self.payout_rate)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("martingale.payout_rate must be numeric") from exc
+        if not 0.0 < payout < 1.0:
+            raise ValueError("martingale.payout_rate must be between 0 and 1")
+        if isinstance(self.max_level, bool) or not isinstance(self.max_level, int):
+            raise ValueError("martingale.max_level must be an integer")
+        if self.max_level < 1:
+            raise ValueError("martingale.max_level must be >= 1")
+        on_bust = str(self.on_bust).strip().lower()
+        if on_bust not in ("halt", "reset"):
+            raise ValueError("martingale.on_bust must be 'halt' or 'reset'")
+        object.__setattr__(self, "on_bust", on_bust)
+        halt_scope = str(self.halt_scope).strip().lower()
+        if halt_scope not in ("lane", "account"):
+            raise ValueError("martingale.halt_scope must be 'lane' or 'account'")
+        object.__setattr__(self, "halt_scope", halt_scope)
+        values: list[float] = []
+        for index, raw in enumerate(self.amounts, start=1):
+            if isinstance(raw, bool):
+                raise ValueError(f"martingale.amounts level_{index} must be numeric")
+            try:
+                value = float(raw)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"martingale.amounts level_{index} must be numeric"
+                ) from exc
+            if value <= 0:
+                raise ValueError(f"martingale.amounts level_{index} must be positive")
+            values.append(value)
+        if values:
+            if len(values) != self.max_level:
+                raise ValueError(
+                    "martingale.amounts must define every level from level_1 "
+                    f"through level_{self.max_level}"
+                )
+            for previous, current in zip(values, values[1:]):
+                if current <= previous:
+                    raise ValueError("martingale.amounts must be strictly increasing")
+        if self.enabled and not values:
+            raise ValueError("martingale is enabled but amounts are not configured")
+        object.__setattr__(self, "amounts", tuple(values))
+
+    def amount_map(self) -> Dict[str, float]:
+        return {
+            f"level_{index}": float(value)
+            for index, value in enumerate(self.amounts, start=1)
+        }
+
+
+@dataclass(frozen=True)
 class ExecutionSettings:
     stake: float
     payout: Optional[float]
@@ -84,8 +149,14 @@ class ExecutionSettings:
     live_balance_id: Optional[int]
     live_journal_path: Path
     live_ledger_root: Path
+    #: Optional demo-balance pin; when None the first type-4 balance is used.
+    demo_balance_id: Optional[int] = None
+    #: Demo-order journal; defaults to data/trade/orders.jsonl.
+    demo_journal_path: Optional[Path] = None
     #: Concurrent positions allowed on any single asset.
     max_open_trades_per_asset: int = 1
+    #: Optional payout-aware recovery ladder; disabled keeps fixed stake.
+    martingale: MartingaleSettings = field(default_factory=MartingaleSettings)
 
 
 @dataclass(frozen=True)
@@ -261,8 +332,11 @@ class Settings:
             "kill_switch_path",
             "live_journal_path",
             "live_ledger_root",
+            "demo_journal_path",
         ):
-            payload["execution"][key] = str(payload["execution"][key])
+            value = payload["execution"].get(key)
+            if value is not None:
+                payload["execution"][key] = str(value)
         for key, value in payload["storage"].items():
             payload["storage"][key] = str(value)
         return payload
@@ -487,9 +561,26 @@ def load_settings(
             ) from exc
         if live_balance_id <= 0:
             raise SettingsError("execution.live_balance_id must be positive")
+    demo_balance_raw = execution_raw.get("demo_balance_id")
+    if demo_balance_raw is None:
+        demo_balance_id = None
+    else:
+        try:
+            demo_balance_id = int(demo_balance_raw)
+        except (TypeError, ValueError) as exc:
+            raise SettingsError(
+                "execution.demo_balance_id must be an integer"
+            ) from exc
+        if demo_balance_id <= 0:
+            raise SettingsError("execution.demo_balance_id must be positive")
     live_journal_value = str(
         execution_raw.get("live_journal_path", "data/trade/live-orders.jsonl")
     ).strip()
+    demo_journal_value = str(
+        execution_raw.get("demo_journal_path", "data/trade/orders.jsonl")
+    ).strip()
+    if not demo_journal_value:
+        raise SettingsError("execution.demo_journal_path is required")
     live_ledger_value = str(
         execution_raw.get("live_ledger_root", "data/trade/live-ledger")
     ).strip()
@@ -507,6 +598,33 @@ def load_settings(
         execution_raw.get("payout_max_age_seconds", 90.0),
         "execution.payout_max_age_seconds",
     )
+    martingale = _parse_martingale(execution_raw.get("martingale"))
+    if martingale.amounts:
+        if abs(float(martingale.amounts[0]) - float(stake)) > 1e-9:
+            raise SettingsError(
+                "execution.martingale.amounts.level_1 must equal execution.stake"
+            )
+    if martingale.enabled:
+        payout_cap = float(min_payout) / 100.0
+        if payout is not None:
+            payout_cap = min(payout_cap, float(payout))
+        if float(martingale.payout_rate) > payout_cap + 1e-9:
+            raise SettingsError(
+                "execution.martingale.payout_rate must not exceed the effective "
+                f"payout floor ({payout_cap:.4f})"
+            )
+        for lane in lanes:
+            lane_stake = (
+                float(lane.asset.stake)
+                if lane.asset.stake is not None
+                else float(stake)
+            )
+            if abs(lane_stake - float(martingale.amounts[0])) > 1e-9:
+                raise SettingsError(
+                    "execution.martingale is enabled but lane "
+                    f"{lane.symbol!r} stake {lane_stake:g} differs from "
+                    f"level_1 {float(martingale.amounts[0]):g}"
+                )
 
     storage_raw = _mapping(payload.get("storage"), "storage")
     def storage_path(key: str, default: str = "") -> Path:
@@ -563,7 +681,10 @@ def load_settings(
                 live_journal_value, root
             ),
             live_ledger_root=storage_path_like(live_ledger_value, root),
+            demo_balance_id=demo_balance_id,
+            demo_journal_path=storage_path_like(demo_journal_value, root),
             max_open_trades_per_asset=max_per_asset,
+            martingale=martingale,
         ),
         storage=StorageSettings(
             data_root=storage_path("data_root"),
@@ -585,6 +706,104 @@ def load_settings(
         repo_root=root,
         source_path=source_path,
     )
+
+
+def _parse_martingale(raw: Any) -> MartingaleSettings:
+    if raw is None:
+        return MartingaleSettings()
+    if not isinstance(raw, Mapping):
+        raise SettingsError("execution.martingale must be an object")
+    allowed = {
+        "enabled",
+        "payout_rate",
+        "max_level",
+        "amounts",
+        "on_bust",
+        "halt_scope",
+    }
+    unknown = set(raw) - allowed
+    if unknown:
+        raise SettingsError(
+            f"unknown execution.martingale keys: {sorted(unknown)}"
+        )
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise SettingsError("execution.martingale.enabled must be a boolean")
+    try:
+        payout_rate = float(raw.get("payout_rate", 0.86))
+    except (TypeError, ValueError) as exc:
+        raise SettingsError("execution.martingale.payout_rate must be numeric") from exc
+    max_level_raw = raw.get("max_level", 3)
+    if isinstance(max_level_raw, bool):
+        raise SettingsError("execution.martingale.max_level must be an integer")
+    if isinstance(max_level_raw, float) and not float(max_level_raw).is_integer():
+        raise SettingsError("execution.martingale.max_level must be an integer")
+    try:
+        max_level = int(max_level_raw)
+    except (TypeError, ValueError) as exc:
+        raise SettingsError("execution.martingale.max_level must be an integer") from exc
+    amounts_raw = raw.get("amounts")
+    values: list[float] = []
+    if amounts_raw is not None:
+        if isinstance(amounts_raw, Mapping):
+            keyed: list[tuple[int, float]] = []
+            for key, value in amounts_raw.items():
+                text = str(key)
+                if not text.startswith("level_"):
+                    raise SettingsError(
+                        "execution.martingale.amounts keys must be level_1..level_N"
+                    )
+                try:
+                    level = int(text[6:])
+                except ValueError as exc:
+                    raise SettingsError(
+                        "execution.martingale.amounts keys must be level_1..level_N"
+                    ) from exc
+                if level < 1:
+                    raise SettingsError("execution.martingale.amounts levels start at 1")
+                if isinstance(value, bool):
+                    raise SettingsError(
+                        f"execution.martingale.amounts.{text} must be numeric"
+                    )
+                try:
+                    keyed.append((level, float(value)))
+                except (TypeError, ValueError) as exc:
+                    raise SettingsError(
+                        f"execution.martingale.amounts.{text} must be numeric"
+                    ) from exc
+            keyed.sort(key=lambda item: item[0])
+            levels = [level for level, _ in keyed]
+            if levels != list(range(1, len(keyed) + 1)):
+                raise SettingsError(
+                    "execution.martingale.amounts levels must be contiguous "
+                    "from level_1"
+                )
+            values = [value for _, value in keyed]
+        elif isinstance(amounts_raw, (list, tuple)):
+            for value in amounts_raw:
+                if isinstance(value, bool):
+                    raise SettingsError("execution.martingale.amounts must be numeric")
+                try:
+                    values.append(float(value))
+                except (TypeError, ValueError) as exc:
+                    raise SettingsError(
+                        "execution.martingale.amounts must be numeric"
+                    ) from exc
+        else:
+            raise SettingsError(
+                "execution.martingale.amounts must be an object or list"
+            )
+    try:
+        return MartingaleSettings(
+            enabled=enabled,
+            payout_rate=payout_rate,
+            max_level=max_level,
+            amounts=tuple(values),
+            on_bust=str(raw.get("on_bust", "reset")),
+            halt_scope=str(raw.get("halt_scope", "lane")),
+        )
+    except ValueError as exc:
+        raise SettingsError(f"execution.martingale: {exc}") from exc
 
 
 def storage_path_like(value: str, root: Path) -> Path:
