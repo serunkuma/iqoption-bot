@@ -78,24 +78,43 @@ class HistoryCliTest(unittest.TestCase):
         self.settings_path.write_text(
             json.dumps(
                 {
-                    "schema_version": 3,
-                    "mode": "paper",
-                    "asset": {"active_id": 2148, "symbol": "BCHUSD_otc"},
-                    "signal": {
-                        "engine": "cycle_driven",
-                        "calibration_path": "config/cycle_driven.bch.rule.json",
+                    "schema_version": 5,
+                    "lanes": [
+                        {
+                            "symbol": "BCHUSD_otc",
+                            "active_id": 2148,
+                            "display_name": "BCH/USD OTC",
+                        }
+                    ],
+                    "signal_sets": {
+                        "test": {
+                            "engine": "cycle_driven",
+                            "mode": "rule",
+                            "calibration_path": "config/test_cycle.json",
+                        }
                     },
-                    "bridge": {"host": "127.0.0.1", "port": 8766},
+                    "accounts": {
+                        "test": {
+                            "kind": "demo",
+                            "balance_id": 108121381,
+                            "bridge_port": 8766,
+                            "signal_set": "test",
+                            "stake": 1.0,
+                            "stake_mode": "fixed",
+                            "max_open_trades": 1,
+                            "max_open_trades_per_asset": 1,
+                            "journal_path": str(self.root / "data" / "trade" / "orders.jsonl"),
+                            "day_ledger_root": str(self.root / "data" / "trade" / "ledger"),
+                        }
+                    },
+                    "bridge": {"host": "127.0.0.1"},
                     "execution": {
-                        "stake": 1.0,
                         "payout": 0.9,
-                        "max_open_trades": 1,
+                        "min_payout": 85,
                         "settlement_grace_seconds": 5.0,
                         "cooldown_seconds": 0.0,
                         "settlement_timeout_seconds": 180.0,
                         "shutdown_settle_seconds": 180.0,
-                        "min_payout": 85,
-                        "demo_only": True,
                         "kill_switch_path": str(self.root / "data" / "trade" / "KILL"),
                         "payout_refresh_seconds": 0.0,
                     },
@@ -114,6 +133,13 @@ class HistoryCliTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
+        self._root_patch = None
+
+    def _run(self, argv):
+        from unittest import mock
+
+        with mock.patch.object(history_cli, "ROOT", self.root):
+            return history_cli.main(argv)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -161,7 +187,7 @@ class HistoryCliTest(unittest.TestCase):
     def test_status_on_empty_store(self) -> None:
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
-            code = history_cli.main(["status", "--settings", str(self.settings_path)])
+            code = self._run(["status"])
         self.assertEqual(0, code)
         self.assertIn("history root", buffer.getvalue())
 
@@ -169,11 +195,10 @@ class HistoryCliTest(unittest.TestCase):
         frames = self.seed_capture()
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
-            code = history_cli.main(
+            code = self._run(
                 [
                     "harvest",
-                    "--settings",
-                    str(self.settings_path),
+                    "test",
                     "--session",
                     str(frames),
                     "--no-validate",
@@ -186,11 +211,10 @@ class HistoryCliTest(unittest.TestCase):
     def test_harvest_reports_an_unknown_session(self) -> None:
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            code = history_cli.main(
+            code = self._run(
                 [
                     "harvest",
-                    "--settings",
-                    str(self.settings_path),
+                    "test",
                     "--session",
                     "does-not-exist",
                 ]

@@ -2528,7 +2528,7 @@ def render_text(result: Mapping[str, Any]) -> str:
         w(
             f"  score={manual_decision.get('manual_score')} "
             f"probability={_fmt_pct(manual_decision.get('manual_probability'))} "
-            f"bucket={manual_decision.get('manual_probability_bucket')} "
+            f"band={manual_decision.get('probability_band')} "
             f"clear_winner={manual_decision.get('clear_winner')} "
             f"signal_conflict={manual_decision.get('signal_conflict')}"
         )
@@ -2735,7 +2735,7 @@ def render_markdown(result: Mapping[str, Any]) -> str:
         w(f"| Action / reason | {manual_decision.get('action')} / {manual_decision.get('primary_reason')} |")
         w(f"| Reason codes | {manual_decision.get('reason_codes')} |")
         w(f"| Workflow / engine | {manual_decision.get('workflow')} / {manual_decision.get('engine_mode')} |")
-        w(f"| Score / probability bucket | {manual_decision.get('manual_score')} / {manual_decision.get('manual_probability_bucket')} |")
+        w(f"| Score / probability band | {manual_decision.get('manual_score')} / {manual_decision.get('probability_band')} |")
         w("")
     model_receipt = result.get("model_receipt") or {}
     if isinstance(model_receipt, Mapping) and model_receipt:

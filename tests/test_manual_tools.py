@@ -114,28 +114,48 @@ class ManualToolTest(unittest.TestCase):
             "\n".join(json.dumps(row) for row in labels) + "\n", encoding="utf-8"
         )
         settings_payload = {
-            "schema_version": 3,
-            "mode": "paper",
-            "asset": {
-                "active_id": 1,
-                "symbol": "EURUSD_otc",
-                "display_name": "EUR/USD OTC",
+            "schema_version": 5,
+            "lanes": [
+                {
+                    "symbol": "EURUSD_otc",
+                    "active_id": 1,
+                    "display_name": "EUR/USD OTC",
+                }
+            ],
+            "signal_sets": {
+                "test": {
+                    "engine": "event_driven",
+                    "mode": "manual",
+                    "calibration_path": str(
+                        Path(__file__).resolve().parents[1]
+                        / "config"
+                        / "manual"
+                        / "balanced.json"
+                    ),
+                }
             },
-            "signal": {
-                "engine": "event_driven",
-                "calibration_path": "config/event_driven.manual.json",
+            "accounts": {
+                "test": {
+                    "kind": "demo",
+                    "balance_id": 108121381,
+                    "bridge_port": 8766,
+                    "signal_set": "test",
+                    "stake": 1.0,
+                    "stake_mode": "fixed",
+                    "max_open_trades": 1,
+                    "max_open_trades_per_asset": 1,
+                    "journal_path": str(self.root / "orders.jsonl"),
+                    "day_ledger_root": str(self.root / "ledger"),
+                }
             },
-            "bridge": {"host": "127.0.0.1", "port": 8766},
+            "bridge": {"host": "127.0.0.1"},
             "execution": {
-                "stake": 1.0,
                 "payout": 0.86,
-                "max_open_trades": 1,
+                "min_payout": 86,
                 "settlement_grace_seconds": 5.0,
                 "cooldown_seconds": 0.0,
                 "settlement_timeout_seconds": 180.0,
                 "shutdown_settle_seconds": 180.0,
-                "min_payout": 86,
-                "demo_only": True,
                 "kill_switch_path": str(self.root / "KILL"),
                 "payout_refresh_seconds": 0.0,
             },
@@ -156,10 +176,13 @@ class ManualToolTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def _run(self, argv):
+        from unittest import mock
+
         buffer = io.StringIO()
         errors = io.StringIO()
-        with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(errors):
-            code = manual_cli.main(["--settings", str(self.settings_path), *argv])
+        with mock.patch.object(manual_cli, "ROOT", self.root):
+            with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(errors):
+                code = manual_cli.main(list(argv))
         return code, buffer.getvalue(), errors.getvalue()
 
     def test_inspect_renders_card_and_legacy_row(self) -> None:

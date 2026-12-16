@@ -69,11 +69,16 @@ def _resolve_event(
             f"{expected_asset!r}"
         )
     scope = str(manifest.get("promotion_scope", ""))
-    expected_scope = "live" if settings.mode == "live" else "paper"
+    account_kind = (
+        str(getattr(settings, "account_kind", "") or "").strip()
+        or ("live" if settings.mode == "live" else "demo")
+    )
+    expected_scope = "live" if account_kind == "live" else "paper"
     if scope != expected_scope:
         raise SettingsError(
-            f"{settings.mode} mode requires promotion_scope={expected_scope!r}; "
-            f"got {scope!r}. Promote the package before starting this lane."
+            f"account kind {account_kind!r} requires "
+            f"promotion_scope={expected_scope!r}; got {scope!r}. Promote the "
+            "package before starting this lane."
         )
     artifact_value = manifest.get("artifact_path")
     if not isinstance(artifact_value, str) or not artifact_value:

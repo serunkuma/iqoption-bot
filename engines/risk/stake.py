@@ -429,12 +429,15 @@ def martingale_state_path(settings: Any) -> Path:
 def martingale_state_account_prefix(settings: Any) -> str:
     mode = str(getattr(settings, "mode", "paper"))
     execution = settings.execution
+    account_name = str(getattr(settings, "account_name", "") or "").strip()
     if mode == "live":
         account = str(getattr(execution, "live_balance_id", None) or "live")
     elif mode == "demo":
         account = str(getattr(execution, "demo_balance_id", None) or "demo")
     else:
         account = "paper"
+    if account_name:
+        account = account_name
     return f"{mode}:{account}:"
 
 

@@ -12,9 +12,9 @@ Status: Current
 | Artifact | Owner | Purpose |
 |---|---|---|
 | `data/event_ledger/{mode}/{run_id}/candidates.jsonl` | `CandidateLedger` | Every evaluated candidate, features, context card, 60s labels |
-| `data/decisions/{mode}/{run_id}/decisions.jsonl` | `DecisionJournal` | Every take/skip/watch decision with reason codes and scores |
-| `data/decisions/{mode}/{run_id}/labels.jsonl` | `DecisionJournal` | Forward 60s outcome label per decision |
-| `data/decisions/replay/{run_id}/decisions.jsonl` | `tools manual replay --write` | Interactive replay decisions with revealed outcome |
+| `data/decisions/{source}/{run_id}/decisions.jsonl` | `DecisionJournal` | Every take/skip/watch decision with reason codes, probability band, and scores (`source` = paper/demo/live) |
+| `data/decisions/{source}/{run_id}/labels.jsonl` | `DecisionJournal` | Forward 60s outcome label per decision |
+| `data/decisions/replay/{run_id}/decisions.jsonl` | `tools manual replay --write` | Interactive replay decisions through the standard `DecisionJournal` schema, with revealed outcome |
 | `data/event_datasets/manual/{run_id}/manual_decisions.jsonl` | `tools manual dataset` | Joined learning dataset (decision + candidate context card + label) |
 
 Both journals are append-only and JSONL. Closing a run writes missing labels
@@ -28,7 +28,7 @@ Required identity and timing fields:
 
 - `decision_id`: `{source}-{run_id}-d{sequence:08d}`
 - `schema_version`: `"1.0.0"`
-- `source`: `paper` / `demo` / `live` / `replay`
+- `source`: `paper` / `demo` / `live` / `replay` (account kind stays in run metadata; signal-only sets `execution_policy=signal_only`)
 - `run_id`, `candidate_id` (when joined), `timestamp`, `asset`, `entry_price`
 - `event_id`, `reading`, `direction`, `direction_code`, `trigger_level`
 
@@ -48,8 +48,9 @@ Decision fields:
 - `primary_reason`: one canonical code
 - `scores`: playbook axis score map, `total`, `max`, `min_total`,
   `rank_score`, `rank_source`, or raw manual score fields for legacy/no-playbook
-- `manual_probability`, `manual_probability_bucket` (`below_50`, `50-55`,
-  `55-60`, `60-65`, `65+`)
+- `manual_probability`, `probability_band` (`below_breakeven`, `edge_low`,
+  `edge_moderate`, `edge_high`, or `unknown`) — canonical bands from
+  `config/playbooks/matcher-policy.json`; the old 5-point bucket is removed
 - `playbook`: id, status, confidence, decision, eligible, conviction, band
 - `model_opinion`: card model opinions plus playbook probability/source
 - `process_compliance`: reason/context/playbook/clear-winner checks
@@ -85,8 +86,10 @@ Outcome fields are `null` at decision time. Labels add:
   forbidden.
 - Joining decisions to candidate cards uses `(asset, rounded timestamp, event_id,
   reading, direction)` and must not join labels into features.
-- Manual probability buckets are calibration buckets, not model probabilities;
-  v5 must treat them as categorical features or targets explicitly.
+- Probability bands carry the admission meaning too: `below_breakeven`/`unknown`
+  deny manual candidates, `edge_low` is fixed stake only, `edge_moderate` and
+  `edge_high` allow dynamic caps 1.5/2.0. Do not reinterpret a band as an
+  amplified stake without checking the band cap.
 
 ---
 
@@ -103,8 +106,9 @@ The minimal comparison matrix is:
 
 `tools manual compare` reports n/wins/losses/win rate/EV per quadrant.
 `tools manual journal` reports reason-code counts and outcomes by primary
-reason and probability bucket. `tools manual dataset` exports the joined rows
-for v5 training/ranking experiments.
+reason and probability band. `tools manual dataset` exports the joined rows
+for v5 training/ranking experiments. Journal summaries group by
+`probability_band` (`by_probability_band`).
 
 ---
 

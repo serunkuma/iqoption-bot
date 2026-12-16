@@ -2,7 +2,7 @@
 
 Status: Current
 
-> **Rebuild in progress.** The previous `engine/` package and `config/default.toml` were removed. This repository trades **IQ Option** and is not Pocket Auto v3 - Pocket Auto v3 is a concept donor only. The runnable paths are paper, demo, and a pinned real account.
+> **Rebuild in progress.** The previous `engine/` package and `config/default.toml` were removed. This repository trades **IQ Option** and is not Pocket Auto v3 - Pocket Auto v3 is a concept donor only. The runnable paths are account-based paper, demo, and pinned live accounts.
 
 ## What This Is
 
@@ -18,92 +18,85 @@ Four layers:
 IQ trains **its own models on its own data**. No Pocket-trained artifact is imported.
 
 > [!WARNING]
-> Not a working trading bot. The live path is an owner-authorized trial: fixed stake by default (optional payout-aware martingale ladder, disabled by default) on one pinned real account, no loss cap, a kill switch, and a persistent day ledger. There is no demonstrated edge on real data.
+> Not a working trading bot. Live trading is an owner-authorized trial: fixed $1 stake by default (optional payout-aware martingale ladder disabled by default) on pinned accounts, no loss cap, kill switch, and per-account day ledgers. There is no demonstrated edge on real data.
 
-## Data Collection (Active)
+## Accounts and Commands
 
-History is collected on demand by scrolling the chart. No background process.
+`settings.json` (schema 5) declares five global lanes, named signal sets, and accounts. The account name is the runner command:
 
 ```powershell
-# 1. set the chart timeframe, then run this and scroll left
-.\.venv\Scripts\python.exe -m tools history_data harvest
+# normal trading (Blitz orders; no confirmation flag)
+.\.venv\Scripts\python.exe runner.py demo
+.\.venv\Scripts\python.exe runner.py live1
 
-# 2. press Ctrl+C when you have gone far enough — it parses and stores everything
+# local paper settlement using the account's lanes and risk
+.\.venv\Scripts\python.exe runner.py demo --paper
+.\.venv\Scripts\python.exe runner.py live1 --paper
 
-# 3. check what you have
+# signal-only journaling (no orders; tracks hypothetical 60s risk settlements)
+.\.venv\Scripts\python.exe runner.py demo --signal-only
+.\.venv\Scripts\python.exe runner.py live1 --signal-only
+
+# validate one account; add --test for the local untracked settings.test.json
+.\.venv\Scripts\python.exe runner.py check demo
+.\.venv\Scripts\python.exe runner.py check live1 --test
+
+# fixture replay (always paper; account supplies lanes/signal set)
+.\.venv\Scripts\python.exe runner.py replay demo --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
+```
+
+- `demo`: demo kind, bridge port `8767`, signal set `trained_v4` (paper-scope v4 packages), fixed $1, `max_open_trades=5` (one per asset).
+- `live1`: live kind, bridge port `8766`, signal set `trained_v4_live` (live-scope v4 packages for US2000, gold, SPX, oil, DXY), fixed $1, `max_open_trades=5`, no martingale. Gold, SPX, oil, and DXY live manifests were owner-authorized without live-tick validation.
+- `--paper` and `--signal-only` are mutually exclusive. `--test` selects the gitignored full-copy `settings.test.json` sandbox on runner commands.
+- No `--settings` flag and no live confirmation flag. Bare `runner.py` lists known accounts and exits 2.
+- Signal sets: `trained_v4`, `trained_v4_live`, `manual` (`config/manual/`). Manual mode is selected per account (`accounts.<name>.signal_set = "manual"`) and hard-gated by the four probability bands in `config/playbooks/matcher-policy.json`: `below_breakeven`/unknown deny, `edge_low` fixed only, `edge_moderate`/`edge_high` allow with dynamic caps 1.5/2.0. Manual accounts require `playbook.enabled` with `shadow` or `enforce`.
+- Playbook `shadow` is order-neutral; only `enforce` uses scorecard ranking/conflict gates.
+
+## Data Collection
+
+History is collected on demand by scrolling the chart:
+
+```powershell
+# harvest on the account's bridge port; press Ctrl+C when scrolled far enough
+.\.venv\Scripts\python.exe -m tools history_data harvest demo
+
+# check what you have
 .\.venv\Scripts\python.exe -m tools history_data status
 ```
 
-Output lands in `data/history/assets/{asset}/`:
+Output lands in `data/history/assets/{asset}/`: `candles-5s.csv` (`broker_seed`) and `derived-ticks.csv` (`candle_derived`).
 
-```text
-candles-5s.csv          broker_seed      OHLC as the broker reported it
-derived-ticks.csv       candle_derived   4 points per bar (ohlc4-v1)
-```
+## Trading Tools
 
-See [Dataset Store](docs/data/11_DATASET_STORE.md) and [Tools](tools/README.md).
-
-## Trading (Demo)
-
-Orders go through the same extension bridge as the data tool. Everything is demo-only, $1 by default, and Blitz-only.
+Orders go through the same extension bridge as the data tool. Tools take the account positionally:
 
 ```powershell
-# what the account looks like
-.\.venv\Scripts\python.exe -m tools trade balance
-.\.venv\Scripts\python.exe -m tools trade positions
+# balance / positions / quote
+.\.venv\Scripts\python.exe -m tools trade balance demo
+.\.venv\Scripts\python.exe -m tools trade positions live1
+.\.venv\Scripts\python.exe -m tools trade quote demo --asset US2000_N
 
 # print the exact frame, send nothing
-.\.venv\Scripts\python.exe -m tools trade buy --asset BCHUSD_otc --direction call --dry-run
+.\.venv\Scripts\python.exe -m tools trade buy demo --asset US2000_N --direction call --dry-run
 
-# one 30-second Blitz order at $1, then wait for the settlement
-.\.venv\Scripts\python.exe -m tools trade buy --asset BCHUSD_otc --direction call --stake 1 --size 30 --watch
+# one order and wait for settlement
+.\.venv\Scripts\python.exe -m tools trade buy demo --asset US2000_N --direction call --stake 1 --size 60 --watch
 
-# explain what a recorded log contains
-.\.venv\Scripts\python.exe -m tools trade inspect
+# explain a recorded log
+.\.venv\Scripts\python.exe -m tools trade inspect demo
 ```
 
-Verified on demo: 30- and 60-second calls and puts, confirmed and settled. The payout is quoted from the broker's own commission table, so `--payout` is optional. The order frame, the reply, and the settlement events are all captured traffic, not invented payloads.
+Order journals and day ledgers are per account (`data/trade/{account}-orders.jsonl`, `data/trade/{account}-ledger/`); ticks, candidates, and decision journals are shared by asset. Martingale is per account (`tools martingale calc|set|show|reset`); fixed stake is the default.
 
-See [IQ Option API](docs/system/19_IQ_OPTION_API.md).
-
-## Execution Lane
-
-`settings.mode` selects the adapter: `paper` simulates locally; `demo` places
-Blitz orders on the demo balance and settles from the broker.
+## Offline Tools (No Account)
 
 ```powershell
-# Validate settings, calibration, executor, and package
-.\.venv\Scripts\python.exe runner.py check
-
-# Deterministic replay, no browser (always paper)
-.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
-
-# Live lane; mode=paper or mode=demo in settings.json
-.\.venv\Scripts\python.exe runner.py paper
-
-# Bars-only cycle rule report (no browser, no artifact)
-.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.86
-
-# Run report and broker reconciliation
+.\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset US2000_N
+.\.venv\Scripts\python.exe -m tools playbook verify --version v1
+.\.venv\Scripts\python.exe -m tools manual journal --run latest --format md
 .\.venv\Scripts\python.exe -m tools report --run latest
-
-# Reconstruct and explain one recorded trade or candidate
 .\.venv\Scripts\python.exe -m tools eval_trade --asset US2000_N --time "2026-12-15 10:56"
-
-# Optional martingale ladder calculator / settings tool (86% payout floor)
-.\.venv\Scripts\python.exe -m tools martingale calc --stake 1
 ```
-
-Both modes use one position per asset and a fixed stake by default; an optional
-payout-aware martingale ladder (`execution.martingale`, disabled by default) can be
-calculated and configured with `tools martingale`. Demo and live add a live payout
-floor, a kill switch, adopt-on-start, and broker settlement.
-Each lane runs its own signal engine; a rule or manual lane needs no artifact, and a
-trained lane fails closed without one. See
-[Execution and Resolution](docs/system/14_EXECUTION_AND_RESOLUTION.md),
-[Paper Runtime and Engines](docs/system/18_PAPER_RUNTIME_AND_ENGINES.md),
-[Logging and Reporting](docs/system/22_LOGGING_AND_REPORTING.md), and
-[Signal Engines](docs/system/21_SIGNAL_ENGINES.md).
 
 ## Setup
 
@@ -116,7 +109,7 @@ py -m pip install -r requirements.txt
 
 The hook installer points `core.hooksPath` at `.githooks/`, so the documentation checker runs before each commit.
 
-Load the extension: open `chrome://extensions`, enable Developer mode, **Load unpacked**, select `chrome-extension/`, then reload an IQ Option page. The forwarder reconnects every two seconds and queues up to 2000 frames while disconnected.
+Load the extension: open `chrome://extensions`, enable Developer mode, **Load unpacked**, select `chrome-extension/`, set the per-profile bridge port (`8766` live profile, `8767` demo profile), then reload an IQ Option page. The forwarder reconnects every two seconds and queues up to 2000 frames while disconnected. On macOS use separate `--user-data-dir` Chrome instances.
 
 ## Verify Ticks
 
@@ -134,39 +127,34 @@ If the prices match the platform, capture is working. `volume` is not verified t
 IQ Option Traderoom (one tab per traded asset)
   -> chrome-extension/inject.js       observe page WebSocket (MAIN world)
   -> chrome-extension/content.js      validated forwarder, reconnect + queue
-  -> ws://127.0.0.1:<bridge.port>     default 8766; set per Chrome profile
+  -> ws://127.0.0.1:<account.port>    demo 8767 / live1 8766 per Chrome profile
   -> iqoption_api/transport.py        bridge: envelope, frame memory, sinks,
                                       one client id per tab, active_id -> owner
   -> iqoption_api/ticks.py            per-asset subscription, received_at, stale guard
   -> engines/market/                  normalize to TickData for one lane
-  -> engines/signal/                  Data Engine + that lane's signal engine
+  -> engines/signal/                  Data Engine + account signal set engine
+  -> engines/risk/                    shared fixed/martingale/dynamic stake engine
   -> engines/execution/               paper settlement or Blitz order, one engine per lane
-  -> engines/execution/portfolio.py   shared guard, exposure counts, day ledger
+  -> engines/execution/portfolio.py   shared guard, exposure counts, per-account day ledger
   -> journals + telemetry + run store
 ```
 
-A command — an order, an account request — is sent back to **one** tab: the one whose
-chart streams that `active_id`. Broadcasting would inject the same order frame into
-every open chart.
-
-Planned:
-
-```text
-chart history  -> history_data harvest -> candles + derived ticks -> IQ-owned models
-signal         -> broker order (demo)   -> Blitz, verified end to end
-```
+A command — an order, an account request — is sent back to **one** tab: the one whose chart streams that `active_id`. Broadcasting would inject the same order frame into every open chart.
 
 ## Repository Layout
 
 ```text
 iqoption-bot/
-├── runner.py               # paper | check | asset-discover | replay
-├── settings.json           # assets (one lane each), bridge, execution, storage
-├── config/                 # Signal calibration overlays (US2000 trained, manual lanes)
+├── runner.py               # <account> | check | asset-discover | replay
+├── settings.py             # schema 5 loader: lanes, signal_sets, accounts
+├── settings.json           # single tracked document; balance ids pinned
+├── settings.test.json      # local gitignored sandbox (--test)
+├── config/manual/          # profiles, shared scoring, gate/cooldown overlays
+├── config/playbooks/       # frozen v1 bundle + matcher policy (4 bands)
 ├── iqoption_api/           # Bridge, tick subscriptions, protocol shapes, Blitz orders
-├── engines/                # Contracts, data, events, market, signal, execution, risk, storage, telemetry
+├── engines/                # Contracts, data, events, market, signal, risk, execution, storage, telemetry
 ├── chrome-extension/       # MV3 capture extension (explicit bridge port per Chrome profile)
-├── tools/                  # history_data, trade, repo maintenance
+├── tools/                  # trade, history_data, signal, playbook, manual, martingale, report, eval_trade
 ├── data/                   # Local artifacts (gitignored)
 ├── tests/                  # Focused unittest coverage
 └── docs/                   # Start at docs/00_ORIENTATION.md
@@ -174,17 +162,19 @@ iqoption-bot/
 
 ## What It Does Not Do Yet
 
-- No complete risk manager beyond fixed stake or an optional explicit martingale ladder, one position per asset, payout floor, a kill switch, and a day ledger; the owner disabled daily-loss and session caps.
-- No second real account, no fallback: live is pinned to `execution.live_balance_id`.
-- Every traded asset needs its own open chart, and only `-op`/`:N` instruments are streamed during exchange hours.
-- No evidence of positive expected value after payout.
+- No complete risk manager beyond fixed stake or optional explicit martingale/dynamic sizing, one position per asset, account max-open, payout floor, kill switch, and per-account day ledgers; the owner disabled daily-loss and session caps.
+- Manual mode is hard-gated by probability bands (`below_breakeven`/unknown deny, `edge_low` fixed only) and needs the playbook matcher enabled; the committed accounts use trained sets, so selecting manual is a `signal_set` config edit.
+- `live1` runs five lanes with five concurrent fixed-$1 positions; four promoted live packages have no live-tick validation and five simultaneous positions have not been observed live.
+- Every traded asset needs its own open chart; `-op`/`:N` instruments stream only during exchange hours.
+- No evidence of positive expected value after payout. `settings.test.json` is a local sandbox; `--test` on a live account can place real orders.
 
 ## Documentation
 
 - [docs/00_ORIENTATION.md](docs/00_ORIENTATION.md) — start here
 - [AGENTS.md](AGENTS.md) — source of truth, architecture, commands, decisions
-- [RUNBOOK.md](RUNBOOK.md) — operating the paper lane
+- [RUNBOOK.md](RUNBOOK.md) — operating accounts, paper, demo, live, manual mode
 - [docs/index.md](docs/index.md) — full index
+- [docs/system/03_CONFIGURATION.md](docs/system/03_CONFIGURATION.md) — schema 5 reference
 - [docs/planning/active-build-plan.md](docs/planning/active-build-plan.md) — active milestones
 - [docs/system/10_LIMITATIONS_AND_BACKLOG.md](docs/system/10_LIMITATIONS_AND_BACKLOG.md) — what to improve next
 
@@ -192,10 +182,10 @@ iqoption-bot/
 
 - Research project, not financial advice.
 - Automated trading may violate IQ Option's terms or local regulations. Verify before any live use.
-- The live lane requires `--i-understand-live`, an absent kill switch, a pinned real balance, and a `promotion_scope: live` package.
-- Live has no daily-loss cap; the persistent ledger at `data/trade/live-ledger/` is the daily record.
+- Normal live account commands send orders without a confirmation flag; live accounts pin their balance id, kill switch (global and optional per-account) must be absent, and packages must have `promotion_scope: live`.
+- Live has no daily-loss cap; the persistent per-account ledger at `data/trade/{account}-ledger/` is the daily record.
 - The validation gate in [Model Validation](docs/system/09_MODEL_VALIDATION.md) is **not met**; live is an explicit owner override.
-- Never commit credentials, SSIDs, or account data.
+- Never commit credentials, tokens, or SSIDs. Pinned balance ids are intentionally committed in `settings.json` by owner decision; `settings.test.json` is gitignored.
 
 ## Requirements
 
@@ -204,4 +194,4 @@ iqoption-bot/
 
 ---
 
-*Last updated: 2026-12-14*
+*Last updated: 2026-12-16*

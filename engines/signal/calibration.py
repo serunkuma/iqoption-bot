@@ -7,8 +7,10 @@ Two engines exist, and exactly one is active per run:
 - ``cycle_driven``: a streak condition, a seven-candle cycle, and a measured or
   bar-close entry (rule), optionally plus a trained package.
 
-The lane switch is ``settings.signal.engine``. The two engines are exclusive;
-they never stack.
+Signal configurations come from the account's named signal set in
+``settings.json``. Trained sets inline their package manifests; manual sets
+point at the manual profile registry and its shared scoring file. Asset tick
+sizes live on the lanes and override the calibration fallback maps.
 """
 
 from __future__ import annotations
@@ -18,43 +20,123 @@ from pathlib import Path
 from typing import Union
 
 from engines.signal.cycle_driven.calibration import CycleDrivenCalibration
-from engines.signal.event_driven.calibration import EventDrivenCalibration
+from engines.signal.event_driven.calibration import (
+    DEFAULT_CALIBRATION_PATH,
+    EventDrivenCalibration,
+    _merge,
+    _read_mapping,
+)
 
-from settings import Settings, SettingsError
+from settings import Settings, SettingsError, SignalSettings
 
 Calibration = Union[EventDrivenCalibration, CycleDrivenCalibration]
 
 
 def resolve_calibration(settings: Settings) -> Calibration:
-    path = calibration_path(settings)
-    if not path.is_file():
-        raise SettingsError(f"signal calibration is missing: {path}")
     if settings.signal.engine == "event_driven":
-        return _resolve_event(settings, path)
-    return _resolve_cycle(settings, path)
+        return _resolve_event(settings)
+    return _resolve_cycle(settings)
 
 
-def _resolve_event(settings: Settings, path: Path) -> EventDrivenCalibration:
-    try:
-        calibration = EventDrivenCalibration.load(str(path))
-    except (OSError, ValueError) as exc:
-        raise SettingsError(f"invalid event calibration {path}: {exc}") from exc
+def _resolve_event(settings: Settings) -> EventDrivenCalibration:
+    signal = settings.signal
+    path = (
+        settings.resolve(signal.calibration_path)
+        if signal.calibration_path is not None
+        else None
+    )
+    sources: tuple[str, ...] = ()
+    if signal.mode == "trained" and path is None and signal.trained_manifest is not None:
+        manifest = settings.resolve(signal.trained_manifest)
+        calibration = _inline_trained_calibration(signal, manifest)
+    elif signal.mode == "manual" and path is not None:
+        try:
+            scoring = (
+                settings.resolve(signal.manual_scoring_path)
+                if signal.manual_scoring_path is not None
+                else None
+            )
+            if scoring is not None and scoring.is_file():
+                merged = _merge(_read_mapping(scoring), _read_mapping(path))
+                calibration = EventDrivenCalibration.from_mapping(
+                    merged, sources=(str(scoring), str(path))
+                )
+            else:
+                calibration = EventDrivenCalibration.load(str(path))
+        except (OSError, ValueError) as exc:
+            raise SettingsError(
+                f"invalid event calibration for {settings.asset.symbol}: {exc}"
+            ) from exc
+    else:
+        if path is None:
+            raise SettingsError(
+                f"signal set {signal.signal_set!r} has no calibration or "
+                "trained package for an event_driven lane"
+            )
+        if not path.is_file():
+            raise SettingsError(f"signal calibration is missing: {path}")
+        try:
+            calibration = EventDrivenCalibration.load(str(path))
+        except (OSError, ValueError) as exc:
+            raise SettingsError(f"invalid event calibration {path}: {exc}") from exc
     if calibration.trained_manifest:
         manifest_path = settings.resolve(calibration.trained_manifest)
         calibration = replace(
             calibration,
             trained_manifest=str(manifest_path),
         )
+    calibration = _apply_lane_tick_sizes(calibration, settings)
     asset = settings.asset.symbol
     try:
         calibration.min_tick_size(asset)
         calibration.pip_size(asset)
     except ValueError as exc:
-        raise SettingsError(f"event calibration {path}: {exc}") from exc
+        raise SettingsError(f"event calibration for {asset}: {exc}") from exc
     return calibration
 
 
-def _resolve_cycle(settings: Settings, path: Path) -> CycleDrivenCalibration:
+def _inline_trained_calibration(
+    signal: SignalSettings, manifest: Path
+) -> EventDrivenCalibration:
+    base = EventDrivenCalibration.load()
+    mapping = base.to_mapping()
+    mapping["mode"] = "trained"
+    mapping["trained_manifest"] = str(manifest)
+    mapping["payout_floor"] = float(signal.payout_floor)
+    if signal.reentry_chain is not None:
+        mapping["reentry_chain"] = signal.reentry_chain
+    if signal.signal_cooldown_seconds is not None:
+        mapping["signal_cooldown_seconds"] = float(signal.signal_cooldown_seconds)
+    mapping.pop("sources", None)
+    try:
+        return EventDrivenCalibration.from_mapping(mapping, sources=(str(DEFAULT_CALIBRATION_PATH), str(manifest)))
+    except ValueError as exc:
+        raise SettingsError(
+            f"invalid trained signal set {signal.signal_set!r}: {exc}"
+        ) from exc
+
+
+def _apply_lane_tick_sizes(
+    calibration: EventDrivenCalibration, settings: Settings
+) -> EventDrivenCalibration:
+    asset = settings.asset
+    min_tick = asset.min_tick_size
+    pip = asset.pip_size
+    if min_tick is None and pip is None:
+        return calibration
+    min_sizes = dict(calibration.min_tick_sizes)
+    pip_sizes = dict(calibration.pip_sizes)
+    if min_tick is not None:
+        min_sizes[asset.symbol] = float(min_tick)
+    if pip is not None:
+        pip_sizes[asset.symbol] = float(pip)
+    return replace(calibration, min_tick_sizes=min_sizes, pip_sizes=pip_sizes)
+
+
+def _resolve_cycle(settings: Settings) -> CycleDrivenCalibration:
+    path = calibration_path(settings)
+    if not path.is_file():
+        raise SettingsError(f"signal calibration is missing: {path}")
     try:
         calibration = CycleDrivenCalibration.load(str(path))
     except (OSError, ValueError) as exc:
@@ -70,7 +152,12 @@ def _resolve_cycle(settings: Settings, path: Path) -> CycleDrivenCalibration:
 
 
 def calibration_path(settings: Settings) -> Path:
-    return settings.resolve(settings.signal.calibration_path)
+    signal = settings.signal
+    if signal.calibration_path is None:
+        raise SettingsError(
+            f"signal set {signal.signal_set!r} does not define a calibration file"
+        )
+    return settings.resolve(signal.calibration_path)
 
 
 def tick_size(calibration: Calibration, asset: str) -> float:

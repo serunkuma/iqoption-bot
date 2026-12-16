@@ -13,16 +13,16 @@ python -m tools <command> [args]
 Two commands. That's the whole tool.
 
 ```powershell
-# scroll the chart, press Ctrl+C, get data
-.\.venv\Scripts\python.exe -m tools history_data harvest
+# scroll the chart, press Ctrl+C, get data (account supplies bridge host/port)
+.\.venv\Scripts\python.exe -m tools history_data harvest demo
 
-# what is stored
+# what is stored (no account)
 .\.venv\Scripts\python.exe -m tools history_data status
 ```
 
 ### harvest
 
-1. Starts a listener on `ws://127.0.0.1:<bridge.port>` (default `8766`).
+1. Starts a listener on the account's bridge (`ws://127.0.0.1:<bridge_port>`; `demo` 8767, `live1` 8766; `--host`/`--port` override).
 2. You set the chart timeframe and **scroll left**.
 3. A counter shows what is arriving:
 
@@ -276,26 +276,25 @@ Re-running `harvest` merges into the existing files and cannot duplicate rows.
 
 ## trade
 
-Places Blitz orders on the demo account through the same extension bridge.
+Places Blitz orders on a named account through the same extension bridge. The account is a positional argument on every subcommand (`balance`, `positions`, `quote`, `buy`, `watch`, `inspect`).
 
 ```powershell
 # account state
-.\.venv\Scripts\python.exe -m tools trade balance
-.\.venv\Scripts\python.exe -m tools trade positions
+.\.venv\Scripts\python.exe -m tools trade balance demo
+.\.venv\Scripts\python.exe -m tools trade positions live1
+.\.venv\Scripts\python.exe -m tools trade quote demo --asset US2000_N
 
 # print the exact frame, send nothing
-.\.venv\Scripts\python.exe -m tools trade buy --asset BCHUSD_otc --direction call --dry-run
+.\.venv\Scripts\python.exe -m tools trade buy demo --asset US2000_N --direction call --dry-run
 
-# one demo order, $1, 30-second Blitz, wait for the settlement
-.\.venv\Scripts\python.exe -m tools trade buy --asset BCHUSD_otc --direction call --stake 1 --size 30 --watch
+# one order, $1, wait for settlement
+.\.venv\Scripts\python.exe -m tools trade buy demo --asset US2000_N --direction call --stake 1 --size 60 --watch
 
 # wait for settlement
-.\.venv\Scripts\python.exe -m tools trade watch --option-id <id>
+.\.venv\Scripts\python.exe -m tools trade watch demo --option-id <id>
 
-# explain a recorded log: orders, replies, settlements
-.\.venv\Scripts\python.exe -m tools trade inspect
-.\.venv\Scripts\python.exe -m tools trade inspect --names
-.\.venv\Scripts\python.exe -m tools trade inspect --payout
+# explain a recorded log
+.\.venv\Scripts\python.exe -m tools trade inspect demo
 ```
 
 | Flag | Meaning |
@@ -315,9 +314,9 @@ Places Blitz orders on the demo account through the same extension bridge.
 settlement. `--names` lists frame counts, `--grep TEXT` searches any payload,
 `--payout` prints the frames that carry a payout or quote key.
 
-Safety: demo balance only (type 4), one open position, stake cap, intent journaled and fsynced before send, no retry of a buy, stale price refused, kill switch at `data/trade/KILL`.
+Safety: pinned account balance, one open position per asset, stake cap, intent journaled and fsynced before send, no retry of a buy, stale price refused, global kill switch at `data/trade/KILL` plus optional per-account kill file. Demo accounts derive `demo_only`; live accounts use `demo=false` on their pinned balance.
 
-`history_data`, `trade`, `signal` (when it needs settings), and `runner.py paper` all use the bridge port from their settings (default `8766`; gold demo uses `8767`) — run one process at a time per port. The extension popup sets the port per Chrome profile.
+`history_data harvest <account>`, `trade <account>`, and `runner.py <account>` all use the account's bridge port (`demo` 8767, `live1` 8766) — run one process at a time per port. The extension popup requires an explicit per-profile Bridge port selection.pup sets the port per Chrome profile.
 
 See [IQ Option API](../docs/system/19_IQ_OPTION_API.md) and the [package reference](../iqoption_api/README.md).
 
@@ -356,9 +355,9 @@ Martingale is disabled in settings until explicitly enabled.
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools martingale calc --stake 1 --max-level 5
-.\.venv\Scripts\python.exe -m tools martingale set --stake 1 --settings settings.live.json --enable
-.\.venv\Scripts\python.exe -m tools martingale show --settings settings.live.json
-.\.venv\Scripts\python.exe -m tools martingale reset --asset US2000_N --settings settings.live.json
+.\.venv\Scripts\python.exe -m tools martingale set live1 --stake 1 --enable
+.\.venv\Scripts\python.exe -m tools martingale show live1
+.\.venv\Scripts\python.exe -m tools martingale reset live1 --asset US2000_N
 ```
 
 See [`tools/martingale/README.md`](martingale/README.md) for the ladder math,
@@ -368,15 +367,12 @@ See [`tools/martingale/README.md`](martingale/README.md) for the ladder math,
 
 ## signal
 
-Bars-only signal research. It reads stored candles, needs no browser and no
-artifact, and applies the same rule the runtime uses.
+Signal dataset/training/evaluation research. It reads `settings.json` (no account, no `--settings` flag); signal sets are inline in schema 5 settings.
 
 ```powershell
-# cycle rule baseline with Wilson interval, EV, and per-day sessions
-.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.85
-
-# machine-readable
-.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --json
+# event dataset and evaluation
+.\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset US2000_N
+.\.venv\Scripts\python.exe -m tools signal evaluate --package <package> --dataset <dataset> --asset US2000_N --payout 0.86
 ```
 
 | Flag | Meaning |
@@ -411,10 +407,10 @@ Render a run from its journals and reconcile it with the broker order journal.
 | `--json` | print the report as JSON |
 | `--html` | print the static HTML report |
 | `--write` | write `report.json`, `report.md`, `report.html` into the run directory |
-| `--broker-journal` | override `data/trade/orders.jsonl` |
+| `--broker-journal` | override the broker journal recorded in `run.json` (`execution.broker_journal`, per account) |
 
 The report reads `run.json`, `events.jsonl`, `signals.jsonl`, `trades.jsonl`,
-and the broker journal. It never re-simulates a trade and never invents an
+and the broker journal recorded in the run (per-account order journal). It never re-simulates a trade and never invents an
 outcome. Reconciliation issues are `missing_option_id`, `missing_confirmation`,
 `missing_settlement`, `outcome_mismatch`, and `profit_mismatch`.
 See [Logging and Reporting](../docs/system/22_LOGGING_AND_REPORTING.md).

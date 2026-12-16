@@ -49,32 +49,53 @@ class FakeSocket:
 
 def multi_lane_payload(root: Path, *, count: int = 3) -> dict:
     symbols = ["US2000_N", "XAUUSD_op", "USSPX500_N", "USOUSD_op", "DXY"][:count]
+    tick_sizes = {
+        "US2000_N": (0.01, 1.0),
+        "XAUUSD_op": (0.005, 0.1),
+        "USSPX500_N": (0.005, 0.1),
+        "USOUSD_op": (0.0005, 0.01),
+        "DXY": (0.00001, 0.001),
+    }
     return {
-        "schema_version": 4,
-        "mode": "paper",
-        "assets": [
+        "schema_version": 5,
+        "lanes": [
             {
                 "symbol": symbol,
                 "active_id": 1000 + index,
-                "signal": {
-                    "engine": "cycle_driven",
-                    "calibration_path": "config/test_event.json",
-                },
+                "min_tick_size": tick_sizes[symbol][0],
+                "pip_size": tick_sizes[symbol][1],
             }
             for index, symbol in enumerate(symbols)
         ],
-        "bridge": {"host": "127.0.0.1", "port": 8766},
+        "signal_sets": {
+            "test": {
+                "engine": "cycle_driven",
+                "mode": "rule",
+                "calibration_path": "config/test_event.json",
+            }
+        },
+        "accounts": {
+            "test": {
+                "kind": "demo",
+                "balance_id": 108121381,
+                "bridge_port": 8766,
+                "signal_set": "test",
+                "stake": 1.0,
+                "stake_mode": "fixed",
+                "max_open_trades": count,
+                "max_open_trades_per_asset": 1,
+                "journal_path": "data/trade/orders.jsonl",
+                "day_ledger_root": "data/trade/demo-ledger",
+            }
+        },
+        "bridge": {"host": "127.0.0.1"},
         "execution": {
-            "stake": 1.0,
             "payout": 0.86,
-            "max_open_trades": count,
-            "max_open_trades_per_asset": 1,
+            "min_payout": 86,
             "settlement_grace_seconds": 5.0,
             "cooldown_seconds": 0.0,
             "settlement_timeout_seconds": 180.0,
             "shutdown_settle_seconds": 180.0,
-            "min_payout": 86,
-            "demo_only": True,
             "kill_switch_path": str(root / "data" / "trade" / "KILL"),
             "payout_refresh_seconds": 0.0,
         },
@@ -106,62 +127,78 @@ class LaneSettingsTest(unittest.TestCase):
         path.write_text(json.dumps(payload), encoding="utf-8")
         return load_settings(path, repo_root=self.root)
 
-    def test_assets_list_becomes_lanes(self) -> None:
+    def test_lanes_list_and_account_resolution(self) -> None:
         settings = self._load(multi_lane_payload(self.root))
-        self.assertEqual(4, settings.schema_version)
+        self.assertEqual(5, settings.schema_version)
         self.assertEqual(("US2000_N", "XAUUSD_op", "USSPX500_N"), settings.symbols)
         self.assertEqual(3, settings.lane_count)
         self.assertEqual("US2000_N", settings.asset.symbol)
         self.assertEqual(3, settings.execution.max_open_trades)
         self.assertEqual(1, settings.execution.max_open_trades_per_asset)
+        self.assertEqual("test", settings.account_name)
 
-    def test_with_lane_view_carries_the_assets_own_signal_block(self) -> None:
+    def test_with_lane_view_carries_asset_identity_and_tick_sizes(self) -> None:
         payload = multi_lane_payload(self.root)
-        payload["assets"][1]["stake"] = 2.5
-        payload["assets"][1]["payout"] = 0.9
         settings = self._load(payload)
         view = settings.with_lane("XAUUSD_op")
         self.assertEqual("XAUUSD_op", view.asset.symbol)
-        self.assertEqual(2.5, view.execution.stake)
-        self.assertEqual(0.9, view.execution.payout)
+        self.assertEqual(0.005, view.asset.min_tick_size)
+        self.assertEqual(0.1, view.asset.pip_size)
         self.assertEqual("US2000_N", settings.asset.symbol)
-        self.assertEqual(1.0, settings.execution.stake)
+        self.assertEqual(0.01, settings.asset.min_tick_size)
 
-    def test_legacy_singular_document_is_one_lane(self) -> None:
-        settings = write_settings(self.root)
-        self.assertEqual(("BTCUSD_otc",), settings.symbols)
+    def test_old_single_account_schema_is_rejected(self) -> None:
+        payload = {
+            "schema_version": 4,
+            "mode": "paper",
+            "assets": [{"symbol": "BTCUSD_otc", "active_id": 1}],
+        }
+        with self.assertRaises(SettingsError):
+            self._load(payload)
 
     def test_rejects_duplicate_symbol_and_id(self) -> None:
         payload = multi_lane_payload(self.root)
-        payload["assets"][1]["symbol"] = "US2000_N"
+        payload["lanes"][1]["symbol"] = "US2000_N"
         settings = self._load(payload)
         with self.assertRaises(SettingsError):
             settings.validate_for_mode()
 
         payload = multi_lane_payload(self.root)
-        payload["assets"][1]["active_id"] = payload["assets"][0]["active_id"]
+        payload["lanes"][1]["active_id"] = payload["lanes"][0]["active_id"]
         settings = self._load(payload)
         with self.assertRaises(SettingsError):
             settings.validate_for_mode()
 
-    def test_rejects_asset_and_assets_together(self) -> None:
+    def test_rejects_unknown_top_level_keys(self) -> None:
         payload = multi_lane_payload(self.root)
-        payload["asset"] = {"symbol": "US2000_N", "active_id": 1}
+        payload["assets"] = [{"symbol": "US2000_N"}]
+        with self.assertRaises(SettingsError):
+            self._load(payload)
+        payload = multi_lane_payload(self.root)
+        payload["mode"] = "paper"
         with self.assertRaises(SettingsError):
             self._load(payload)
 
     def test_max_open_trades_cannot_exceed_lanes(self) -> None:
         payload = multi_lane_payload(self.root)
-        payload["execution"]["max_open_trades"] = 4
+        payload["accounts"]["test"]["max_open_trades"] = 4
         with self.assertRaises(SettingsError):
             self._load(payload)
 
-    def test_every_lane_needs_a_calibration_file(self) -> None:
+    def test_calibration_files_must_exist_at_validation(self) -> None:
         payload = multi_lane_payload(self.root)
-        payload["assets"][2]["signal"]["calibration_path"] = "config/missing.json"
+        payload["signal_sets"]["test"]["calibration_path"] = "config/missing.json"
         settings = self._load(payload)
         with self.assertRaises(SettingsError):
             settings.validate_for_mode()
+
+    def test_unknown_account_is_named_with_known_accounts(self) -> None:
+        payload = multi_lane_payload(self.root)
+        path = self.root / "settings.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        with self.assertRaises(SettingsError) as caught:
+            load_settings(path, account="nope", repo_root=self.root)
+        self.assertIn("test", str(caught.exception))
 
 
 class BridgeRoutingTest(unittest.IsolatedAsyncioTestCase):
@@ -236,7 +273,7 @@ class PortfolioTest(unittest.TestCase):
 
     def test_account_cap_refuses_a_third_asset(self) -> None:
         payload = multi_lane_payload(self.root, count=3)
-        payload["execution"]["max_open_trades"] = 1
+        payload["accounts"]["test"]["max_open_trades"] = 1
         path = self.root / "settings.json"
         path.write_text(json.dumps(payload), encoding="utf-8")
         settings = load_settings(path, repo_root=self.root)
@@ -354,7 +391,7 @@ class MultiLaneRunnerTest(unittest.IsolatedAsyncioTestCase):
         path = self.root / "settings.json"
         path.write_text(json.dumps(payload), encoding="utf-8")
         self.path = path
-        self.settings = load_settings(path, repo_root=self.root)
+        self.settings = load_settings(path, paper=True, repo_root=self.root)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -427,7 +464,7 @@ class TwoLaneExposureTest(unittest.IsolatedAsyncioTestCase):
         path.write_text(
             json.dumps(multi_lane_payload(self.root, count=2)), encoding="utf-8"
         )
-        settings = load_settings(path, repo_root=self.root)
+        settings = load_settings(path, paper=True, repo_root=self.root)
         portfolio = Portfolio(settings)
         engines = {}
         for symbol in settings.symbols:

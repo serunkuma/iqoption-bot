@@ -30,6 +30,15 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(calibration, settings.signal.calibration_path)
         json.dumps(settings.to_dict())
 
+    def test_validate_rejects_a_missing_calibration_file(self) -> None:
+        calibration = self.root / "config" / "test_event.json"
+        calibration.parent.mkdir(parents=True)
+        calibration.write_text("{}\n", encoding="utf-8")
+        settings = write_settings(self.root)
+        calibration.unlink()
+        with self.assertRaises(SettingsError):
+            settings.validate_for_mode()
+
     def test_validate_allows_a_null_active_id_but_requires_payout(self) -> None:
         calibration = self.root / "config" / "test_event.json"
         calibration.parent.mkdir(parents=True)
@@ -69,19 +78,10 @@ class SettingsTest(unittest.TestCase):
         )
         settings.validate_for_mode()
         self.assertEqual(900000001, settings.execution.live_balance_id)
-        missing = write_settings(
-            self.root, mode="live", payout=None, execution={"demo_only": False}
-        )
         with self.assertRaises(SettingsError):
-            missing.validate_for_mode()
-        still_demo = write_settings(
-            self.root,
-            mode="live",
-            payout=None,
-            execution={"demo_only": True, "live_balance_id": 900000001},
-        )
-        with self.assertRaises(SettingsError):
-            still_demo.validate_for_mode()
+            write_settings(
+                self.root, mode="live", payout=None, execution={"demo_only": False}
+            )
 
     def test_demo_mode_needs_no_paper_payout(self) -> None:
         calibration = self.root / "config" / "test_event.json"
@@ -113,15 +113,28 @@ class SettingsTest(unittest.TestCase):
         )
         json.dumps(settings.to_dict())
 
-    def test_demo_mode_requires_demo_only(self) -> None:
+    def test_demo_account_derives_demo_only_from_kind(self) -> None:
+        calibration = self.root / "config" / "test_event.json"
+        calibration.parent.mkdir(parents=True)
+        calibration.write_text("{}\n", encoding="utf-8")
+        settings = write_settings(self.root, mode="demo", payout=None)
+        settings.validate_for_mode()
+        self.assertTrue(settings.execution.demo_only)
+        self.assertEqual("demo", settings.account_kind)
+
+    def test_live_account_derives_live_kind(self) -> None:
         calibration = self.root / "config" / "test_event.json"
         calibration.parent.mkdir(parents=True)
         calibration.write_text("{}\n", encoding="utf-8")
         settings = write_settings(
-            self.root, mode="demo", payout=None, execution={"demo_only": False}
+            self.root,
+            mode="live",
+            payout=None,
+            execution={"live_balance_id": 900000001},
         )
-        with self.assertRaises(SettingsError):
-            settings.validate_for_mode()
+        settings.validate_for_mode()
+        self.assertFalse(settings.execution.demo_only)
+        self.assertEqual("live", settings.account_kind)
 
     def test_missing_settings_file_fails(self) -> None:
         with self.assertRaises(SettingsError):

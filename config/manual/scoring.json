@@ -1,0 +1,130 @@
+{
+  "mode": "manual",
+  "payout_floor": 0.86,
+  "expiry_seconds": 60,
+  "signal_valid_for_seconds": 8,
+  "min_delta_pips": 0.0,
+  "detector": {
+    "arrival_band_atr": 0.08,
+    "retrigger_band_atr": 0.25
+  },
+  "decision": {
+    "leader_z": 2.0,
+    "min_edge_hold": 0.55,
+    "min_edge_visits": 5,
+    "min_score_by_level": {
+      "1": 0.6,
+      "2": 0.65,
+      "3": 0.7
+    },
+    "min_probability_by_level": {}
+  },
+  "evidence_caps": {
+    "location": 0.5,
+    "acceptance": 0.5,
+    "turn": 0.5,
+    "drive": 0.5,
+    "coiling": 1.0,
+    "relation": 0.5,
+    "leader": 2.0,
+    "spell": 5.0,
+    "edge_visits": 8.0
+  },
+  "weights": {
+    "1": {
+      "rotation": {
+        "location": 1.0,
+        "turn": 1.0,
+        "rejection": 0.5,
+        "leader": 1.0,
+        "edge_hold": 1.0,
+        "spell": 0.5
+      },
+      "continuation": {
+        "acceptance": 1.0,
+        "drive": 1.0,
+        "rejection": 0.5,
+        "coiling": 0.5,
+        "relation": 0.5,
+        "leader": 1.0
+      }
+    },
+    "2": {
+      "rotation": {
+        "location": 0.5,
+        "turn": 1.0,
+        "rejection": 0.5,
+        "relation": 1.0,
+        "leader": 1.0,
+        "edge_hold": 0.5,
+        "spell": 0.5
+      },
+      "continuation": {
+        "location": 0.5,
+        "acceptance": 1.0,
+        "drive": 1.0,
+        "rejection": 0.5,
+        "coiling": 0.5,
+        "relation": 0.5,
+        "leader": 1.0
+      }
+    },
+    "3": {
+      "rotation": {
+        "turn": 1.0,
+        "rejection": 0.5,
+        "leader": 1.0,
+        "spell": 0.5,
+        "relation": 0.5
+      },
+      "continuation": {
+        "drive": 1.0,
+        "acceptance": 1.0,
+        "relation": 1.0,
+        "leader": 1.0,
+        "coiling": 0.5
+      }
+    },
+    "4": {
+      "rotation": {
+        "location": 0.5,
+        "turn": 1.0,
+        "rejection": 1.0,
+        "leader": 1.0,
+        "spell": 0.5,
+        "edge_hold": 0.5
+      },
+      "continuation": {
+        "drive": 1.0,
+        "acceptance": 1.0,
+        "rejection": 0.5,
+        "coiling": 0.5,
+        "relation": 0.5,
+        "leader": 1.0
+      }
+    },
+    "5": {
+      "rotation": {
+        "location": 1.0,
+        "turn": 1.0,
+        "rejection": 0.5,
+        "leader": 1.0,
+        "edge_hold": 0.5,
+        "spell": 1.0
+      },
+      "continuation": {
+        "drive": 1.0,
+        "acceptance": 1.0,
+        "coiling": 0.5,
+        "relation": 0.5,
+        "leader": 1.0
+      }
+    }
+  },
+  "calibration": {
+    "fitted": false,
+    "slope": 0.0,
+    "intercept": 0.0
+  },
+  "signal_cooldown_seconds": 60.0
+}

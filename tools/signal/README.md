@@ -4,9 +4,11 @@ Bars-only signal research over the stored candle corpus.
 
 Status: Current
 
+Tools read `settings.json` (no account, no `--settings` flag). Signal sets live inline in schema 5 `settings.json`; cycle rule/calibration files are optional, not shipped.
+
 ```powershell
-.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.85
-.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --json
+.\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset US2000_N
+.\.venv\Scripts\python.exe -m tools signal evaluate --package <package> --dataset <dataset> --asset US2000_N --payout 0.86
 ```
 
 ## What it does

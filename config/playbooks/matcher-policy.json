@@ -7,22 +7,26 @@
     {
       "id": "below_breakeven",
       "min_probability": 0.0,
-      "cap": 1.0
+      "cap": 1.0,
+      "admission": "deny"
     },
     {
       "id": "edge_low",
       "min_probability": 0.5376,
-      "cap": 1.25
+      "cap": 1.0,
+      "admission": "allow_fixed"
     },
     {
       "id": "edge_moderate",
       "min_probability": 0.58,
-      "cap": 1.5
+      "cap": 1.5,
+      "admission": "allow"
     },
     {
       "id": "edge_high",
       "min_probability": 0.62,
-      "cap": 2.0
+      "cap": 2.0,
+      "admission": "allow"
     }
   ],
   "conviction_weights": {

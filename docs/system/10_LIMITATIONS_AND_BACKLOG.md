@@ -10,15 +10,17 @@ Status: Current
 
 | Limitation | Consequence |
 |---|---|
-| Live has no loss cap | The owner chose it; the persistent day ledger (now with a `by_asset` breakdown) is the only daily record. A bad run can exhaust the account |
-| No validated IQ-trained artifact | v0 (US2000 5s) scored 53.87% on the Dec 11 holdout at the 53.76% gate - inside noise, AUC 0.53. It is a candidate for paper testing, not an edge |
-| 5s bars are structure, not ticks | The event corpus expands broker bars to ohlc4 points; it cannot show intrabar path or real tick density. Live ticks are collected separately |
+| Live has no loss cap | The owner chose it; the per-account persistent day ledger (`data/trade/{account}-ledger/`, with `by_asset`) is the only daily record. A bad run can exhaust the account |
+| `live1` runs five lanes with five concurrent fixed-$1 positions | Five simultaneous Blitz positions on one login have never been exercised; the live `positions` reply has not been captured with an open entry |
+| Four live packages lack live-tick validation | Gold, SPX, oil, and DXY v4 packages were promoted to `promotion_scope: live` by owner authorization for `live1`; their evidence is synthetic holdout only, not live-tick edge |
+| Manual signal set is not committed as an account default | `config/manual/` is wired and tested, but selecting manual is a per-account `signal_set` edit (or `settings.test.json`); manual mode is hard-gated by probability bands and requires playbook `shadow`/`enforce` |
+| No validated IQ-trained artifact | v4 packages on US2000 are synthetic-trained and paper-scope/live-scope pinned; no live-tick validated edge exists |
+| 5s bars are structure, not ticks | Training event corpora use synthetic ticks generated from stored 5s bars; they preserve bar OHLC but are not observations. Live ticks are collected separately |
 | Live tick corpus is fresh | `data/ticks` starts when a lane first runs; nothing before that can be recovered |
 | One chart per lane | The page only streams `candle-generated` for the chart that is open, so every traded asset needs its own tab and every lane idles when its chart is closed |
-| Session-bound instruments | The `-op` / `:N` family only streams during exchange hours; use an `-OTC` twin outside the session |
-| Provisional tick sizes | A new lane's tick size must be measured from its own live ticks (`data/ticks/{asset}`); the calibration is a bin floor, so a wrong value quietly distorts tick profiles |
-| Concurrent positions unobserved | Five simultaneous Blitz positions on one login has never been exercised, and the live `positions` reply has not been captured with an open entry |
-| Frame semantics partly unverified | Tick cadence and completeness are approximate |
+| Session-bound instruments | The `-op` / `:N` family only streams during exchange hours; use an `-OTC` twin outside the session (and measure its tick size) |
+| Tick sizes are lane facts | A new lane's `min_tick_size`/`pip_size` must be measured from its own live ticks; a wrong value quietly distorts tick profiles |
+| Frame semantics partly unverified | Tick cadence and completeness are approximate; payload `volume` is not verified traded volume |
 | No demonstrated edge | Every metric so far is a baseline or a wiring check |
 
 ---
@@ -33,13 +35,13 @@ Status: Current
 
 | Item | Priority | Blocked by |
 |---|---|---|
-| Accumulate live ticks long enough for a trained event package | critical | nothing (runs now write `data/ticks`) |
-| Measure the real tick quantum for any new asset | high | one paper run to populate `data/ticks/{asset}` |
-| IQ-trained artifact cleared on held-out live ticks (B4) | high | enough tick sessions, evaluation |
-| Live demo parity report across many sessions | high | this execution pass |
+| Accumulate live ticks long enough for a live-validated event package | critical | nothing (runs write `data/ticks`) |
+| Measure the real tick quantum for any new asset | high | one run to populate `data/ticks/{asset}` |
+| Live-tick evaluation for the four promoted live packages | high | live tick sessions, evaluation |
+| Select/manual-review workflow for the `manual` signal set on an account | medium | operator choice; band hard gate already active |
 | Daily loss / session caps | medium | explicit risk decision |
-| Per-asset engine and package per lane | medium | one trained package per asset |
-| Real-money path | blocked | validation gate, risk manager, explicit review |
+| Per-account manual/trained account matrix and automated selection | medium | config edits; signal sets are already per account |
+| Production verification of five simultaneous positions | medium | first five-lane demo/live session |
 
 ---
 
@@ -47,21 +49,21 @@ Status: Current
 
 | Unknown | Resolved by |
 |---|---|
-| Whether a background tab keeps streaming while unfocused | `runner.py asset-discover` with every chart open |
+| Whether a background tab keeps streaming while unfocused | `runner.py asset-discover demo` with every chart open |
 | Whether the broker rejects a duplicate `request_id` | never rely on it; routing sends to one tab |
-| Whether the broker allows several simultaneous positions on one balance | first multi-lane demo session |
-| Blitz availability and payout distribution per asset | `tools trade quote --asset <symbol>` |
-| Whether profile features carry information on OTC | B4 evaluation |
-| Rows per day at a useful threshold | B2 after collection |
+| Whether the broker allows several simultaneous positions on one balance | first multi-lane demo/live session |
+| Blitz availability and payout distribution per asset | `tools trade quote demo --asset <symbol>` |
+| Whether profile features carry information on OTC | evaluation |
+| Whether manual probability bands generalize after live-tick calibration | manual-run/journal review |
 
 ---
 
 ## Deliberate Non-Goals
 
-- Martingale or loss recovery.
+- Hidden loss-doubling; martingale is explicit, opt-in per account, 86% floor, bounded depth, with reset/halt policy.
 - Training in this repository via the donor's trainer.
 - Higher-timeframe strategies.
-- Portfolio-level risk sizing (exposure is capped, not sized).
+- Portfolio-level risk sizing beyond explicit account exposure caps and optional dynamic stake caps.
 
 ---
 
@@ -76,8 +78,9 @@ Fix data integrity before signal quality, and signal quality before execution sp
 - [Active Build Plan](../planning/active-build-plan.md)
 - [Testing Strategy](05_TESTING.md)
 - [Model Validation](09_MODEL_VALIDATION.md)
+- [Configuration](03_CONFIGURATION.md)
 - [Broker History](../data/10_BROKER_HISTORY.md)
 
 ---
 
-*Last updated: 2026-12-12*
+*Last updated: 2026-12-16*

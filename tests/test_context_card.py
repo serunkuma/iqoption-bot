@@ -21,7 +21,7 @@ from engines.signal.event_driven.context_card import (
     collect_source_ticks,
     render_context_card_markdown,
 )
-from engines.signal.event_driven.decision import WeightedDecisionEngine
+from engines.signal.event_driven.decision import CalibrationCurve, WeightedDecisionEngine
 from engines.signal.event_driven.ledger import CandidateLedger
 from engines.signal.event_driven.trigger import TriggerEngine
 from tests.event_helpers import (
@@ -329,7 +329,7 @@ class ContextCardTriggerAndLedgerTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        self.calibration = EventDrivenCalibration.load("config/event_driven.manual.json")
+        self.calibration = EventDrivenCalibration.load("config/manual/scoring.json")
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -372,6 +372,7 @@ class ContextCardTriggerAndLedgerTest(unittest.TestCase):
         calibration = replace(
             self.calibration,
             context_card_gate=ManualContextGate(enabled=False),
+            calibration=CalibrationCurve(fitted=True, slope=10.0, intercept=-2.0),
         )
         trigger = TriggerEngine(settings=None, calibration=calibration)
         state = self._state()

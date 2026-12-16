@@ -6,7 +6,9 @@ settles it from the broker's ``position-changed`` event. It never retries a
 orders while a position is open or adopted.
 
 Paper settles locally; demo and live use this engine. Live is pinned to
-``execution.live_balance_id`` and requires ``--i-understand-live``.
+the account's pinned ``balance_id`` from ``settings.json`` schema 5; ``runner.py
+<account>`` trades normally and ``--paper``/``--signal-only`` are the local
+modifiers.
 
 The tick loop keeps running: settlement arrives on a background task and is
 handed back through ``on_tick`` so the runner stays tick-driven.

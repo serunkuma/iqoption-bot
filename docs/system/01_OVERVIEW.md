@@ -22,7 +22,7 @@ IQ Option Traderoom
   -> run journals, telemetry, report, run store
 ```
 
-Three execution modes. `paper` settles locally; `demo` places and settles Blitz demo orders; `live` places real orders on one pinned account behind `--i-understand-live`.
+Account-based execution. Schema 5 `settings.json` declares five lanes, named signal sets, and accounts (`demo`, `live1`); `runner.py <account>` trades normally (`demo` demo orders or `live` real orders on the pinned balance). `--paper` settles locally with the account risk; `--signal-only` journals signals/risk without orders; `--test` selects the local gitignored `settings.test.json` sandbox.
 
 ---
 

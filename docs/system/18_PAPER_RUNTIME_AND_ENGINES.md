@@ -2,7 +2,7 @@
 
 Status: Current
 
-> **ON HOLD (2026-12-12) for signal promotion.** The lane is implemented and runnable; no IQ-trained artifact exists, so this is not the active research workstream. The cycle engine's rule mode runs without an artifact. `mode: demo` now places and settles Blitz orders on the demo account; `mode: paper` stays local.
+> Current architecture notes for the account-based lane. No IQ-trained artifact has live-tick edge validation; signal-only/paper/demo/live accounts exist and the event engine is the active lane family.ithout an artifact. `mode: demo` now places and settles Blitz orders on the demo account; `mode: paper` stays local.
 
 > The runnable lane end to end: ticks in, one signal engine, at most one trade, journals and a report out. Paper settles locally; demo settles from the broker.
 
@@ -10,12 +10,13 @@ Status: Current
 
 ## Overview
 
-`runner.py paper` subscribes to ticks for every configured lane, runs each lane's
-signal engine, and executes at most one trade per asset. `settings.mode` selects the
-execution adapter: `paper` (local settlement), `demo` (Blitz demo orders through the
-bridge), or `live` (real orders on the pinned balance). The Data Engine and the
-signal engines are ordinary IQ-owned code under `engines/`; IQ supplies ingestion,
-execution, storage, and telemetry.
+`runner.py <account>` subscribes to ticks for every configured lane, runs the
+account's signal set, and executes at most one trade per asset. The account kind
+selects the normal adapter (`demo` demo Blitz orders; `live` real orders on the
+pinned balance). `--paper` selects local settlement with the account risk;
+`--signal-only` journals signals/risk with no orders. The Data Engine and the
+signal engines are ordinary IQ-owned code under `engines/`; IQ supplies
+ingestion, execution, storage, and telemetry.
 
 ---
 
@@ -34,11 +35,11 @@ engines/
   risk/                         fixed stake
   storage/                      run store, journals, candidate ledger wiring
   telemetry/                    heartbeat, event journal, run log
-runner.py                       paper | check | asset-discover | replay
-settings.json                   assets, bridge, execution, storage
-config/event_driven.us2000.trained.json   US 2000 lane (v4 trained package)
-config/event_driven.xauusd.trained.json   gold XAUUSD_op lane (v4 trained package)
-config/event_driven.manual.json           manual lane overlay for the other three
+runner.py                       <account> | check | asset-discover | replay
+settings.json                   lanes, signal_sets, accounts, execution, playbook, storage
+settings.test.json              local gitignored sandbox (--test)
+config/manual/                  profiles, scoring, gate/cooldown overlays
+config/playbooks/               frozen v1 bundle + matcher policy (4 bands)
 ```
 
 No runtime import of the donor's `core` or `engines` packages. See [Donor Absorption Record](../reference/DONOR_ABSORPTION.md).
@@ -83,21 +84,12 @@ resolves its calibration:
 - `event_driven` → `EventDrivenCalibration`
 - `cycle_driven` → `CycleDrivenCalibration`
 
-Rule and manual modes need **no artifact**. Trained modes resolve a package and
-validate it before the lane starts; a missing or mismatched package fails
-closed. The active configuration is:
-
-```json
-{
-  "engine": "event_driven",
-  "calibration_path": "config/event_driven.us2000.trained.json"
-}
-```
-
-The event lane is trained-only for US 2000: the overlay names a pinned manifest
-(`data/models/US2000_N/v0.json`, scope `paper`) and the lane refuses to start
-without it. The cycle rule lane is kept as a bars-only reference and is not the
-active engine. See [Signal Engines](21_SIGNAL_ENGINES.md).
+Rule and manual sets need **no artifact**. Trained sets resolve inline package
+manifests per lane and fail closed on a missing/mismatched package or scope.
+The committed trained sets are `trained_v4` (paper-scope packages per lane) and
+`trained_v4_live` (live-scope packages per lane); `manual` points at
+`config/manual/profiles.json`. See [Configuration](03_CONFIGURATION.md) and
+[Signal Engines](21_SIGNAL_ENGINES.md).
 
 ---
 
@@ -131,9 +123,10 @@ Warmup is **live only**. Historical replay is a validation tool, never a product
 
 ## Execution and Settlement
 
-`settings.mode` selects the adapter. Both share the one-open-trade rule and use a
-fixed stake by default; `execution.martingale.enabled` switches each asset lane to
-its configured payout-aware recovery ladder (see [Configuration](03_CONFIGURATION.md)).
+The account kind and runtime modifiers select the adapter (`demo`/`live` normal,
+`--paper` local, `--signal-only` no orders). All share the one-open-trade rule
+and fixed stake by default; `accounts.<name>.martingale.enabled` optionally
+switches that account to its payout-aware ladder (see [Configuration](03_CONFIGURATION.md)).
 
 ### Paper
 
@@ -192,21 +185,20 @@ Run-scoped tick journals are **not** a training dataset; see the [Dataset Store]
 
 Required:
 
-- `assets[]` — one entry per asset: `symbol` (identity), optional `active_id`
-  (discover and pin it), and an optional per-lane `signal`.
-- `signal.engine` and `signal.calibration_path` — the lane default; a lane may
-  override both.
-- `execution.stake` and optional `execution.martingale` (disabled by default),
-  `execution.max_open_trades` (account cap),
-  `execution.max_open_trades_per_asset`, and either `execution.payout` (paper) or
-  `execution.min_payout` (demo/live).
-- `execution.demo_only = true` and the kill-switch path for demo.
-- bridge host/port and storage roots.
-- `telemetry.heartbeat_seconds`.
-- `reporting.enabled` and the Markdown/HTML switches.
+- `lanes[]` — one entry per traded asset: `symbol` (identity), optional
+  `active_id`, `min_tick_size`, `pip_size`, and optional `schedule`.
+- `signal_sets.<name>` — engine/mode plus package manifests (trained), profile
+  pointer (manual), or calibration file (rule); set-level cooldown/re-entry chain.
+- `accounts.<name>` — kind, pinned `balance_id`, `bridge_port`, `signal_set`,
+  stake/stake_mode, max-open caps, per-account journal/day-ledger, optional kill
+  path and martingale/dynamic blocks.
+- `execution` — shared payout/min-payout floor, timings, global kill switch.
+- `playbook` — global matcher mode/bundle/policy including the four bands.
+- `bridge.host`, storage roots, telemetry, reporting.
 
-The primary lane (first entry) is what `tools trade`, `tools signal`, and
-`runner.py replay` operate on outside a run.
+The primary lane (first lane) and the selected account's signal set are what
+`runner.py replay` uses; tools take the account positionally where account
+state is needed.
 
 See [Configuration](03_CONFIGURATION.md).
 
@@ -215,22 +207,22 @@ See [Configuration](03_CONFIGURATION.md).
 ## Commands
 
 ```powershell
-# Validate settings, calibration, and package
-.\.venv\Scripts\python.exe runner.py check
+# Validate an account (lanes, signal set, packages, bands, executor)
+.\.venv\Scripts\python.exe runner.py check demo
+.\.venv\Scripts\python.exe runner.py check live1 --test
 
-# Discover the active_id; do not run alongside `paper` (one bridge)
-.\.venv\Scripts\python.exe runner.py asset-discover
+# Discover active_ids on the account bridge; do not run alongside the account
+.\.venv\Scripts\python.exe runner.py asset-discover demo
 
-# Deterministic fixture replay (no browser)
-.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
+# Deterministic fixture replay (no browser, always paper)
+.\.venv\Scripts\python.exe runner.py replay demo --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
 
-# Live lane; settings.mode selects paper or demo
-.\.venv\Scripts\python.exe runner.py paper
+# Run an account: normal trading, local paper, or signal-only
+.\.venv\Scripts\python.exe runner.py demo
+.\.venv\Scripts\python.exe runner.py demo --paper
+.\.venv\Scripts\python.exe runner.py live1 --signal-only
 
-# Bars-only cycle rule report (no browser, no artifact)
-.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.86
-
-# Render or regenerate a run report
+# Render or regenerate a run report (reads the recorded broker journal)
 .\.venv\Scripts\python.exe -m tools report --run latest
 .\.venv\Scripts\python.exe -m tools report --run latest --write
 ```
@@ -241,9 +233,8 @@ See [Configuration](03_CONFIGURATION.md).
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest tests.test_settings tests.test_ticks tests.test_tick_normalization tests.test_feed tests.test_assets tests.test_event_runtime tests.test_cycle_driven tests.test_cycle_dataset tests.test_signal_lane tests.test_signal_runtime_cycle tests.test_paper_execution tests.test_execution_blitz tests.test_full_flow tests.test_runner_demo tests.test_report tests.test_storage -v
-.\.venv\Scripts\python.exe runner.py check
-.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
-.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.86
+.\.venv\Scripts\python.exe runner.py check demo
+.\.venv\Scripts\python.exe runner.py replay demo --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
 .\.venv\Scripts\python.exe tools\check_docs.py
 ```
 

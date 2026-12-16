@@ -107,7 +107,7 @@ async for tick in subscription:
 | Close | `close()` ends the iterator; `stop()` on the feed closes every subscription |
 | Counters | `received`, `dropped`, `queued` per subscription; `received`, `stale`, `malformed`, `delivered`, `dropped` on the feed |
 
-Many subscriptions may run at once. The paper lane uses one; `runner.py asset-discover` uses the wildcard subscription (`subscribe_all()`) to report every `active_id` the page is pushing.
+Many subscriptions may run at once. The account lanes each use their own asset subscription; `runner.py asset-discover <account>` uses the wildcard subscription (`subscribe_all()`) to report every `active_id` the page is pushing.
 
 ---
 
@@ -167,7 +167,7 @@ The bridge and the subscription do not persist. They validate, stamp, buffer, an
 
 Persistence belongs to the consumer:
 
-- `runner.py paper` journals ticks, signals, and trades per run under `data/runs/{run_id}/`.
+- `runner.py <account>` journals ticks, signals, and trades per run under `data/runs/{run_id}/`; `--paper` and `--signal-only` select local/no-order execution.
 - `tools history_data harvest` writes broker candles under `data/history/assets/{asset}/`.
 
 The payload `at` value is retained inside `TickEvent.payload` and never becomes a timestamp column. Run-journal schemas are documented in [Paper Runtime and Engines](../system/18_PAPER_RUNTIME_AND_ENGINES.md).

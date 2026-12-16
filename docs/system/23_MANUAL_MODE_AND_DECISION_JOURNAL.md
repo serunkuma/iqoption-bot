@@ -14,23 +14,43 @@ Three orthogonal controls compose cleanly:
 
 | Control | Values | Meaning |
 |---|---|---|
-| Engine mode | `manual`, `trained` | Which signal/scoring source proposes candidates |
-| Execution policy | `signal_only`, `paper`, `demo`, `live` | Whether orders are suppressed or sent through existing gates |
+| Account / command | `runner.py <account> ...` | The account selects lanes, signal set, risk, port, and records |
+| Account signal set | `manual`, `trained` | Whether the account's signal set uses the manual rubric or a trained package |
+| Runtime modifier | none, `--paper`, `--signal-only` | Normal orders; local paper settlement with the account's risk; journal-only with no orders (mutually exclusive) |
 | Manual workflow | `shadow`, `replay`, `auto` | How manual decisions are captured or produced |
 
-`execution.signal_only: true` (or `runner.py paper --signal-only`) is an
-execution suppression policy, not a separate engine. It runs the normal signal
-engine, playbook matcher, candidate competition, and risk engine, journals the
-signal and hypothetical `risk_decision`, and sends **no** paper/demo/live order.
-It works for both manual and trained engine modes.
+Manual mode is selected per account by setting `accounts.<name>.signal_set` to
+`"manual"` (in `settings.json` or the local untracked `settings.test.json`).
+The committed accounts use `trained_v4` / `trained_v4_live`; the manual set is
+defined in `config/manual/` and wired for both manual and trained coexistence.
 
-The paper `settings.json` keeps `signal_only: false`; the flag/field is the
-safe override for first manual runs, matcher-policy experiments, v5 package
-testing, and label collection. `settings.manual.json` is the ready-to-run
-manual paper configuration (all lanes pointed at the manual profile
-calibration, `signal_only: true`, playbook `v1` in shadow mode, `balanced`
-profile active). Signal-only execution tracks hypothetical 60s settlements so
-fixed/martingale/dynamic risk sequences advance without sending orders.
+`runner.py <account> --signal-only` is an execution suppression parameter, not
+a separate engine or account mode. It runs the account's signal engine,
+playbook matcher, candidate competition, and risk engine, journals the signal
+and hypothetical `risk_decision`, and sends **no** paper/demo/live order. It
+keeps the account kind (`demo`/`live`) and risk; signal-only execution tracks
+hypothetical 60s settlements so fixed/martingale/dynamic risk sequences advance
+without orders. `--test` selects the local gitignored full-copy
+`settings.test.json` sandbox on runner commands.
+
+Probability-band admission (manual mode) is a hard gate from
+`config/playbooks/matcher-policy.json`:
+
+| Band | Min probability | Admission | Dynamic cap |
+|---|---:|---|---:|
+| `below_breakeven` | 0.0 | deny | 1.0 |
+| `edge_low` | 0.5376 (breakeven at 0.86) | allow_fixed | 1.0 |
+| `edge_moderate` | 0.58 | allow | 1.5 |
+| `edge_high` | 0.62 | allow | 2.0 |
+
+Manual admission requires the candidate probability to clear `edge_low`:
+below breakeven or unknown probability denies. Manual probability is the fitted
+manual calibration curve when fitted, otherwise the matcher's
+`probability_estimate`; therefore a manual account needs `playbook.enabled`
+with `shadow` or `enforce` (`off` or no matching probability denies every
+manual candidate). Trained mode keeps its package filter threshold as the
+primary gate; the band is still journaled as `probability_band` and caps
+dynamic stake.
 
 Coexistence contracts:
 
@@ -41,14 +61,16 @@ Coexistence contracts:
 - **Manual/trained engine parity:** manual and trained paths share cooldown
   (`signal_cooldown_seconds` keyed by event/trigger), open-trade occupancy,
   context-card gate, and re-entry-chain gates. Manual mode additionally applies
-  the preloaded profile registry; trained mode keeps its package scoring.
+  the preloaded profile registry, the score floors, and the probability-band
+  admission gate; trained mode keeps its package scoring.
 - **Candidate family compatibility:** existing v4 trained packages keep their
   legacy six-family universe (no event-2 continuation) unless their metadata
   explicitly declares `event2_continuation: true`. Manual profiles, the
   playbook scanner, and newly trained ten-family packages use all ten families.
   Manual default weights now include event-2 continuation.
 - **Journal linkage:** runtime decision rows and labels carry the ledger
-  `candidate_id`; replay writes through the same `DecisionJournal` schema under
+  `candidate_id`; journal rows carry `probability_band` (not the old 5-point
+  bucket). Replay writes through the same `DecisionJournal` schema under
   `data/decisions/replay/{run_id}` and analytics merge replay and auto rows.
 - **Validation/backtest realism:** playbook validation and matcher evaluation
   collapse same-timestamp duplicates, skip opposite-direction conflicts, and
@@ -63,7 +85,7 @@ Coexistence contracts:
 - Candidates and cards are evaluated by the configured manual/trained engine.
 - The decision journal records `take` / `skip` / `watch`, primary reason codes,
   scores, playbook/model opinions, and optional operator notes.
-- No orders are placed. Use `execution.signal_only: true` to log signals
+- No orders are placed. Use `runner.py <account> --signal-only` to log signals
   without execution.
 
 ### Replay
@@ -81,12 +103,16 @@ Coexistence contracts:
 
 Manual mode can be automated without mutating files during a run:
 
-- `config/manual_profiles.json` lists preloaded manual calibration overlays
-  (`balanced`, `trend_continuation`, `range_rotation`).
-- Every profile is loaded, validated, and hashed at startup.
-- `manual.active_profile` fixes one profile for the run; `manual.auto_route`
-  selects deterministically from causal structure features with optional
-  hysteresis.
+- `config/manual/profiles.json` lists preloaded manual calibration overlays
+  (`balanced`, `trend_continuation`, `range_rotation`), points at the shared
+  `config/manual/scoring.json`, and sets `auto_route: true` with
+  `hysteresis_seconds: 300`.
+- Every profile is loaded (shared scoring merged with the profile overlay),
+  validated, and hashed at startup.
+- A manual signal set may fix `active_profile` or let `auto_route` select
+  deterministically from causal structure features with hysteresis (1h
+  break -> `trend_continuation`, ready/no-break -> `range_rotation`, default
+  `balanced`).
 - Selection/profile changes are journaled in `event_funnel` and every decision
   row records `profile_id`, `calibration_sha256`, `registry_sha256`, and
   `selection_reason`.
@@ -99,8 +125,7 @@ Manual mode can be automated without mutating files during a run:
 
 All candidates that pass their gates compete in the same tick/decision window:
 
-1. Rank by playbook/scorecard total when available; otherwise by calibrated
-   probability scaled to the 17-point rubric.
+1. Rank by playbook/scorecard total when available (only in `enforce`); otherwise by calibrated probability scaled to the 17-point rubric. In `shadow`/`off` playbook modes ranking stays legacy probability/score.
 2. A clear winner requires the top candidate to lead by at least the
    `SIGNAL_CONFLICT_MIN_GAP` (currently 2 rubric points) over every other
    admitted candidate.
@@ -111,9 +136,9 @@ All candidates that pass their gates compete in the same tick/decision window:
    records the gate, and candidate decisions are journaled as `skip` with
    `clear_winner: false`.
 
-There is no separate tournament mode or approval queue. Semi-auto is the
-donor-style **signal-only** mode; signal conflicts are the merged competition
-outcome.
+There is no separate tournament mode or approval queue. **Signal-only** is an
+execution parameter (`--signal-only`); signal conflicts are the merged
+competition outcome.
 
 ---
 
@@ -122,10 +147,13 @@ outcome.
 `engines/storage/decisions.py` owns the append-only journal:
 
 ```text
-data/decisions/{mode}/{run_id}/journal.json
-data/decisions/{mode}/{run_id}/decisions.jsonl
-data/decisions/{mode}/{run_id}/labels.jsonl
+data/decisions/{source}/{run_id}/journal.json
+data/decisions/{source}/{run_id}/decisions.jsonl
+data/decisions/{source}/{run_id}/labels.jsonl
 ```
+
+`source` is the run's mode (`paper`, `demo`, or `live`); replay decisions use
+`source=replay` under `data/decisions/replay/{run_id}`.
 
 Each decision row schema `1.0.0` includes:
 
@@ -135,7 +163,8 @@ Each decision row schema `1.0.0` includes:
 - `action` (`take`/`skip`/`watch`), `primary_reason`, `reason_codes`
 - scores (playbook axis scores/total/max/min, rank score/source, raw manual
   score/probability)
-- manual probability bucket and probability
+- `probability_band` (one of the four canonical band ids or `unknown`) and the
+  probability used to classify it
 - playbook, model opinion, active profile, and policy hashes
 - `decision_source`, operator note, process compliance, candidate rank,
   `clear_winner`, `signal_conflict`
@@ -162,7 +191,7 @@ Canonical codes live in `engines/events/reason_codes.py`:
 `no_clear_signal`, `signal_selected`, `not_selected`, `open_trade`, `cooldown`,
 `signal_expired`, `execution_suppressed_signal_only`, `approval_missing`,
 `approval_rejected`, `manual_take`, `manual_skip`, `manual_watch`,
-`matcher_error`, `unscored`.
+`matcher_error`, `below_breakeven`, `probability_unknown`, `unscored`.
 
 ---
 
@@ -189,8 +218,13 @@ Canonical codes live in `engines/events/reason_codes.py`:
 # learning dataset export
 .\.venv\Scripts\python.exe -m tools manual dataset --run latest --output data\event_datasets\manual\latest.jsonl
 
-# signal-only live/paper lane
-.\.venv\Scripts\python.exe runner.py paper --signal-only
+# signal-only account lane (keeps account risk; no orders)
+.\.venv\Scripts\python.exe runner.py demo --signal-only
+.\.venv\Scripts\python.exe runner.py live1 --signal-only
+
+# local experiment sandbox (select manual per account in settings.test.json)
+.\.venv\Scripts\python.exe runner.py check demo --test
+.\.venv\Scripts\python.exe runner.py demo --test --signal-only
 ```
 
 `tools eval_trade` now renders the playbook decision, risk decision, manual
@@ -203,6 +237,10 @@ need no separate reconstruction path.
 
 - Signal-only never sends orders and does not require broker balance checks;
   its hypothetical settlements update the risk sequence for journaling only.
+- Manual admission is gated by the four probability bands: below breakeven or
+  unknown probability denies; `edge_low` is fixed stake only; dynamic stake
+  amplification is only available at `edge_moderate`/`edge_high`. Do not lower
+  the band floors until trades appear.
 - Paper/demo/live execution still goes through guard, payout floor, kill switch,
   balance, exposure, and risk caps. Dynamic stake is validated to require an
   enabled playbook and never exceeds available balance when balance is supplied.

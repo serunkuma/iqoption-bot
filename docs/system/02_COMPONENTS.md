@@ -59,7 +59,7 @@ History and demo order placement are implemented. Real-money placement is not.
 `on_signal`, and `close`. `PaperExecutionEngine` settles from local ticks;
 `BlitzExecutionEngine` places one order through `IQClient`, confirms from the
 `option` frame, and settles from the broker's `position-changed`. Both write the
-same `TradeRecord` row and are selected by `settings.mode`.
+same `TradeRecord` row and are selected by the account kind and runtime modifier (`--paper`, `--signal-only`, normal).
 
 ---
 

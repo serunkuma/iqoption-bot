@@ -10,13 +10,14 @@ Status: Current
 
 This repository trades **IQ Option**, not Pocket Option. The previous root `runner.py` and the singular `engine/` package have been intentionally removed from the working tree. Do not restore them or rely on their old commands, `config/default.toml`, `core16-v2`, or `amt-v4`.
 
-The current runnable path is **paper or demo**, selected by `settings.mode`:
+The current runnable path is **account-based paper/demo/live**:
 
 - Ticks arrive from IQ Option through the Chrome extension and `iqoption_api/ticks.py`, which turns the bridge's frame stream into per-asset subscriptions.
-- `runner.py paper` consumes a subscription, runs the selected signal engine in `engines/`, and either settles locally (`paper`) or places and settles a Blitz order on the demo account (`demo`).
-- `runner.py` exposes `paper`, `check`, `asset-discover`, and `replay`.
+- `runner.py <account>` consumes subscriptions, runs the signal set selected by that account, and trades according to the runtime flag: normal (`demo`/`live` Blitz orders), `--paper` (local settlement using the account risk), or `--signal-only` (journal signals/risk, no orders).
+- `runner.py` exposes `<account>` (run), `check <account>`, `asset-discover <account>`, and `replay <account>`; tools take the account as a positional argument where broker/account state is needed.
+- `settings.json` schema 5 holds global lanes, named `signal_sets`, and named `accounts` (`demo`, `live1`). `settings.test.json` is a local gitignored full-copy sandbox selected with `--test` on runner commands.
 
-The active build target is the **US 2000 event lane**: 5s bars for training, ticks for live, a trained package, and a real-money path pinned to one account.
+The active build target is the **US 2000 event lane**: 5s bars for training, ticks for live, a trained package, and an account-based real-money path pinned to one account.
 
 ### IQ Option Bot is not Pocket Auto v3
 
@@ -64,7 +65,7 @@ Four layers, in order:
 3. **Signal Engine** — `engines/signal/` evaluates the snapshot and proposes candidate events. Concept borrowed from the donor project.
 4. **Execution Engine** — `iqoption_api/` places Blitz orders through the extension bridge, one per lane; `engines/execution/` selects paper, demo, or live settlement and holds the shared portfolio guard.
 
-A run is a set of **lanes**, one per asset in `settings.assets`. Each lane owns a tick
+A run is a set of **lanes**, one per asset in `settings.lanes`. Each lane owns a tick
 subscription, a signal runtime, an observation grid, and an execution engine; the
 account is shared. A command — an order, an account request — is sent to exactly one
 tab: the one whose chart streams that `active_id`.
@@ -79,16 +80,21 @@ Trading is **Blitz only**: a rolling contract that expires `created + expiration
 
 ```text
 iqoption-bot/
-├── runner.py                       # paper | check | asset-discover | replay
-├── settings.py                     # Typed settings loader: lanes, execution, storage
-├── settings.json                   # assets (one lane each), bridge, execution, storage, telemetry
+├── runner.py                       # <account> | check | asset-discover | replay
+├── settings.py                     # Typed schema 5 loader: lanes, signal_sets, accounts
+├── settings.json                   # lanes, signal sets, accounts (demo, live1), execution, playbook, storage
+├── settings.test.json              # local gitignored full-copy sandbox selected by --test
 ├── asset_names.json                # Generated asset registry: active_id -> name + metadata
 ├── config/
-│   ├── cycle_driven.bch.rule.json        # Cycle rule lane (kept as dead code)
-│   ├── event_driven.us2000.trained.json  # US 2000 lane (v4 trained package)
-│   ├── event_driven.us2000.live.json     # US 2000 live calibration (v4-live)
-│   ├── event_driven.xauusd.trained.json  # Gold XAUUSD_op lane (v4 trained package)
-│   └── event_driven.manual.json          # Manual lane overlay: tick sizes for USSPX500_N, USOUSD_op, DXY
+│   ├── manual/
+│   │   ├── profiles.json           # manual registry + router + auto_route/hysteresis
+│   │   ├── scoring.json            # shared manual weights, caps, score floors
+│   │   ├── balanced.json           # profile gate/cooldown overlay
+│   │   ├── trend_continuation.json
+│   │   └── range_rotation.json
+│   └── playbooks/
+│       ├── v1/                     # frozen playbook bundle (never overwritten)
+│       └── matcher-policy.json     # 4 probability bands + admission + matcher policy
 ├── iqoption_api/                   # Bridge, tick subscriptions, protocol shapes, Blitz orders
 │   ├── transport.py                # ws 8766 bridge, per-tab client ids, command routing
 │   ├── ticks.py                    # per-asset tick subscriptions over that one stream
@@ -110,10 +116,10 @@ iqoption-bot/
 ├── tools/                          # CLI hub: python -m tools <command>
 │   ├── __main__.py
 │   ├── eval_trade/                 # Trade/candidate reconstruction (read-only offline)
-│   ├── history_data/               # Data acquisition: harvest | status
-│   ├── martingale/                 # Ladder calc | set | show | reset (86% payout floor)
-│   ├── signal/                     # report | dataset | train | evaluate | inspect
-│   ├── trade/                      # Demo Blitz orders: balance | positions | buy | watch | inspect
+│   ├── history_data/               # Data acquisition: harvest <account> | status
+│   ├── martingale/                 # Ladder calc | set <account> | show <account> | reset <account>
+│   ├── signal/                     # report | dataset | train | evaluate | inspect (no account)
+│   ├── trade/                      # Blitz orders: <account> balance | positions | quote | buy | watch | inspect
 │   ├── check_docs.py
 │   ├── install_hooks.py
 │   └── discover_asset.py
@@ -135,6 +141,7 @@ iqoption-bot/
 
 - Windows with PowerShell, Python 3.11 or newer, Chrome or a Chromium-based browser.
 - An IQ Option account with access to the Traderoom.
+- The Chrome extension from `chrome-extension/` loaded unpacked, with the bridge port set per Chrome profile.
 
 ```powershell
 py -m venv .venv
@@ -145,151 +152,106 @@ py -m pip install -r requirements.txt
 
 `install_hooks.py` points `core.hooksPath` at `.githooks/` so the documentation checker runs before each commit. Check with `--status`; remove with `git config --local --unset core.hooksPath`.
 
-### Data collection (active)
+### Accounts and environments
+
+`settings.json` declares two accounts: `demo` (demo account, bridge port `8767`) and `live1` (real account, bridge port `8766`). Both use the same five lanes and fixed $1 stake with `max_open_trades=5` (one position per asset). `live1` uses `trained_v4_live` (live-scope manifests for US2000, gold, SPX, oil, DXY); `demo` uses `trained_v4` (paper-scope manifests). The manual signal set (`signal_sets.manual`) is selectable per account by setting `accounts.<name>.signal_set` to `manual` (or editing the local `settings.test.json`).
+
+```powershell
+# Normal trading for an account (runner sends Blitz orders; no confirmation flag)
+.\.venv\Scripts\python.exe runner.py demo
+.\.venv\Scripts\python.exe runner.py live1
+
+# Runtime modifiers: local paper settlement, or signal-only journaling
+.\.venv\Scripts\python.exe runner.py demo --paper
+.\.venv\Scripts\python.exe runner.py live1 --paper
+.\.venv\Scripts\python.exe runner.py demo --signal-only
+.\.venv\Scripts\python.exe runner.py live1 --signal-only
+
+# Local untracked sandbox copy (settings.test.json) for experiments
+.\.venv\Scripts\python.exe runner.py demo --test
+.\.venv\Scripts\python.exe runner.py check live1 --test
+
+# Bare runner lists known accounts and exits non-zero
+.\.venv\Scripts\python.exe runner.py
+```
+
+`--paper` and `--signal-only` are mutually exclusive parameters on the account command. There is no `--settings` flag and no live confirmation flag. `--test` is accepted only by runner commands and selects the local gitignored `settings.test.json` full copy (same accounts/records; edit it for experimental risk or signal sets). Tools read `settings.json`.
+
+### Data collection
 
 History is collected on demand: open the chart, scroll, run one command, press Ctrl+C.
 
 ```powershell
-# scroll the chart; Ctrl+C parses and stores everything
-.\.venv\Scripts\python.exe -m tools history_data harvest
+# harvest on an account's bridge port; Ctrl+C parses and stores everything
+.\.venv\Scripts\python.exe -m tools history_data harvest demo
 
-# what is stored
+# what is stored (no account needed)
 .\.venv\Scripts\python.exe -m tools history_data status
 ```
 
 Output lands in `data/history/assets/{asset}/` as `candles-{size}s.csv` (`broker_seed`) and `derived-ticks.csv` (`candle_derived`).
 
-The history tool, the trade tool, and a runner all bind the bridge port from their settings (default `8766`), so run one process at a time per port. One bridge port belongs to one account/Chrome profile; `settings.demo.json` uses `8767` so the gold demo lane can run alongside the live `8766` runner.
+The history tool, trade tool, and runner all bind the account's bridge port from `settings.json` (`demo` 8767, `live1` 8766), so run one process at a time per port. One bridge port belongs to one account/Chrome profile.
 
-### Trading (demo only)
-
-Orders go through the same extension bridge as the data tool:
+### Trading and inspection tools
 
 ```powershell
-# what the account looks like
-.\.venv\Scripts\python.exe -m tools trade balance
-.\.venv\Scripts\python.exe -m tools trade positions
+# Account balances, positions, quote (positional account)
+.\.venv\Scripts\python.exe -m tools trade balance live1
+.\.venv\Scripts\python.exe -m tools trade positions live1
+.\.venv\Scripts\python.exe -m tools trade quote live1 --asset US2000_N
 
 # print the exact frame, send nothing
-.\.venv\Scripts\python.exe -m tools trade buy --asset BCHUSD_otc --direction call --dry-run
+.\.venv\Scripts\python.exe -m tools trade buy demo --asset US2000_N --direction call --dry-run
 
-# one demo order at $1, 30-second Blitz, wait for the settlement
-.\.venv\Scripts\python.exe -m tools trade buy --asset BCHUSD_otc --direction call --stake 1 --size 30 --watch
+# one order and wait for settlement
+.\.venv\Scripts\python.exe -m tools trade buy demo --asset US2000_N --direction call --stake 1 --size 60 --watch
 
 # settle an order placed earlier
-.\.venv\Scripts\python.exe -m tools trade watch --option-id <id>
+.\.venv\Scripts\python.exe -m tools trade watch demo --option-id <id>
 
-# explain a recorded log: orders, replies, settlements
-.\.venv\Scripts\python.exe -m tools trade inspect
-.\.venv\Scripts\python.exe -m tools trade inspect --names
-.\.venv\Scripts\python.exe -m tools trade inspect --payout
+# explain a recorded log
+.\.venv\Scripts\python.exe -m tools trade inspect demo
 ```
 
-`trade inspect` reads both log shapes (`data/capture/*/frames.jsonl` and `data/trade/frames-*.jsonl`) and pairs each order with the reply that shares its `request_id` and the settlement that names its `option_id`.
-
-Safety: demo balance only (type 4), one open position, stake cap, intent journaled and fsynced before send, no retry of a buy, stale price refused, kill switch at `data/trade/KILL`.
-
-`--dry-run` prints the exact frame and sends nothing. `--log-frames` writes every received frame to `data/trade/frames-<ts>.jsonl` for evidence.
-
-Verified on demo: 60-second call (`14538502354`) and put (`14538504929`), both $1 at payout 85, both confirmed and settled.
-
-A trade run and the paper lane both want the bridge, so a live order and a live paper session cannot overlap.
-
-### Execution lanes (paper or demo)
+Safety: pinned account balance, one position per asset, account max-open and stake caps, kill switch at `data/trade/KILL` (global) and optional per-account kill path. `--dry-run` prints the exact frame and sends nothing. Order journals and day ledgers are per account (`data/trade/{account}-orders.jsonl`, `data/trade/{account}-ledger/`); ticks, candidates, and decisions are shared by asset.
 
 ```powershell
-# Discover every active_id; open ALL the charts you trade first
-.\.venv\Scripts\python.exe runner.py asset-discover --seconds 60
+# Validate one account (settings, every lane's calibration/packages, executor, engine)
+.\.venv\Scripts\python.exe runner.py check demo
+.\.venv\Scripts\python.exe runner.py check live1
+.\.venv\Scripts\python.exe runner.py check demo --test
 
-# Validate settings, every lane's calibration, executor, and packages
-.\.venv\Scripts\python.exe runner.py check
+# Discover every active_id on an account's bridge port
+.\.venv\Scripts\python.exe runner.py asset-discover demo --seconds 60
 
-# Optional martingale ladder (86% floor; disabled until --enable)
+# Martingale ladder tools are account-scoped
 .\.venv\Scripts\python.exe -m tools martingale calc --stake 1
-.\.venv\Scripts\python.exe -m tools martingale calc --stake 1 --max-level 5 --balance 8.06
-.\.venv\Scripts\python.exe -m tools martingale set --stake 1 --settings settings.live.json --enable --dry-run
-.\.venv\Scripts\python.exe -m tools martingale show --settings settings.live.json
-.\.venv\Scripts\python.exe -m tools martingale reset --asset US2000_N --settings settings.live.json
+.\.venv\Scripts\python.exe -m tools martingale set live1 --stake 1 --enable --dry-run
+.\.venv\Scripts\python.exe -m tools martingale show live1
+.\.venv\Scripts\python.exe -m tools martingale reset live1 --asset US2000_N
 
-# Deterministic fixture replay, no browser (always paper, primary lane)
-.\.venv\Scripts\python.exe runner.py replay --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
+# Deterministic fixture replay (always paper, primary lane)
+.\.venv\Scripts\python.exe runner.py replay demo --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
 
-# Lane set; settings.mode = paper | demo | live (live needs the flag)
-.\.venv\Scripts\python.exe runner.py paper
+# Bounded session: stops cleanly after 10 minutes
+.\.venv\Scripts\python.exe runner.py demo --paper --seconds 600
 
-# Bounded session: stops cleanly (settles, reports, prints metrics) after 10 minutes
-.\.venv\Scripts\python.exe runner.py paper --seconds 600
-
-# Real-money start (account and stake come from settings.execution)
-.\.venv\Scripts\python.exe runner.py paper --settings settings.live.json --i-understand-live
-
-# Confirm the real account and the live quote per lane before starting
-.\.venv\Scripts\python.exe -m tools trade balance --settings settings.live.json
-.\.venv\Scripts\python.exe -m tools trade quote --asset XAUUSD_op --settings settings.live.json
-
-# Bars-only cycle rule report (no browser, no artifact)
-.\.venv\Scripts\python.exe -m tools signal report --asset BCHUSD-OTC --payout 0.86
-
-# Cycle dataset and package from the broker candle corpus
-.\.venv\Scripts\python.exe -m tools signal dataset --engine cycle_driven --asset BCHUSD-OTC --payout 0.86
-.\.venv\Scripts\python.exe -m tools signal train --engine cycle_driven --asset BCHUSD-OTC --dataset data\event_datasets\BCHUSD_OTC\cycle_bar.jsonl --output data\models\cycle --version v1
-.\.venv\Scripts\python.exe -m tools signal inspect --package data\models\cycle\BCHUSD_OTC\v1
-
-# Event dataset from the stored 5s bars, then train, score, and inspect
+# Offline signal/playbook/manual/report tools need no account
 .\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset US2000_N
-.\.venv\Scripts\python.exe -m tools signal train --engine event_driven --asset US2000_N --dataset data\event_datasets\US2000_N\event.jsonl --output data\models\event_us2000 --version v1
-.\.venv\Scripts\python.exe -m tools signal evaluate --package data\models\event_us2000\US2000_N\v1 --dataset data\event_datasets\US2000_N\event.jsonl --asset US2000_N --payout 0.86
-
-# Same route from a live tick file (the store every paper run appends)
-.\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset US2000_N --ticks data\ticks\US2000_N\2026-12-14.csv
-
-# Run report and broker reconciliation
-.\.venv\Scripts\python.exe -m tools report --run latest
-.\.venv\Scripts\python.exe -m tools report --run latest --write
-
-# Ready-to-run manual paper configuration (signal_only, shadow playbook v1)
-.\.venv\Scripts\python.exe runner.py check --settings settings.manual.json
-.\.venv\Scripts\python.exe runner.py paper --settings settings.manual.json
-
-# Signal-only lane (manual or trained; journals signals/risk, no orders)
-.\.venv\Scripts\python.exe runner.py paper --signal-only
-
-# Manual mode decision journal, replay, comparison, backtest, learning dataset
-.\.venv\Scripts\python.exe -m tools manual journal --run latest --format md
-.\.venv\Scripts\python.exe -m tools manual compare --run latest --model v4 --threshold 0.5376
-.\.venv\Scripts\python.exe -m tools manual replay --run latest --asset US2000_N
-.\.venv\Scripts\python.exe -m tools manual backtest --run latest --asset US2000_N --stake-mode fixed
-.\.venv\Scripts\python.exe -m tools manual dataset --run latest --output data\event_datasets\manual\latest.jsonl
-
-# Versioned static playbook + initial manual scorecard
-.\.venv\Scripts\python.exe -m tools playbook inventory
-.\.venv\Scripts\python.exe -m tools playbook scan --version v1
-.\.venv\Scripts\python.exe -m tools playbook profile --version v1
-.\.venv\Scripts\python.exe -m tools playbook walk --version v1
-.\.venv\Scripts\python.exe -m tools playbook draft --version v1
-.\.venv\Scripts\python.exe -m tools playbook calibrate-scorecard --version v1
-.\.venv\Scripts\python.exe -m tools playbook validate --version v1
-.\.venv\Scripts\python.exe -m tools playbook freeze --version v1
 .\.venv\Scripts\python.exe -m tools playbook verify --version v1
-.\.venv\Scripts\python.exe -m tools playbook show --version v1
-.\.venv\Scripts\python.exe -m tools playbook match --version v1 --input data\playbooks\v1\discovery\US2000_N.parquet --limit 5
-.\.venv\Scripts\python.exe -m tools playbook evaluate-matcher --version v1 --write
+.\.venv\Scripts\python.exe -m tools manual journal --run latest --format md
+.\.venv\Scripts\python.exe -m tools report --run latest
+.\.venv\Scripts\python.exe -m tools eval_trade --asset US2000_N --time "2026-12-15 10:56"
 ```
 
-The playbook tool builds a versioned, static, asset-agnostic event playbook and initial manual scorecard across all ten candidate families (5 events × 2 readings, including `2:continuation` / edge re-entry bounce). Frozen bundles live under `config/playbooks/{version}/` (`playbook.json`, `scorecard.json`, `manifest.json`) and are never overwritten; caches and audit reports live under `data/playbooks/{version}/`. The initial scorecard has seven axes (location, context, trigger, structure, volatility_session, risk_expectancy, path_180s) and a 17-point maximum. v1 is frozen with 10 playbooks: 2 `validated` (`pb-e1-continuation-initiative-breakout`, `pb-e4-rotation-liquidity-sweep-reversal`) and 8 `watch`; all are replay statistics, not live-tick evidence. The runtime matcher is separate; it may tune the scorecard without editing a frozen playbook. `READINGS_BY_EVENT[2]` now includes `continuation` globally, so the existing v4 `full` candidate policy generates event-2 continuation candidates too; v4 packages were not retrained for that new family. The runtime matcher (`engines/signal/event_driven/playbook_matcher.py`) reads the frozen bundle plus the separate `config/playbooks/matcher-policy.json` (derived discretionary features, extra vetoes, conviction weights, probability bands) and logs a causal `playbook_decision` on ledger rows/signal context; lane `playbook.mode` is `off|shadow|enforce`, `shadow` logs without changing orders, `watch` stays shadow-only. `engines/risk/engine.py` is the shared risk stage before execution: fixed/martingale/dynamic stake modes are mutually exclusive, base stake is the minimum, dynamic stake is `base * (1 + (band_cap - 1) * conviction)` with caps, and settings match / policy / bundle are static for the whole run. See `tools/playbook/README.md`.
+### Signal sets and manual mode
 
-`mode: demo` sends Blitz demo orders; the banner and `run.json` say so. `replay` forces paper and uses the primary lane. Ctrl+C waits for the broker settlement of every open lane, bounded by the contract plus `execution.shutdown_settle_seconds`.
-
-Training defaults to a payout of 0.86. The break-even win rate is `1 / (1 + 0.86) = 53.76%`; a package below that gate on held-out sessions is not an edge. `signal evaluate` scores a frozen package on a dataset — it is not a live result.
-
-US2000 is **tick-driven**: the live lane consumes raw ticks and evaluates every accepted tick. The active package `v3` has `observation_grid: tick` and artifact schema 6 with `candidate_policy: edge_rotation`: candidates are **rotation on events 1, 4, 5 only** (events 2 and 3 produce no candidates). Schema 5 packages (`v0`-`v2`) still load with the legacy `full` policy. The active calibration sets `reentry_chain: "chainG"`: named loss-streak chains in `engines/signal/event_driven/reentry.py` (`none`, `chainA`..`chainG`; `chainG`: different event after 1 loss, top probability bucket after 2, one shadow win after 3). Change the chain by editing `reentry_chain` in `config/event_driven.us2000.trained.json` / `.live.json`, or pass `--reentry-chain` to `signal evaluate`. Its training corpus is synthetic ticks generated from the stored 5s candles (`engines/data/tick_synth.py`, `provenance=synthetic_5s`): tick count scales with candle range and volume, and every bar's exact OHLC is preserved. The close-5s experiment (`v1`, schema 6.0.0) is preserved under `data/event_datasets/US2000_N/v1_close5s/` but is not the active lane. v3 chainG holdout Dec 11 (synthetic, placement): 508 placed (23.4/h), 60.63% win (CI 56.32-64.78), EV +0.128, PnL +$64.88 at $1, max losing streak 6 (baseline chain none: 627 placed, 58.21%, +$51.90, max streak 10); it is still one synthetic day, not live-tick evidence. Backtest data and the all-chain grid are under `data/event_datasets/US2000_N/v3_edge_rotation/`. The one-hour feature block was removed (schema 6.0.0); live warm-up is ~7 minutes of tick profiles.
-
-Every live paper or demo run appends normalized ticks to `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`), one file per lane. That store is the training corpus; derived ticks never enter it. `history_data status` reports its row counts.
-
-Adding an asset is a config edit plus a chart: put a lane in `settings.assets`, make sure its
-calibration overlay defines `min_tick_sizes` and `pip_sizes` for that symbol, and keep its
-chart open. The tick size must be measured from that asset's own corpus — a guessed value
-silently changes the tick-profile bin floor.
+- **Trained set** (`trained_v4`, `trained_v4_live`): inline `packages` map per lane; payload schema 6/7 kept; legacy v4 packages keep the six-family universe unless `event2_continuation` metadata opts in.
+- **Manual set** (`manual`): `profiles_path: config/manual/profiles.json`; `config/manual/scoring.json` holds shared weights/caps/score floors; three profile files overlay context-card gate and cooldown. The router auto-routes by 1h structure with 300s hysteresis (`auto_route: true`).
+- **Probability-band admission**: `config/playbooks/matcher-policy.json` defines four bands. Manual mode is hard-gated by them: `below_breakeven` and unknown probability deny; `edge_low` allows fixed stake only; `edge_moderate`/`edge_high` allow dynamic stake caps 1.5/2.0. Manual mode therefore requires the playbook matcher enabled (`shadow` or `enforce`); `playbook.mode: off` or missing probability denies every manual candidate.
+- **Playbook shadow is order-neutral**: it logs `playbook_decision`; only `enforce` uses scorecard ranking/conflict gates.
+- Signal-only execution tracks hypothetical 60s settlements so fixed/martingale/dynamic risk sequences advance without orders.
 
 ### Tests and documentation
 
@@ -339,47 +301,42 @@ signal        -> (future) broker order -> live Blitz (demo proven first)
 
 ## 6. Configuration
 
-`settings.json` is a single typed document validated by `settings.py`. Unknown keys, wrong types, and unsafe modes raise `SettingsError`.
+`settings.json` is a single typed document validated by `settings.py` (schema 5). Unknown keys, wrong types, and unsafe modes raise `SettingsError`. `settings.test.json` is a gitignored full copy selected by runner `--test`; tools read `settings.json`.
 
 | Section | Key | Meaning |
 |---------|-----|---------|
-| — | `schema_version` | Settings schema version; currently `4` (`3` still loads as a one-lane document) |
-| — | `mode` | `paper` (local settlement), `demo` (Blitz demo orders), or `live` (real orders on the pinned account) |
-| `assets[]` | `symbol` | **Primary identity**, e.g. `US2000_N` (broker name `US2000:N`). One lane per entry; the first entry is the primary lane |
-| `assets[]` | `active_id` | Optional override; resolved from the asset registry when null |
-| `assets[]` | `display_name`, `stake`, `payout` | Label, optional per-lane stake, optional per-lane paper payout |
-| `assets[]` | `signal` | Optional per-lane `{engine, calibration_path}`; falls back to the top-level `signal` |
-| `signal` | `engine` | `cycle_driven` or `event_driven`; exactly one runs per lane |
-| `signal` | `calibration_path` | That engine's calibration overlay |
-| `bridge` | `host`, `port` | Extension bridge bind address and port (default `127.0.0.1:8766`) |
-| `execution` | `stake` | Fixed base stake; level 1 when martingale is enabled |
-| `execution` | `martingale` | Optional payout-aware ladder: `enabled` (default false), `payout_rate` (default 0.86, must not exceed floor), `max_level` (default 3, any depth), `amounts` (`level_1..level_N`, `level_1 == stake`), `on_bust` (`reset` default or `halt`), `halt_scope` (`lane` default or `account`, used for `halt`); draw stays on the same level/streak. Per-asset lane state persists in `data/trade/martingale-state.json` |
-| `execution` | `dynamic_stake` | Optional conviction-scaled stake, disabled by default and mutually exclusive with martingale: `enabled`, `max_multiplier` (default 2.0), `max_stake`, `max_stake_pct_balance` (0 disables), `stake_step` (default 0.01). Base `execution.stake` is the minimum; requires `playbook.enabled` |
-| `playbook` | `enabled`, `version`, `mode`, `policy_path`, `scorecard_path`, `allow_statuses` | Static runtime matcher config: `mode` is `off`, `shadow`, or `enforce`; bundle default `v1`; policy default `config/playbooks/matcher-policy.json`; optional scorecard override pinned by hash; default `allow_statuses=["validated"]`; static for the whole run |
-| `execution` | `signal_only` | Boolean default false; emit/journal signals and hypothetical risk without paper/demo/live orders for manual or trained engines; `runner.py paper --signal-only` overrides |
-| `manual` | `enabled`, `profiles_path`, `active_profile`, `auto_route`, `hysteresis_seconds` | Preloaded manual calibration profiles in `config/manual_profiles.json`; all loaded/hashed at startup; fixed active profile or deterministic auto-route with hysteresis; static for the run |
-| `storage` | `decision_root` | Decision journal root, default `data/decisions`; append-only decision rows and 60s labels per run |
-| `execution` | `payout` | Paper only; required for paper settlement |
-| `execution` | `min_payout` | Demo percent floor; the live quote must meet it |
-| `execution` | `max_open_trades` | Account-wide concurrent positions; `1 .. number of lanes` |
-| `execution` | `max_open_trades_per_asset` | Concurrent positions on one asset; default `1` |
-| `execution` | `settlement_grace_seconds` | Lateness allowed before `late_estimate` |
-| `execution` | `cooldown_seconds` | Pause after a resolved trade |
-| `execution` | `settlement_timeout_seconds`, `shutdown_settle_seconds` | Broker settlement waits |
-| `execution` | `demo_only`, `kill_switch_path`, `payout_refresh_seconds`, `payout_max_age_seconds` | Demo safety and quote refresh |
-| `execution` | `live_balance_id`, `live_journal_path`, `live_ledger_root` | Real path: pinned account id, order journal, and the persistent UTC-day ledger (`by_asset` breakdown) |
-| `execution` | `demo_balance_id`, `demo_journal_path` | Demo path: optional pinned type-4 balance id (for example gold demo `108121381`) and per-account order journal (default `data/trade/orders.jsonl`) |
-| `reporting` | `enabled`, `markdown`, `html` | Run report outputs |
-| `storage` | `data_root`, `run_root`, `ledger_root`, `model_root`, `manifest_root`, `history_root`, `datasets_root`, `tick_root`, `payout_root` | Local artifact roots |
+| — | `schema_version` | `5` (account-based; old schema 3/4 files are rejected) |
+| `lanes[]` | `symbol`, `active_id`, `display_name` | Global asset identity (one lane per asset; all accounts use the same lanes) |
+| `lanes[]` | `min_tick_size`, `pip_size` | Asset tick facts measured from that asset's live tick store; override calibration fallback maps |
+| `lanes[]` | `schedule` | Optional weekly market-hours schedule (UTC offset, buffer, weekly windows) |
+| `signal_sets.<name>` | `engine`, `mode` | `event_driven` or `cycle_driven`; `manual`, `trained`, or `rule` |
+| `signal_sets.<name>` | `payout_floor`, `reentry_chain`, `signal_cooldown_seconds` | Set-level signal policy (set-level only) |
+| `signal_sets.<name>` | `packages` | Trained set: symbol -> trained manifest pin (e.g. `data/models/US2000_N/v4.json`) |
+| `signal_sets.<name>` | `profiles_path`, `scoring_path` | Manual set: pointer to `config/manual/profiles.json` (and optional scoring override) |
+| `signal_sets.<name>` | `calibration_path` | Direct calibration file for legacy/rule/cycle sets |
+| `accounts.<name>` | `kind`, `balance_id`, `bridge_port`, `signal_set` | Environment: account kind (`demo`/`live`), pinned balance id (committed), bridge port, signal set |
+| `accounts.<name>` | `stake`, `stake_mode` | Account stake and `fixed`/`martingale`/`dynamic` (must agree with risk blocks) |
+| `accounts.<name>` | `max_open_trades`, `max_open_trades_per_asset` | Account-wide and per-asset position caps |
+| `accounts.<name>` | `journal_path`, `day_ledger_root` | Per-account broker order journal and day ledger root |
+| `accounts.<name>` | `kill_switch_path`, `martingale`, `dynamic_stake` | Optional per-account kill file and risk mode blocks (fixed/martingale/dynamic mutually exclusive) |
+| `bridge` | `host` | Bridge host (`127.0.0.1`); ports live on accounts |
+| `execution` | `payout`, `min_payout`, timings, `kill_switch_path` | Global execution defaults: paper payout, payout floor percent, settlement/cooldown timings, global kill switch |
+| `playbook` | `enabled`, `version`, `mode`, `policy_path`, `scorecard_path`, `allow_statuses` | Global static matcher config (`off`/`shadow`/`enforce`; bundle default `v1`; policy `config/playbooks/matcher-policy.json`) |
+| `storage` | `data_root`, `run_root`, `ledger_root`, `model_root`, `manifest_root`, `history_root`, `datasets_root`, `tick_root`, `payout_root`, `decision_root` | Local artifact roots; market/decision records shared, order records per account |
 | `telemetry` | `heartbeat_seconds` | Heartbeat interval |
+| `reporting` | `enabled`, `markdown`, `html` | Report outputs |
 
-Bridge host and port may be overridden per run and per Chrome profile; one process owns a port at a time. The staleness window (`STALE_AFTER_SECONDS = 5`) and queue depth (`DEFAULT_QUEUE = 4096`) are fixed in `iqoption_api/ticks.py` and deliberately not configurable.
+Runtime modifiers (`runner.py`): `<account>` normal trading (`demo`/`live` per account kind); `--paper` local settlement using the account lanes/risk (`mode=paper`); `--signal-only` journals signals/risk with no orders (keeps account kind); `--paper` and `--signal-only` are mutually exclusive. `--test` selects `settings.test.json`.
 
-The symbol is the identity; `active_id` is a wire detail. The registry at `asset_names.json` is resolved from the captured instrument catalogue during `history_data harvest`, and `AssetRegistry` resolves id ↔ name at runtime. A frame whose id does not resolve to a configured symbol is rejected, never silently attributed to it.
+Manual configuration layout: `config/manual/profiles.json` (registry, router rules, `auto_route: true`, `hysteresis_seconds: 300`, `scoring_path`), `config/manual/scoring.json` (shared weights, evidence caps, score floors `0.60/0.65/0.70` by level, cooldown default 60s), and `config/manual/{balanced,trend_continuation,range_rotation}.json` (gate + cooldown overlays; cooldowns 60/45/75s).
 
-A lane is validated at startup like the whole document: a duplicate symbol or `active_id`, a missing calibration file, or a calibration without that lane's `min_tick_sizes`/`pip_sizes` refuses the run before the bridge opens.
+Probability bands (`config/playbooks/matcher-policy.json`): `below_breakeven` (0.0, cap 1.0, deny), `edge_low` (0.5376, cap 1.0, allow_fixed), `edge_moderate` (0.58, cap 1.5, allow), `edge_high` (0.62, cap 2.0, allow). Manual admission is hard-gated: `below_breakeven` or unknown probability denies; `edge_low` is fixed-stake only; dynamic stake amplification only at `edge_moderate`/`edge_high`. Trained mode keeps its package threshold as the primary gate; bands are still journaled (`probability_band`) and cap dynamic stake. The old 5-point `manual_probability_bucket` is removed.
 
----
+Account resolution: `load_settings(path, account=name)` resolves the account into the runtime view (`mode`, `lanes` with inline calibration, `execution` with account risk, `bridge` port). The runner requires an account argument; bare `runner.py` prints known accounts and exits 2. Tools needing account state take the account positionally (`trade balance live1`, `martingale show live1`, `history_data harvest demo`). Replay forces paper mode. A live account requires a pinned `balance_id`; a demo account derives `demo_only`. Dynamic stake requires playbook `shadow`/`enforce` at validation. A global kill switch plus optional per-account kill file are checked before broker starts.
+
+Signal calibration resolution: trained sets inline manifests (live account expects `promotion_scope: live` even with `--paper`; demo expects `paper`); manual sets resolve through `profiles.json` and `scoring.json`; lane tick sizes override calibration maps. `settings_hash` includes the source document plus every referenced profile/scoring/manifest file. Order journals and day ledgers are per account; ticks, candidates, and decisions are shared.
+
+No secrets: credentials, SSIDs, and tokens stay out of the repo; pinned balance ids are intentionally committed in `settings.json` by owner decision (schema 5), and `settings.test.json` is gitignored.
 
 ## 7. Domain Concepts
 
@@ -502,13 +459,22 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 | 2026-12-16 | Added signal-only execution policy (`execution.signal_only`, `runner.py paper --signal-only`, `SignalOnlyExecution`) for manual and trained engines; append-only decision journal (`engines/storage/decisions.py`, `decision_root`), canonical reason codes (`engines/events/reason_codes.py`), shared candidate competition with 2-point clear-winner gap and `signal_conflict`/`no_clear_signal`, preloaded manual profile registry/router (`config/manual_profiles.json`, `manual_profiles.py`), and operator tools `manual journal|compare|replay|backtest|dataset`; `eval_trade` now renders manual decisions and generic model receipts | Owner requested signal-only instead of semi-auto, removed tournament mode in favor of merged candidate competition/signal conflict, wanted automatic manual-mode profile switching without violating static runtime, decision journal/reason codes, replay/backtest, learning-loop tooling, and v5 build context docs |
 | 2026-12-16 | Added v5 build context docs: `23_MANUAL_MODE_AND_DECISION_JOURNAL.md`, `data/12_MANUAL_LABELS_AND_DECISION_JOURNAL.md`, `24_V5_MODEL_BUILD_PLAYBOOK.md` covering manual workflows, decision/label contracts, learning-loop experiments, and the next-run feature-selection → training → package → paper/live checklist | Owner asked for documentation usable in the next run to build v5 packaged trained signal models |
 | 2026-12-16 | Coexistence review fixes: playbook `shadow` keeps legacy model-probability ranking and never blocks orders (only `enforce` uses scorecard ranking/conflict gates); manual mode now applies shared cooldown/open-trade/re-entry/context gates; legacy v4 trained packages keep the six-family universe (`event2_continuation` metadata opt-in) while manual weights cover event-2 continuation; `tick_walk` flat walks are neutral; decision journal rows/labels carry ledger `candidate_id`; replay uses the standard journal schema under `data/decisions/replay` and analytics merge it; playbook validation/evaluate-matcher apply same-tick conflict/dedupe and 60s cooldown; dynamic stake requires enabled playbook at validation, caps at balance, and signal-only tracks hypothetical 60s settlements; `settings.manual.json` added; new frozen manifests use relative paths | Review found shadow-order changes, manual gate bypass, candidate-family drift, orphaned replay journal, double-counted validation stats, and risk cap gaps |
+| 2026-12-16 | Account-based settings schema 5: `lanes` (global assets with tick sizes/schedules), inline `signal_sets` (trained packages, manual pointer, rule), `accounts` (demo/live1 with pinned balance id, bridge port, signal set, stake/mode/caps, per-account journal/day ledger). `settings.json` is the single tracked document; balance ids committed by owner decision. Runner command is the account name; `--paper` and `--signal-only` are mutually exclusive parameters, normal trading is the default; confirmation gates (`--i-understand-live`) removed. `--settings` removed; `--test` selects gitignored full-copy `settings.test.json` on runner commands. | Owner asked for unified account environments (`runner.py demo`, `live1`), per-account engines/risk, shared lanes, hard cut from old settings files; details finalized through question rounds |
+| 2026-12-16 | Manual configuration moved to `config/manual/`: `profiles.json` (`auto_route: true`, 300s hysteresis, scoring pointer), shared `scoring.json` weights/caps/floors, three full profile overlay files (gate + cooldown 60/45/75s); old `config/event_driven.*` files deleted. Router switches gate/cooldown by 1h structure as before. | Owner kept the router and auto-route on, wanted profiles in one directory with shared scoring |
+| 2026-12-16 | Probability bands centralized in `config/playbooks/matcher-policy.json`: `below_breakeven` (deny, cap 1.0), `edge_low` (allow_fixed, cap 1.0), `edge_moderate` (allow, cap 1.5), `edge_high` (allow, cap 2.0). Manual mode hard-gated by band admission: below breakeven or unknown probability denies; manual probability is fitted calibration curve else matcher probability estimate, so manual accounts require playbook enabled. Journal `probability_band` replaces the 5-point bucket; `edge_low` dynamic amplification disabled. | Owner asked for a streamlined centralized admission plan; keeps fixed stake as the floor and avoids amplifying marginal edges |
+| 2026-12-16 | Live promotion: gold, SPX, oil, DXY v4 packages promoted to `promotion_scope: live` manifests (`v4-live.json`) by owner authorization for the five-lane `live1` account; synthetic holdout evidence only, no live-tick edge for those four. `live1` runs fixed $1 stake, martingale disabled, `max_open_trades=5` (one per asset). | Owner chose five lanes on live1, five concurrent positions, fixed stake, and promoting all four packages; recorded as owner-authorized policy change, not evidence |
+| 2026-12-16 | Per-account order journals/day ledgers and global+optional account kill switch; market data (ticks/candidates/decisions) shared. Tools take positional account; offline tools need no account. Signal-only execution tracks hypothetical 60s settlements so risk state advances. | Owner wanted shared market records but not merged broker order journals/ledgers; unified CLI and test sandbox |
 
 ### Known Limitations
 
 - History is **bars, not ticks**: no tick density, no real POC, no volume (`volume` is `0` on every frame).
 - Training features from history are structure-only; 5s close rows are `broker_5s`, derived 60s ticks are `candle_derived`, and neither is an observation.
 - Scrollback depth is whatever the platform serves; the report shows the oldest bar reached.
-- Demo and live execution exist: a signal can place one Blitz order and settle from the broker. Live is pinned to `execution.live_balance_id`; the owner chose no loss cap, so the persistent day ledger is the only daily record.
+- Demo and live execution exist: a signal can place one Blitz order and settle from the broker. Live accounts pin `accounts.<name>.balance_id`; the owner chose no loss cap, so the persistent per-account day ledger is the only daily record.
+- `live1` runs five lanes with five concurrent fixed-$1 positions (one per asset); gold, SPX, oil, and DXY v4 packages were promoted to live scope by owner authorization without live-tick validation. `live1` has no martingale (`fixed` stake). `demo` is five lanes fixed $1 with `max_open_trades=5`.
+- Accounts are declared in the tracked `settings.json` (real balance ids committed by owner decision); `settings.test.json` is a local gitignored full copy; no `--settings` override exists. Bare `runner.py` only lists accounts.
+- Manual mode is hard-gated by the matcher probability bands (`below_breakeven`/unknown deny, `edge_low` fixed only). Manual accounts must have `playbook.enabled` with `shadow` or `enforce`; the committed accounts use trained sets, so run manual by setting `accounts.<name>.signal_set` to `manual` (or in `settings.test.json`).
+- The manual router (`auto_route: true`) switches gate/cooldown between preloaded profiles at runtime; settings, profiles, scoring, and playbook bundle are static for the run.
 - The live `positions` reply has not been captured with an open entry; adoption depends on `external_id` or the nested raw event and halts if it cannot resolve one.
 - Awaiting `buy` pauses that lane's tick loop for roughly the confirmation latency; the other lanes keep running, and the gap is logged but not compensated.
 - Blitz has a 30-second expiry floor; a one-second contract is not offered by this broker.
@@ -517,10 +483,12 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 - Gold v4 is trained on synthetic ticks derived from Dec 7–11 gold 5s candles; its only live holdout is 38 minutes on Dec 14 (4 placed trades), so its synthetic holdout edge is not yet a live-tick edge.
 - The cycle rule report is a baseline with bar-close settlement; it is not a tick-path backtest and not evidence of an edge.
 - Every traded asset needs its own open chart; the page streams `candle-generated` only for the chart it shows. A lane whose chart is closed idles.
-- A lane that cannot be quoted refuses the whole run (`start()` fails closed), so a demo or live start needs every lane tradable at that moment. Outside an instrument's session, drop that lane from `settings.assets` or swap it for its `-OTC` twin.
+- A lane that cannot be quoted refuses the whole run (`start()` fails closed), so a demo or live start needs every lane tradable at that moment. Outside an instrument's session, remove the lane from `settings.lanes` or swap it for its `-OTC` twin (and update every signal set/account lane references).
 - `-op` and `:N` instruments stream only during exchange hours; the `-OTC` twins are a settings edit away but need their own tick sizes.
 - Tick sizes were measured from each asset's own live tick store; a new asset still needs its own measurement before its lane can start.
 - Five simultaneous positions on one balance has never been observed, so the account-level exposure path is unproven in production.
+- The manual signal set is defined and tested but not the default on any committed account; choosing it is a per-account `signal_set` edit. Portfolio risk and live execution across five simultaneous lanes are unproven in production.
+- **v4 trained route is legacy for the next phase.** Existing v4 packages remain for the committed accounts only; do not train/promote new v4 artifacts or use v4 trained mode as the first validation of rebuilt features. Build v5 packages next (see `docs/system/24_V5_MODEL_BUILD_PLAYBOOK.md` and `docs/planning/v5-next-run-context.md`).
 
 See [Limitations and Backlog](docs/system/10_LIMITATIONS_AND_BACKLOG.md).
 
@@ -549,6 +517,11 @@ Deleted 2026-12-12: the orphaned `config/default.toml` and 16 dead test modules 
 Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `tools/sync_pocket.py`, `tools/pocket_sync.json`, and `pocket_core/` — the donor code was absorbed into `engines/` and there is no sync contract any more.
 
 ### Anti-Patterns
+- Treating `runner.py <account>` as a paper command or expecting a live confirmation flag; normal account commands trade and `--paper`/`--signal-only` are explicit mutually exclusive modifiers.
+- Adding or relying on `--settings`, `settings.live.json`, `settings.demo.json`, `settings.manual.json`, or schema 3/4 documents; schema 5 is the only accepted form.
+- Letting manual candidates bypass the matcher probability-band admission gate or treating unknown probability as allowed.
+- Merging demo/live broker order journals or day ledgers across accounts (market ticks/decisions stay shared).
+- Editing `settings.test.json` into the repo or using it for production records; it is a local gitignored sandbox copy.
 
 - Describing IQ Option Bot as Pocket Auto v3, or `engines/` as "the vendored engine".
 - Importing or transferring Pocket-trained artifacts.
@@ -604,7 +577,10 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 24. **Wait for live warmup.** Do not replay historical ticks to fake readiness.
 25. **Keep `broker_seed` and `candle_derived` distinct** in every dataset and artifact.
 26. **Pin the feature schema in every model manifest.** A schema or engine change invalidates old artifacts.
-27. **Blitz only, demo first.** The live path exists behind a pinned balance id and `--i-understand-live`; it still has no validated edge and no loss cap. Never weaken those checks.
+27. **Blitz only; live accounts are explicit.** The account command is the environment (`demo`, `live1`); live accounts pin `accounts.<name>.balance_id`, require no confirmation flag by owner decision, and have no validated edge or loss cap. Never weaken the pinned balance/kill-switch/scope checks.
+28. **Schema 5 accounts and signal sets are the only configuration.** One tracked `settings.json`; `settings.test.json` is a local gitignored sandbox selected by runner `--test`; tools take the account positionally where account state is needed. Never add a second settings file or `--settings` flag.
+29. **Manual admission uses the four canonical probability bands.** `below_breakeven`/unknown deny, `edge_low` is fixed stake only; never lower the band floors until trades appear and never let manual candidates skip the band gate.
+30. **Order records are per account; market records are shared.** Never merge demo/live order journals or day ledgers; keep ticks/candidates/decisions shared by asset.
 
 ---
 
@@ -676,9 +652,14 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 | 2026-12-16 | Added runtime playbook matcher (`playbook_matcher.py`, matcher-policy overlay, setup/trigger/invalidation/risk decisions, vetoes, shadow/enforce wiring, ledger/signal/eval_trade rendering, `tools playbook match|evaluate-matcher`) and shared risk engine with dynamic conviction-scaled stake mode (`engines/risk/engine.py`, `stake.py`, execution/runner wiring, risk journaling, static policy snapshots) | Implementation agent |
 | 2026-12-16 | Added signal-only execution policy/CLI, decision journal + reason codes, clear-winner candidate competition with signal conflicts, manual profile registry/router, `manual` replay/backtest/journal/compare/dataset tooling, eval_trade manual/model-receipt rendering, and manual/v5 context docs | Implementation agent |
 | 2026-12-16 | Coexistence review fixes across manual/trained paths: shadow playbook rank neutrality, manual gate parity, v4 six-family compatibility with event2 opt-in, candidate_id journal linkage, unified replay journal/analytics, flat tick-walk neutral handling, placement-aware playbook validation/evaluation, dynamic balance cap/settings validation, signal-only hypothetical settlement, manual settings file and docs | Implementation agent |
+| 2026-12-16 | Account-based schema 5 settings: `settings.json` rewritten with global `lanes` (identity/schedule/tick sizes), inline `signal_sets` (`trained_v4`, `trained_v4_live`, `manual`), and `accounts` (`demo` port 8767 balance 108121381; `live1` port 8766 pinned real balance). `settings.demo.json`, `settings.live.json`, `settings.manual.json`, `config/event_driven.*`, `config/cycle_driven.bch.rule.json`, and `config/manual_profiles.json` removed. New `config/manual/{profiles,scoring,balanced,trend_continuation,range_rotation}.json`. Live-scope manifests written for gold/SPX/oil/DXY. | Implementation agent |
+| 2026-12-16 | Closeout before v5: fixed stale test references to deleted `config/event_driven.manual.json` (now `config/manual/scoring.json` / absolute `config/manual/balanced.json`), added missing-calibration validation test, documented schema-5 starting state and v4 legacy boundary in `docs/system/24_V5_MODEL_BUILD_PLAYBOOK.md`, added `docs/planning/v5-next-run-context.md`; v4 trained route is frozen legacy until v5 packages are built | Owner asked to close remaining review items and document enough context to resume v5 feature rebuild/training cleanly |
+| 2026-12-16 | Unified runner/tool CLI: positional account command (`runner.py demo`, `live1`), mutually exclusive `--paper`/`--signal-only` modifiers, `--test` selects gitignored full-copy `settings.test.json`, `--settings`/`--i-understand-live`/`paper` command removed; runner check/asset-discover/replay take account; tools trade/martingale/history take positional account; offline tools load `settings.json`. | Implementation agent |
+| 2026-12-16 | Documentation closeout for v5: `24_V5_MODEL_BUILD_PLAYBOOK.md` now starts with current schema-5 runtime/config/commands, local gitignored prerequisites, explicit v4 legacy boundary, and paper/signal-only rollout wording; added `docs/planning/v5-next-run-context.md` one-page handoff; replaced stale test refs to deleted `config/event_driven.manual.json`; added missing calibration file validation test | Owner requested a clean handoff for the next v5 feature-rebuild/training run and confirmation of manual/trained coexistence before closing out |
+| 2026-12-16 | Probability bands finalized (4 bands with admission field; `edge_low` cap 1.0 allow_fixed; manual hard gate with unknown deny; journal `probability_band` replaces 5-point bucket); manual config auto-route on with shared scoring file; signal-only hypothetical settlements and account risk; tests added for accounts, bands, signal-only (578 tests). | Implementation agent |
 
 ---
 
 ## 13. Last Updated
 
-**2026-12-16 - Manual mode and signal-only: added `execution.signal_only` and `--signal-only` with `SignalOnlyExecution` for manual/trained signal journaling without orders; append-only decision journal (`engines/storage/decisions.py`, `data/decisions`, schema 1.0.0, 60s labels) with canonical reason codes (`engines/events/reason_codes.py`); merged candidate competition with a 2-point clear-winner gap and `signal_conflict`/`no_clear_signal` (no separate tournament mode or semi-auto approval queue); preloaded manual calibration profiles (`config/manual_profiles.json`, `trend_continuation`, `range_rotation`) and deterministic auto-router with hysteresis and static snapshots; operator commands `tools manual journal|compare|replay|backtest|dataset`; `eval_trade` renders manual decisions and generic `model_receipt` for v5 compatibility. Added v5 build docs `docs/system/23_MANUAL_MODE_AND_DECISION_JOURNAL.md`, `docs/data/12_MANUAL_LABELS_AND_DECISION_JOURNAL.md`, `docs/system/24_V5_MODEL_BUILD_PLAYBOOK.md`. 2026-12-16 - Runtime matcher and dynamic risk: added `playbook_matcher.py` and the separate static `config/playbooks/matcher-policy.json` (derived trend/range, always-in, countertrend, tide/wave/ripple, invalidation clarity; middle-of-range/news/model-disagreement vetoes; probability bands and conviction weights). It hash-verifies the frozen bundle, hashes any scorecard override, logs a complete causal `playbook_decision` on every event-driven ledger row/card/signal, and supports `off|shadow|enforce`; paper settings runs `shadow:v1`, watch playbooks remain shadow-only. Added the shared risk engine (`engines/risk/engine.py`) between signal and execution: fixed/martingale/dynamic are mutually exclusive, base stake is the minimum, dynamic stake is `base * (1 + (band_cap - 1) * conviction)` with max-multiplier/max-stake/balance/broker caps and step rounding, and every order intent/trade journals its `risk_decision`; runner calls the risk engine before execution. Settings/policy/bundle/scorecard are static for the run. `tools playbook match` and `evaluate-matcher` provide offline decisions and fixed-vs-dynamic sizing simulation. 2026-12-16 - Versioned playbooks: added `tools playbook` (inventory/scan/profile/walk/draft/calibrate-scorecard/validate/freeze/verify/list/show), pure matcher/scoring module `engines/signal/event_driven/playbook.py`, causal scanner `playbook_scan.py`, context card schema 1.1.0 with a path block, and the frozen `config/playbooks/v1/{playbook.json,scorecard.json,manifest.json}` bundle. Candidate universe is all ten families (5 events × 2 readings, including event-2 continuation edge re-entry bounce); the initial scorecard has seven axes and 17 points calibrated on discovery only. v1 frozen with 2 validated and 8 watch playbooks (low confidence where gates missed); bundles are never overwritten and `verify` checks hashes. Existing v4 full packages now see event-2 continuation and were not retrained. Replay statistics only. 2026-12-16 - Candidate context cards: every event-driven candidate now carries a deterministic, causal context card (location, auction state, structure, volatility, 180s pre-trigger tick walk, session phase, and manual/trained model opinion) persisted on ledger schema 2 and selected signal context; read-only `tools manual inspect|walk|summary` and `eval_trade` rendering; optional manual `context_card.gate` vetoes (manual config vetoes `unclear` auction state); `eval_trade` includes card; reconciliation reports unmatched confirmed orders and live open/unsettled orders. 2026-12-15 - v4 event stack (full events 1-5, both readings; logistic directional + filter; causal 5-tick path features; schema 7 / filter 4.0.0 / path 7.0.0) trained on synthetic Dec 7-10 + live train and backtested on Friday Dec 11 + live tail; signal cooldown default 60s and tunable via lane calibration config. Live trial prepared on the pinned real account with `v4-live`, **$1 fixed stake**, **chainF**, cooldown 60s; balance verified at $8.06 and `runner.py check --settings settings.live.json` passes. Runner not started by the agent. v4 holdout Dec 11 (60s cooldown): 503 placed, 57.06% win, EV +0.0613, +$30.82 at $1; live tail 579 candidates, 14 placed, 50.00% win, EV -0.0700, -$0.98 at $1. Gold XAUUSD_op v4 path-feature package trained on synthetic Dec 7-10 gold ticks with paper-scope manifest `data/models/XAUUSD_op/v4.json` and switched to trained calibration `config/event_driven.xauusd.trained.json`; gold demo ready in `settings.demo.json` with **$1 fixed stake**, **`reentry_chain: chainF`**, bridge port **8767**, pinned demo balance **108121381**, and journal `data/trade/gold-demo-orders.jsonl`. Extension v1.7 requires explicit per-profile bridge-port selection (no default auto-connect); live profile uses `8766`, gold demo profile uses `8767`, popup shows a top Bridge port card and configured URL, operator state is versioned `iqOperatorStateV2`, and macOS uses separate `--user-data-dir` instances to avoid profile merging. chainF results: train 1,488 placed, 58.67% win, EV +0.0912, +$135.78 at $1; synthetic Dec 11 holdout 344 placed, 63.66% win, EV +0.1841, +$63.34 at $1; live Dec 14 holdout 4 placed, 50.00%, -$0.28 at $1. No gold live manifest or `settings.live.json` change. Live-tick edge still unproven. Added read-only/offline `tools eval_trade` trade-autopsy tool with 180s tick walk, model attribution, execution audit, candidate funnel, and optional historical analogs. Added optional payout-aware martingale sizing (`execution.martingale`, disabled by default, 86% floor, configurable `max_level`, draw holds level, default `on_bust=reset` with configurable `halt_scope=lane|account`, per-asset persisted state) and `tools martingale` calculator/settings tool.**
+**2026-12-16 - V5 closeout: fixed stale test references to the deleted `config/event_driven.manual.json` (tests now use `config/manual/scoring.json` and `config/manual/balanced.json`), added a validation test that missing calibration files are rejected, documented the schema-5 starting state/current commands/local gitignored prerequisites/v4 legacy boundary in `docs/system/24_V5_MODEL_BUILD_PLAYBOOK.md`, and added the indexed one-page `docs/planning/v5-next-run-context.md` handoff. v4 trained mode remains frozen legacy; next build phase is v5 feature rebuild/training/packaging. 2026-12-16 - Account-based schema 5 + probability-band admission: `settings.json` is now the single tracked document with global `lanes`, inline `signal_sets` (`trained_v4`, `trained_v4_live`, `manual`), and `accounts` (`demo` bridge 8767 balance 108121381; `live1` bridge 8766 pinned real balance). `settings.demo.json`, `settings.live.json`, `settings.manual.json`, old `config/event_driven.*`/`cycle`/`manual_profiles` files were deleted; `config/manual/` holds profiles, shared scoring, and three gate/cooldown overlays with router auto-route true and 300s hysteresis. Runner commands are account names: `runner.py demo`/`live1` trade normally, `--paper` settles locally with account risk, `--signal-only` journals without orders (mutually exclusive); `--test` selects the gitignored full-copy `settings.test.json`; `--settings`, `--i-understand-live`, and the `paper` command are removed. Tools take the account positionally (`trade balance live1`, `martingale show live1`, `history_data harvest demo`); offline tools read `settings.json`. Live-scope manifests were owner-authorized for XAUUSD_op, USSPX500_N, USOUSD_op, DXY so live1 runs five lanes at fixed $1 with `max_open_trades=5` and martingale disabled. `config/playbooks/matcher-policy.json` defines four canonical probability bands: `below_breakeven` (deny, cap 1.0), `edge_low` (allow_fixed, cap 1.0), `edge_moderate` (allow, cap 1.5), `edge_high` (allow, cap 2.0); manual mode is hard-gated by band admission (unknown/below breakeven deny) and the 5-point journal bucket is replaced by `probability_band`. Order journals and day ledgers are per account; ticks/candidates/decisions are shared. 578 tests green; `tools/check_docs.py` clean.**

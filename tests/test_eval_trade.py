@@ -155,32 +155,47 @@ class EvalTradeFixtureTest(unittest.TestCase):
         self.settings_path.write_text(
             json.dumps(
                 {
-                    "schema_version": 3,
-                    "mode": "live",
-                    "asset": {
-                        "active_id": 1473,
-                        "symbol": ASSET,
-                        "schedule": {
-                            "timezone_offset_hours": 3.0,
-                            "entry_buffer_seconds": 60,
-                            "weekly": {"mon": [["00:00", "23:59"]]},
-                        },
+                    "schema_version": 5,
+                    "lanes": [
+                        {
+                            "symbol": ASSET,
+                            "active_id": 1473,
+                            "schedule": {
+                                "timezone_offset_hours": 3.0,
+                                "entry_buffer_seconds": 60,
+                                "weekly": {"mon": [["00:00", "23:59"]]},
+                            },
+                        }
+                    ],
+                    "signal_sets": {
+                        "test": {
+                            "engine": "event_driven",
+                            "mode": "manual",
+                            "calibration_path": "config/test.json",
+                        }
                     },
-                    "signal": {
-                        "engine": "event_driven",
-                        "calibration_path": "config/test.json",
+                    "accounts": {
+                        "test": {
+                            "kind": "live",
+                            "balance_id": 900000001,
+                            "bridge_port": 8766,
+                            "signal_set": "test",
+                            "stake": 1.0,
+                            "stake_mode": "fixed",
+                            "max_open_trades": 1,
+                            "max_open_trades_per_asset": 1,
+                            "journal_path": str(self.data / "trade" / "orders.jsonl"),
+                            "day_ledger_root": str(self.data / "trade" / "ledger"),
+                        }
                     },
-                    "bridge": {"host": "127.0.0.1", "port": 8766},
+                    "bridge": {"host": "127.0.0.1"},
                     "execution": {
-                        "stake": 1.0,
                         "payout": None,
-                        "max_open_trades": 1,
+                        "min_payout": 86,
                         "settlement_grace_seconds": 5.0,
                         "cooldown_seconds": 0.0,
                         "settlement_timeout_seconds": 180.0,
                         "shutdown_settle_seconds": 180.0,
-                        "min_payout": 86,
-                        "demo_only": False,
                         "kill_switch_path": "data/trade/KILL",
                     },
                     "storage": {
@@ -193,9 +208,10 @@ class EvalTradeFixtureTest(unittest.TestCase):
                         "datasets_root": str(self.data / "event_datasets"),
                         "tick_root": str(self.data / "ticks"),
                         "payout_root": str(self.data / "payouts"),
+                        "decision_root": str(self.data / "decisions"),
                     },
                     "telemetry": {"heartbeat_seconds": 5.0},
-                    "reporting": {"enabled": False},
+                    "reporting": {"enabled": False, "markdown": False, "html": False},
                 }
             ),
             encoding="utf-8",
@@ -487,21 +503,22 @@ class EvalTradeFixtureTest(unittest.TestCase):
     def test_cli_json_and_write(self) -> None:
         out_dir = self.root / "out"
         buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(io.StringIO()):
-            code = eval_cli.main(
-                [
-                    "--asset",
-                    ASSET,
-                    "--time",
-                    "2026-12-15 10:56",
-                    "--settings",
-                    str(self.settings_path),
-                    "--json",
-                    "--write",
-                    "--output-dir",
-                    str(out_dir),
-                ]
-            )
+        from unittest import mock
+
+        with mock.patch.object(eval_cli, "ROOT", self.root):
+            with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(io.StringIO()):
+                code = eval_cli.main(
+                    [
+                        "--asset",
+                        ASSET,
+                        "--time",
+                        "2026-12-15 10:56",
+                        "--json",
+                        "--write",
+                        "--output-dir",
+                        str(out_dir),
+                    ]
+                )
         self.assertEqual(0, code)
         payload = json.loads(buffer.getvalue())
         self.assertEqual(14543538652, payload["verdict"]["option_id"])
@@ -510,17 +527,18 @@ class EvalTradeFixtureTest(unittest.TestCase):
 
     def test_cli_missing_trade_returns_two(self) -> None:
         err = io.StringIO()
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-            code = eval_cli.main(
-                [
-                    "--asset",
-                    ASSET,
-                    "--time",
-                    "2026-12-15 10:30:00",
-                    "--settings",
-                    str(self.settings_path),
-                ]
-            )
+        from unittest import mock
+
+        with mock.patch.object(eval_cli, "ROOT", self.root):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                code = eval_cli.main(
+                    [
+                        "--asset",
+                        ASSET,
+                        "--time",
+                        "2026-12-15 10:30:00",
+                    ]
+                )
         self.assertEqual(2, code)
         self.assertIn("no trade found", err.getvalue())
 

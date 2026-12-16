@@ -38,7 +38,7 @@ on_tick(tick_time, price)           -> Settlement | None
 close(tick_time)                    -> Settlement | None
 ```
 
-The runner builds the adapter from `settings.mode`:
+The runner builds the adapter from the account kind and runtime modifier (`--paper`, `--signal-only`, normal):
 
 | Mode | Adapter | Settlement source |
 |---|---|---|
@@ -91,7 +91,7 @@ A first tick later than `settlement_grace_seconds` writes `late_estimate` with
 ### Startup
 
 1. Sync broker time.
-2. Read the configured balance: the demo balance in demo mode; the exact `execution.live_balance_id` in live mode. A wrong type is refused.
+2. Read the configured balance: `accounts.<name>.balance_id`; a demo account reads the demo balance, a live account the exact pinned real balance id. A wrong type is refused.
 3. Quote the payout; below `execution.min_payout` the lane refuses to start.
 4. Ask for open positions. A position on the configured asset is **adopted**:
    its option id is parsed from `external_id` / the nested raw event, its

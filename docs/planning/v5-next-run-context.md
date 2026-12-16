@@ -1,0 +1,119 @@
+# V5 Next-Run Context
+
+Status: Planning
+
+> One-page handoff for the next model-building session. Detailed methodology is
+> in [V5 Model Build Playbook](../system/24_V5_MODEL_BUILD_PLAYBOOK.md).
+
+---
+
+## Current system at a glance
+
+- **Trading repo:** IQ Option Bot; **not** Pocket Auto v3. Do not import donor
+  artifacts or restore the removed `engine/` package.
+- **Configuration:** single tracked `settings.json` schema 5 with global
+  `lanes`, inline `signal_sets`, and `accounts` (`demo`, `live1`).
+  `settings.test.json` is local/gitignored and selected only by runner
+  `--test`.
+- **Accounts:** `demo` (bridge `8767`, demo balance `108121381`,
+  `trained_v4`, fixed $1, max 5 open); `live1` (bridge `8766`, pinned live
+  balance, `trained_v4_live`, fixed $1, max 5 open, no martingale).
+- **Lanes:** `US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op`, `DXY`.
+- **Manual set:** `config/manual/profiles.json` (`auto_route: true`, 300s
+  hysteresis, shared `scoring.json`) and profile overlays
+  `balanced.json`, `trend_continuation.json`, `range_rotation.json`.
+  Select with `accounts.<name>.signal_set = "manual"`.
+- **Manual admission:** the four bands in
+  `config/playbooks/matcher-policy.json` are a hard gate: `below_breakeven` /
+  unknown deny, `edge_low` fixed stake only, `edge_moderate` cap 1.5,
+  `edge_high` cap 2.0. Requires `playbook.enabled` with `shadow` or `enforce`.
+- **Playbook bundle:** frozen `config/playbooks/v1/`; `verify` must pass.
+  Matcher policy is separate; tuning it never edits the frozen bundle/scorecard.
+- **Decisions/labels:** candidate ledger plus append-only decision journal
+  under `data/decisions/{source}/{run_id}/` (probability band, reason codes,
+  scores, 60s labels). Replay writes under `data/decisions/replay/{run_id}/`.
+
+---
+
+## Do not confuse old and new operations
+
+| Old (historical) | Current |
+|---|---|
+| `runner.py paper` | `runner.py <account>` with `--paper` or `--signal-only` |
+| `--settings settings.live.json` | `settings.json` account name (`live1`, `demo`); sandbox `--test` |
+| `--i-understand-live` | Removed by owner decision; live account command is explicit |
+| `settings.live.json`, `settings.demo.json`, `settings.manual.json` | Deleted; schema 5 `accounts` / `signal_sets` |
+| `config/event_driven.*.json`, `config/manual_profiles.json` | Deleted; `config/manual/{profiles,scoring,*.json}` + inline `signal_sets` |
+| `manual_probability_bucket` (5-point) | `probability_band` (canonical four bands) |
+| Semi-auto approval queue / tournament mode | Signal-only execution + shared candidate competition/`signal_conflict` |
+
+No `--settings` flag, no live confirmation flag, no `paper` subcommand.
+
+---
+
+## v4 legacy boundary
+
+Existing v4 trained packages are legacy for the next phase:
+
+- v4 `full` packages keep the six-family candidate universe unless metadata
+  declares `event2_continuation: true`.
+- Manual mode, playbook scanner, and new v5 packages cover all ten families.
+- Do not train/promote new v4 artifacts or use trained-mode runs as the first
+  validation of rebuilt features.
+- Build v5 packages first, evaluate against v4 and manual decisions on
+  overlapping out-of-sample candidates, then use `--signal-only` → `--paper` →
+  demo/live promotion gates.
+
+---
+
+## What is already documented and verified
+
+- `docs/system/24_V5_MODEL_BUILD_PLAYBOOK.md`: feature selection, splits,
+  manual-label experiments, training/calibration, manifests, validation gates,
+  rollout, packaging.
+- `docs/system/23_MANUAL_MODE_AND_DECISION_JOURNAL.md`: workflows, profiles,
+  competition, reason codes, commands, safety.
+- `docs/data/12_MANUAL_LABELS_AND_DECISION_JOURNAL.md`: journal/label schema,
+  causality, learning-loop dataset contract.
+- `docs/system/03_CONFIGURATION.md`, `11_RUNTIME_AND_ENTRYPOINT.md`,
+  `21_SIGNAL_ENGINES.md`, `RUNBOOK.md`, `README.md`, `AGENTS.md`: schema 5,
+  accounts, bands, manual/trained coexistence.
+- Closeout verification passed: **579 tests**, `tools/check_docs.py` clean,
+  `runner.py check demo/live1` OK, `tools playbook verify --version v1` OK.
+
+---
+
+## Next-run steps
+
+1. **Confirm local data prerequisites** (gitignored): `data/models` manifests,
+   `data/ticks`, `data/history`, optionally `settings.test.json`.
+2. **Use manual signal-only for label collection**:
+   edit `settings.test.json` or a local copy so `accounts.demo.signal_set =
+   "manual"`, then `runner.py check demo --test` and
+   `runner.py demo --test --signal-only`; review with `tools manual journal`,
+   `compare`, `backtest`, `dataset`.
+3. **Finalize v5 feature schema:** causal rebuilt feature blocks, version pin,
+   leakage tests, update `docs/data/09_MODEL_INPUTS.md`.
+4. **Build v5 datasets:** synthetic/live splits, provenance labels, joined
+   manual-decision labels only as auxiliary experiments.
+5. **Train/calibrate v5 models:** baseline win-probability + manual imitation /
+   ranking / hybrid experiments; record all provenance in manifests.
+6. **Evaluate:** find closing stats to compare v4 vs v5 vs manual: placement
+   win rate, Wilson CI, EV, calibration, drawdown, per-asset/day consistency,
+   conflict frequency; require out-of-sample improvement.
+7. **Package paper first:** write `data/models/{asset}/v5.json` with
+   `promotion_scope: paper`, run `runner.py check <account>`, signal-only/paper
+   review, then demo/live only after explicit gates.
+
+---
+
+## Open guardrails
+
+- No secrets in repo; balance ids committed by owner decision; keep
+  `settings.test.json` and `data/` untracked.
+- No random time-series splits; no future data in features/labels; ties/draws
+  are never mapped to win/loss.
+- Dynamic stake remains disabled by default; base stake is the minimum;
+  fixed/martingale/dynamic mutually exclusive; settings/profiles/scoring/playbook
+  are static for the run.
+- No live orders during closeout or signal-only/paper review.

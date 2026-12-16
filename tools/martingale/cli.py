@@ -66,15 +66,9 @@ def _parser() -> argparse.ArgumentParser:
         default=10,
         help="target busts the account should survive when --balance is used (default 10)",
     )
-    calc.add_argument(
-        "--settings",
-        default=None,
-        help="optional settings file used to resolve the payout floor",
-    )
-
-    set_cmd = sub.add_parser("set", parents=[common], help="write the ladder into a settings file")
-    set_cmd.add_argument("--stake", type=float, default=None, help="initial base stake (defaults to execution.stake)")
-    set_cmd.add_argument("--settings", default=str(ROOT / "settings.json"))
+    set_cmd = sub.add_parser("set", parents=[common], help="write the account ladder into settings.json")
+    set_cmd.add_argument("account", help="account name declared in settings.json")
+    set_cmd.add_argument("--stake", type=float, default=None, help="initial base stake (defaults to the account stake)")
     set_cmd.add_argument(
         "--on-bust",
         choices=("halt", "reset"),
@@ -93,10 +87,10 @@ def _parser() -> argparse.ArgumentParser:
     set_cmd.add_argument("--dry-run", action="store_true", help="validate and print diff without writing")
 
     show = sub.add_parser("show", parents=[common], help="show configured ladder and persisted state")
-    show.add_argument("--settings", default=str(ROOT / "settings.json"))
+    show.add_argument("account", help="account name declared in settings.json")
 
     reset = sub.add_parser("reset", parents=[common], help="clear persisted ladder state")
-    reset.add_argument("--settings", default=str(ROOT / "settings.json"))
+    reset.add_argument("account", help="account name declared in settings.json")
     reset.add_argument("--asset", default=None, help="lane asset symbol (default: all lanes for this account)")
     return parser
 
@@ -108,9 +102,11 @@ def _settings_path(value: str) -> Path:
     return path
 
 
-def _load(path: Path) -> Settings:
+def _load(path: Path, account: Optional[str] = None) -> Settings:
     try:
-        return load_settings(path, repo_root=path.resolve().parent)
+        return load_settings(
+            path, account=account, repo_root=path.resolve().parent
+        )
     except SettingsError as exc:
         raise ValueError(f"settings error: {exc}") from exc
 
@@ -123,23 +119,15 @@ def _effective_payout_floor(settings: Settings) -> Dict[str, Any]:
     if execution.payout is not None:
         candidates["execution.payout"] = float(execution.payout)
     for lane in settings.lanes:
-        path = settings.resolve(lane.signal.calibration_path)
-        if not path.is_file():
+        floor = getattr(lane.signal, "payout_floor", None)
+        if floor is None:
             continue
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            value = float(floor)
+        except (TypeError, ValueError):
             continue
-        if not isinstance(payload, Mapping):
-            continue
-        floor = payload.get("payout_floor")
-        if floor is not None:
-            try:
-                value = float(floor)
-            except (TypeError, ValueError):
-                continue
-            if 0.0 < value < 1.0:
-                candidates[f"{lane.symbol}:payout_floor"] = value
+        if 0.0 < value < 1.0:
+            candidates[f"{lane.symbol}:payout_floor"] = value
     payout = min(candidates.values()) if candidates else DEFAULT_PAYOUT_RATE
     return {
         "payout_rate": payout,
@@ -287,9 +275,7 @@ def _calc(args: argparse.Namespace) -> int:
     if args.stake is None and args.balance is None:
         raise ValueError("calc requires --stake (or --balance to derive base from bust budget)")
     settings = None
-    if args.settings:
-        settings = _load(_settings_path(args.settings))
-    floor_info = _effective_payout_floor(settings) if settings is not None else {
+    floor_info = {
         "payout_rate": DEFAULT_PAYOUT_RATE,
         "sources": {},
     }
@@ -342,7 +328,7 @@ def _backup_dir(settings: Settings, settings_path: Path) -> Path:
 
 
 def _validate_candidate(
-    payload: Mapping[str, Any], settings_path: Path, repo_root: Path
+    payload: Mapping[str, Any], settings_path: Path, repo_root: Path, account: str
 ) -> Settings:
     handle = tempfile.NamedTemporaryFile(
         mode="w",
@@ -357,7 +343,7 @@ def _validate_candidate(
         with handle:
             json.dump(payload, handle, indent=2)
             handle.write("\n")
-        return load_settings(temp_path, repo_root=repo_root)
+        return load_settings(temp_path, account=account, repo_root=repo_root)
     finally:
         try:
             temp_path.unlink()
@@ -366,22 +352,25 @@ def _validate_candidate(
 
 
 def _set(args: argparse.Namespace) -> int:
-    path = _settings_path(args.settings)
+    path = _settings_path(str(ROOT / "settings.json"))
     if not path.is_file():
         raise ValueError(f"settings file not found: {path}")
-    settings = _load(path)
+    settings = _load(path, args.account)
     repo_root = path.resolve().parent
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError("settings file must contain a JSON object")
-    execution = raw.setdefault("execution", {})
-    if not isinstance(execution, dict):
-        raise ValueError("settings.execution must be an object")
-    existing_martingale = execution.get("martingale")
+    accounts = raw.get("accounts")
+    if not isinstance(accounts, dict) or args.account not in accounts:
+        raise ValueError(f"account {args.account!r} is not in settings.accounts")
+    account_entry = accounts[args.account]
+    if not isinstance(account_entry, dict):
+        raise ValueError(f"accounts.{args.account} must be an object")
+    existing_martingale = account_entry.get("martingale")
     if existing_martingale is not None and not isinstance(existing_martingale, dict):
-        raise ValueError("settings.execution.martingale must be an object")
+        raise ValueError(f"accounts.{args.account}.martingale must be an object")
     existing_martingale = dict(existing_martingale or {})
-    old_stake = float(execution.get("stake", settings.execution.stake))
+    old_stake = float(account_entry.get("stake", settings.execution.stake))
     base = float(args.stake if args.stake is not None else old_stake)
     if base <= 0:
         raise ValueError("--stake must be > 0")
@@ -406,35 +395,6 @@ def _set(args: argparse.Namespace) -> int:
     amounts = compute_martingale_amounts(
         base, payout, levels=max_level, rounding=args.rounding
     )
-    # Reconcile per-lane stake overrides instead of silently leaving a mismatch.
-    assets = raw.get("assets")
-    if isinstance(assets, list):
-        for entry in assets:
-            if not isinstance(entry, dict):
-                continue
-            lane_stake = entry.get("stake")
-            if lane_stake is None:
-                continue
-            value = float(lane_stake)
-            if abs(value - old_stake) <= 1e-9:
-                entry["stake"] = base
-            elif abs(value - base) > 1e-9:
-                raise ValueError(
-                    f"lane {entry.get('symbol')!r} stake {value:g} differs from "
-                    f"base stake {base:g}; reconcile it manually"
-                )
-    elif isinstance(raw.get("asset"), dict):
-        asset_entry = raw["asset"]
-        lane_stake = asset_entry.get("stake")
-        if lane_stake is not None:
-            value = float(lane_stake)
-            if abs(value - old_stake) <= 1e-9:
-                asset_entry["stake"] = base
-            elif abs(value - base) > 1e-9:
-                raise ValueError(
-                    f"lane {asset_entry.get('symbol')!r} stake {value:g} differs "
-                    f"from base stake {base:g}; reconcile it manually"
-                )
     if args.enable:
         enabled = True
     elif args.disable:
@@ -453,8 +413,9 @@ def _set(args: argparse.Namespace) -> int:
         if args.halt_scope is not None
         else str(existing_martingale.get("halt_scope", "lane"))
     )
-    execution["stake"] = base
-    execution["martingale"] = {
+    account_entry["stake"] = base
+    account_entry["stake_mode"] = "martingale" if enabled else "fixed"
+    account_entry["martingale"] = {
         "enabled": bool(enabled),
         "payout_rate": round(payout, 6),
         "max_level": max_level,
@@ -462,7 +423,7 @@ def _set(args: argparse.Namespace) -> int:
         "on_bust": on_bust,
         "halt_scope": halt_scope,
     }
-    validated = _validate_candidate(raw, path, repo_root)
+    validated = _validate_candidate(raw, path, repo_root, args.account)
     payload = _ladder_payload(
         base,
         payout,
@@ -473,6 +434,7 @@ def _set(args: argparse.Namespace) -> int:
     payload.update(
         {
             "settings": str(path),
+            "account": args.account,
             "enabled": bool(enabled),
             "on_bust": on_bust,
             "halt_scope": halt_scope,
@@ -487,6 +449,7 @@ def _set(args: argparse.Namespace) -> int:
             print(json.dumps(payload, indent=2, sort_keys=True))
         else:
             _print_ladder(payload, title="MARTINGALE SET (DRY RUN)")
+            print(f"  Account             : {args.account}")
             print(f"  Enabled             : {enabled}")
             print(f"  On bust             : {on_bust} (halt_scope={halt_scope})")
             print(f"  Settings            : {path}")
@@ -507,6 +470,7 @@ def _set(args: argparse.Namespace) -> int:
         print(json.dumps(payload, indent=2, sort_keys=True))
     else:
         _print_ladder(payload, title="MARTINGALE SET")
+        print(f"  Account             : {args.account}")
         print(f"  Enabled             : {enabled}")
         print(f"  On bust             : {on_bust} (halt_scope={halt_scope})")
         print(f"  Settings            : {path}")
@@ -517,8 +481,8 @@ def _set(args: argparse.Namespace) -> int:
 
 
 def _show(args: argparse.Namespace) -> int:
-    path = _settings_path(args.settings)
-    settings = _load(path)
+    path = _settings_path(str(ROOT / "settings.json"))
+    settings = _load(path, args.account)
     floor_info = _effective_payout_floor(settings)
     martingale = settings.execution.martingale
     state_path = martingale_state_path(settings)
@@ -536,6 +500,7 @@ def _show(args: argparse.Namespace) -> int:
     } if isinstance(states, dict) else {}
     payload = {
         "settings": str(path),
+        "account": args.account,
         "enabled": martingale.enabled,
         "max_level": martingale.max_level,
         "payout_rate": martingale.payout_rate,
@@ -555,6 +520,7 @@ def _show(args: argparse.Namespace) -> int:
         return 0
     print("MARTINGALE CONFIG")
     print(f"  Settings            : {path}")
+    print(f"  Account             : {args.account}")
     print(f"  Enabled             : {martingale.enabled}")
     print(f"  Max level           : {martingale.max_level}")
     print(f"  Payout rate         : {martingale.payout_rate:.4f}")
@@ -590,8 +556,8 @@ def _show(args: argparse.Namespace) -> int:
 
 
 def _reset(args: argparse.Namespace) -> int:
-    path = _settings_path(args.settings)
-    settings = _load(path)
+    path = _settings_path(str(ROOT / "settings.json"))
+    settings = _load(path, args.account)
     state_path = martingale_state_path(settings)
     store = MartingaleStateStore(state_path)
     if args.asset:

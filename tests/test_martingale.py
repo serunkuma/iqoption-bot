@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from engines.contracts import RuntimeState
 from engines.execution.blitz import BlitzExecutionEngine
@@ -214,35 +215,24 @@ class MartingaleSettingsTest(unittest.TestCase):
                         execution={"stake": 1.0, "martingale": block},
                     )
 
-    def test_lane_stake_mismatch_rejected_when_enabled(self) -> None:
-        write_settings(self.root)
-        raw = json.loads((self.root / "settings.json").read_text(encoding="utf-8"))
-        raw["schema_version"] = 4
-        raw.pop("asset", None)
-        raw["assets"] = [
-            {
-                "symbol": "US2000_N",
-                "active_id": 1473,
-                "signal": raw["signal"],
-                "stake": 1.0,
-            },
-            {
-                "symbol": "XAUUSD_op",
-                "active_id": 1912,
-                "signal": raw["signal"],
-                "stake": 2.0,
-            },
-        ]
-        raw["execution"]["martingale"] = {
-            "enabled": True,
-            "payout_rate": 0.86,
-            "max_level": 3,
-            "amounts": {"level_1": 1.0, "level_2": 3.0, "level_3": 6.0},
-        }
-        path = self.root / "settings.json"
-        path.write_text(json.dumps(raw), encoding="utf-8")
+    def test_account_stake_mismatch_rejected_when_enabled(self) -> None:
         with self.assertRaises(SettingsError):
-            load_settings(path, repo_root=self.root)
+            write_settings(
+                self.root,
+                execution={
+                    "stake": 2.0,
+                    "martingale": {
+                        "enabled": True,
+                        "payout_rate": 0.86,
+                        "max_level": 3,
+                        "amounts": {
+                            "level_1": 1.0,
+                            "level_2": 3.0,
+                            "level_3": 6.0,
+                        },
+                    },
+                },
+            )
 
 
 class MartingalePolicyTest(unittest.TestCase):
@@ -376,7 +366,7 @@ class MartingalePolicyTest(unittest.TestCase):
         path = martingale_state_path(settings)
         self.assertEqual(self.root / "data" / "trade" / "martingale-state.json", path)
         key = martingale_state_key(settings, "BTCUSD_otc")
-        self.assertEqual("demo:demo:BTCUSD_otc", key)
+        self.assertEqual("demo:test:BTCUSD_otc", key)
         policy = build_stake_policy(settings, asset="BTCUSD_otc")
         self.assertTrue(policy.snapshot()["enabled"])
 
@@ -667,8 +657,9 @@ class MartingaleCliTest(unittest.TestCase):
     def _run(self, argv):
         out = io.StringIO()
         err = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = martingale_cli.main(argv)
+        with mock.patch.object(martingale_cli, "ROOT", self.root):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = martingale_cli.main(argv)
         return code, out.getvalue(), err.getvalue()
 
     def test_calc_default_and_max_level(self) -> None:
@@ -709,18 +700,17 @@ class MartingaleCliTest(unittest.TestCase):
         code, out, _ = self._run(
             [
                 "set",
+                "test",
                 "--stake",
                 "1",
                 "--max-level",
                 "5",
                 "--enable",
-                "--settings",
-                str(self.settings_path),
             ]
         )
         self.assertEqual(0, code)
         raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
-        martingale = raw["execution"]["martingale"]
+        martingale = raw["accounts"]["test"]["martingale"]
         self.assertTrue(martingale["enabled"])
         self.assertEqual(5, martingale["max_level"])
         self.assertEqual(28.0, martingale["amounts"]["level_5"])
@@ -730,18 +720,17 @@ class MartingaleCliTest(unittest.TestCase):
         backups = list((self.root / "data" / "backups" / "settings").glob("*.bak.*"))
         self.assertEqual(1, len(backups))
 
-        code, out, _ = self._run(
-            ["set", "--disable", "--settings", str(self.settings_path)]
-        )
+        code, out, _ = self._run(["set", "test", "--disable"])
         self.assertEqual(0, code)
         raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
-        self.assertFalse(raw["execution"]["martingale"]["enabled"])
-        self.assertEqual(5, raw["execution"]["martingale"]["max_level"])
+        self.assertFalse(raw["accounts"]["test"]["martingale"]["enabled"])
+        self.assertEqual(5, raw["accounts"]["test"]["martingale"]["max_level"])
 
     def test_set_on_bust_halt_scope(self) -> None:
         code, _, _ = self._run(
             [
                 "set",
+                "test",
                 "--stake",
                 "1",
                 "--on-bust",
@@ -749,13 +738,11 @@ class MartingaleCliTest(unittest.TestCase):
                 "--halt-scope",
                 "account",
                 "--enable",
-                "--settings",
-                str(self.settings_path),
             ]
         )
         self.assertEqual(0, code)
         raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
-        martingale = raw["execution"]["martingale"]
+        martingale = raw["accounts"]["test"]["martingale"]
         self.assertEqual("halt", martingale["on_bust"])
         self.assertEqual("account", martingale["halt_scope"])
 
@@ -764,14 +751,13 @@ class MartingaleCliTest(unittest.TestCase):
         code, out, _ = self._run(
             [
                 "set",
+                "test",
                 "--stake",
                 "1",
                 "--max-level",
                 "4",
                 "--enable",
                 "--dry-run",
-                "--settings",
-                str(self.settings_path),
             ]
         )
         self.assertEqual(0, code)
@@ -782,13 +768,12 @@ class MartingaleCliTest(unittest.TestCase):
         code, _, err = self._run(
             [
                 "set",
+                "test",
                 "--stake",
                 "1",
                 "--payout",
                 "0.87",
                 "--enable",
-                "--settings",
-                str(self.settings_path),
             ]
         )
         self.assertEqual(2, code)
@@ -796,7 +781,7 @@ class MartingaleCliTest(unittest.TestCase):
 
     def test_show_and_reset_state(self) -> None:
         code, out, _ = self._run(
-            ["set", "--stake", "1", "--max-level", "4", "--enable", "--settings", str(self.settings_path)]
+            ["set", "test", "--stake", "1", "--max-level", "4", "--enable"]
         )
         self.assertEqual(0, code)
         settings = load_settings(self.settings_path, repo_root=self.root)
@@ -805,14 +790,14 @@ class MartingaleCliTest(unittest.TestCase):
             key,
             {"level": 2, "consecutive_losses": 1, "max_level": 4, "busts": 0},
         )
-        code, out, _ = self._run(["show", "--settings", str(self.settings_path), "--json"])
+        code, out, _ = self._run(["show", "test", "--json"])
         self.assertEqual(0, code)
         payload = json.loads(out)
         self.assertTrue(payload["enabled"])
         self.assertEqual(4, payload["max_level"])
         self.assertIn(key, payload["states"])
         code, out, _ = self._run(
-            ["reset", "--asset", "BTCUSD_otc", "--settings", str(self.settings_path), "--json"]
+            ["reset", "test", "--asset", "BTCUSD_otc", "--json"]
         )
         self.assertEqual(0, code)
         payload = json.loads(out)

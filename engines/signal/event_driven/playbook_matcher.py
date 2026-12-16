@@ -30,6 +30,71 @@ MATCHER_POLICY_SCHEMA_VERSION = "1.0.0"
 
 DEFAULT_MATCHER_POLICY_PATH = Path("config/playbooks/matcher-policy.json")
 
+#: Last-resort band table; the matcher policy file is the source of truth.
+FALLBACK_PROBABILITY_BANDS: Tuple[Dict[str, Any], ...] = (
+    {"id": "below_breakeven", "min_probability": 0.0, "cap": 1.0, "admission": "deny"},
+    {"id": "edge_low", "min_probability": 0.5376, "cap": 1.0, "admission": "allow_fixed"},
+    {"id": "edge_moderate", "min_probability": 0.58, "cap": 1.5, "admission": "allow"},
+    {"id": "edge_high", "min_probability": 0.62, "cap": 2.0, "admission": "allow"},
+)
+
+ADMISSION_VALUES = ("deny", "allow_fixed", "allow")
+
+
+def sorted_probability_bands(bands: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    return sorted(
+        (dict(band) for band in bands),
+        key=lambda item: float(item.get("min_probability", 0.0)),
+    )
+
+
+def classify_probability_band(
+    probability: Any, bands: Sequence[Mapping[str, Any]]
+) -> Optional[Dict[str, Any]]:
+    """Return the band whose floor the probability clears, or None."""
+
+    if isinstance(probability, bool) or probability is None:
+        return None
+    try:
+        value = float(probability)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value) or value < 0.0 or value > 1.0:
+        return None
+    selected: Optional[Dict[str, Any]] = None
+    for band in sorted_probability_bands(bands):
+        if value >= float(band.get("min_probability", 0.0)):
+            selected = band
+    return selected
+
+
+def probability_admission(
+    probability: Any, bands: Sequence[Mapping[str, Any]]
+) -> Tuple[str, str]:
+    """Return ``(band_id, admission)``; unknown probabilities deny."""
+
+    band = classify_probability_band(probability, bands)
+    if band is None:
+        return "unknown", "deny"
+    band_id = str(band.get("id") or "unknown")
+    admission = str(band.get("admission") or "").strip().lower()
+    if admission not in ADMISSION_VALUES:
+        admission = "deny" if band_id == "below_breakeven" else "allow"
+    return band_id, admission
+
+
+def probability_bands_for_settings(settings: Any) -> List[Dict[str, Any]]:
+    """Resolve the canonical band table from the playbook policy file."""
+
+    playbook_settings = getattr(settings, "playbook", None)
+    root = getattr(settings, "repo_root", None)
+    policy_path = getattr(playbook_settings, "policy_path", None)
+    try:
+        policy = load_matcher_policy(policy_path, repo_root=root)
+        return sorted_probability_bands(policy.payload.get("probability_bands") or ())
+    except Exception:
+        return [dict(band) for band in FALLBACK_PROBABILITY_BANDS]
+
 
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
@@ -191,6 +256,11 @@ def _validate_policy(payload: Mapping[str, Any]) -> None:
             raise ValueError("matcher policy band cap must be >= 1.0")
         if minimum is None or not 0.0 <= minimum <= 1.0:
             raise ValueError("matcher policy band min_probability must be 0..1")
+        admission = band.get("admission")
+        if admission is not None and str(admission).strip().lower() not in ADMISSION_VALUES:
+            raise ValueError(
+                "matcher policy band admission must be deny/allow_fixed/allow"
+            )
     for key in ("conviction_weights", "sizing_axis_weights"):
         weights = payload.get(key)
         if not isinstance(weights, Mapping) or not weights:
@@ -566,6 +636,13 @@ class PlaybookMatcher:
                 selected = band
         return dict(selected), float(selected.get("cap", 1.0) or 1.0)
 
+    @property
+    def probability_bands(self) -> List[Dict[str, Any]]:
+        return [dict(band) for band in self.bands]
+
+    def probability_admission(self, probability: Any) -> Tuple[str, str]:
+        return probability_admission(probability, self.bands)
+
     def evaluate_row(
         self,
         row: Mapping[str, Any],
@@ -638,6 +715,8 @@ class PlaybookMatcher:
             "sizing": {
                 "conviction": 0.0,
                 "band_id": "none",
+                "probability_band": "unknown",
+                "admission": "deny",
                 "band_cap": 1.0,
                 "probability_used": 0.0,
                 "probability_source": probability_source,
@@ -768,6 +847,11 @@ class PlaybookMatcher:
         conviction = max(0.0, min(1.0, raw_conviction * confidence_weight))
         band, band_cap = self._probability_band(used_probability)
         effective_band_cap = band_cap if confidence_weight > 0 else 1.0
+        band_admission = str(band.get("admission") or "").strip().lower()
+        if band_admission not in ADMISSION_VALUES:
+            band_admission = (
+                "deny" if str(band.get("id")) == "below_breakeven" else "allow"
+            )
 
         result = dict(base_decision)
         result.update(
@@ -846,12 +930,15 @@ class PlaybookMatcher:
                         6,
                     ),
                     "probability_band": band.get("id"),
+                    "admission": band_admission,
                     "band_cap": effective_band_cap,
                     "conviction": round(conviction, 6),
                 },
                 "sizing": {
                     "conviction": round(conviction, 6),
                     "band_id": band.get("id"),
+                    "probability_band": band.get("id"),
+                    "admission": band_admission,
                     "band_cap": effective_band_cap,
                     "raw_band_cap": band_cap,
                     "probability_used": round(used_probability, 6),
@@ -875,14 +962,20 @@ def build_playbook_matcher(settings: Any) -> Optional[PlaybookMatcher]:
 
 
 __all__ = [
+    "ADMISSION_VALUES",
+    "FALLBACK_PROBABILITY_BANDS",
     "MATCHER_DECISION_SCHEMA_VERSION",
     "MATCHER_POLICY_SCHEMA_VERSION",
     "MatcherPolicy",
     "PlaybookBundle",
     "PlaybookMatcher",
     "build_playbook_matcher",
+    "classify_probability_band",
     "derive_policy_features",
     "flatten_candidate",
     "load_bundle",
     "load_matcher_policy",
+    "probability_admission",
+    "probability_bands_for_settings",
+    "sorted_probability_bands",
 ]

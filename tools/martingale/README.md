@@ -17,17 +17,17 @@ with `--enable`.
 # Optional cent-precision ladder (fractional stakes need demo verification)
 .\.venv\Scripts\python.exe -m tools martingale calc --stake 1 --rounding cent
 
-# Write the ladder into settings; enable or disable explicitly
-.\.venv\Scripts\python.exe -m tools martingale set --stake 1 --settings settings.live.json --enable
-.\.venv\Scripts\python.exe -m tools martingale set --stake 1 --on-bust halt --halt-scope lane --settings settings.live.json
-.\.venv\Scripts\python.exe -m tools martingale set --settings settings.live.json --disable
-.\.venv\Scripts\python.exe -m tools martingale set --stake 1 --max-level 5 --settings settings.live.json --enable --dry-run
+# Write the account ladder into settings.json; enable or disable explicitly
+.\.venv\Scripts\python.exe -m tools martingale set live1 --stake 1 --enable
+.\.venv\Scripts\python.exe -m tools martingale set live1 --stake 1 --on-bust halt --halt-scope lane
+.\.venv\Scripts\python.exe -m tools martingale set live1 --disable
+.\.venv\Scripts\python.exe -m tools martingale set live1 --stake 1 --max-level 5 --enable --dry-run
 
-# Inspect configuration and persisted per-asset loss streak
-.\.venv\Scripts\python.exe -m tools martingale show --settings settings.live.json
+# Inspect configuration and persisted per-asset/account loss streak
+.\.venv\Scripts\python.exe -m tools martingale show live1
 
 # Clear persisted state
-.\.venv\Scripts\python.exe -m tools martingale reset --asset US2000_N --settings settings.live.json
+.\.venv\Scripts\python.exe -m tools martingale reset live1 --asset US2000_N
 ```
 
 ## Ladder math
@@ -45,8 +45,8 @@ only over-recovers.
 
 ## Runtime behavior
 
-- `execution.martingale.enabled: false` keeps the existing fixed stake.
-- Enabled uses one ladder per asset lane with `max_level` levels.
+- The account ladder lives under `accounts.<name>.martingale`; `enabled: false` keeps fixed stake.
+- Enabled uses one ladder per asset lane with `max_level` levels; `accounts.<name>.stake` is level 1.
 - A **win** resets to level 1.
 - A **draw stays on the same level** and keeps the loss streak.
 - A loss advances one level.
@@ -56,8 +56,8 @@ only over-recovers.
     (`martingale_bust_halted`); other lanes keep trading;
   - `halt` with `halt_scope: "account"`: halt through the shared guard so every
     lane stops.
-- State persists per mode/account/asset in `data/trade/martingale-state.json`.
-  A persisted lane halt also survives restarts; `tools martingale reset --asset ...`
+- State persists per account/asset in `data/trade/martingale-state.json` (the key includes the account name).
+  A persisted lane halt also survives restarts; `tools martingale reset <account> --asset ...`
   clears both the streak and the lane halt. If a persisted level exceeds a
   lowered `max_level`, startup fails closed and tells the operator to run
   `tools martingale reset`.

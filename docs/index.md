@@ -77,6 +77,7 @@ Status: Current
 ## Planning — How We’re Building It
 
 - [Active Build Plan](planning/active-build-plan.md) - The single active plan: history harvesting, dataset export, IQ-owned models
+- [V5 Next-Run Context](planning/v5-next-run-context.md) - One-page handoff for the next model-building run
 - [Historical: Phase 3 ML Pipeline](planning/phase-3-ml-pipeline-and-validation.md) — Superseded IQ training plan; IQ now owns training
 - [Historical: ML Runtime and Signal Selection](planning/ml-runtime-and-signal-selection.md) — Superseded router design; the event filter concept survives
 - [Historical: Phase 1 Tick Capture](planning/phase-1-tick-capture-hardening.md) — Former receiver/store plan

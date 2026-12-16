@@ -49,6 +49,8 @@ DECISION_REASON_CODES = (
     "manual_skip",
     "manual_watch",
     "matcher_error",
+    "below_breakeven",
+    "probability_unknown",
     "unscored",
 )
 
@@ -75,6 +77,7 @@ REASON_CODE_CATEGORIES = {
         "playbook_excluded",
         "watch_status",
     ),
+    "probability_band": ("below_breakeven", "probability_unknown"),
     "competition": ("signal_conflict", "no_clear_signal", "not_selected"),
     "execution": (
         "open_trade",
@@ -128,7 +131,15 @@ def reason_codes_from_text(reason: str, decision: str = "", vetoes: Sequence[str
             codes.append("watch_status")
         else:
             codes.append("playbook_veto")
-    if "below_threshold" in text or "below_score" in text or "below" in text:
+    if "below_breakeven" in text:
+        codes.append("below_breakeven")
+    if "probability_unknown" in text:
+        codes.append("probability_unknown")
+    if (
+        "below_threshold" in text
+        or "below_score" in text
+        or ("below" in text and "below_breakeven" not in text)
+    ):
         codes.append("score_below_cutoff")
     if "shadow_probation" in text or "watch" in text:
         codes.append("watch_status")

@@ -9,6 +9,82 @@ Status: Current
 
 ---
 
+## Starting state for the next run
+
+Do not start from memory or old chat; use the current schema-5 repository
+state below.
+
+### Current runtime and configuration
+
+- `settings.json` (schema 5) is the single tracked document:
+  - `lanes[]`: global assets (`US2000_N`, `XAUUSD_op`, `USSPX500_N`,
+    `USOUSD_op`, `DXY`) with tick sizes and UTC+03:00 schedules.
+  - `signal_sets`: `trained_v4`, `trained_v4_live`, and `manual`.
+  - `accounts`: `demo` (port 8767, demo balance `108121381`, `trained_v4`) and
+    `live1` (port 8766, pinned live balance, `trained_v4_live`), both fixed $1,
+    max 5 open trades, one per asset.
+- `settings.test.json` is a local gitignored full-copy sandbox selected by
+  runner commands with `--test`; tools always read `settings.json`.
+- `config/manual/` contains `profiles.json` (`auto_route: true`, 300s
+  hysteresis, shared `scoring.json`), `scoring.json`, and the three gate/cooldown
+  overlays `balanced.json`, `trend_continuation.json`, `range_rotation.json`.
+- `config/playbooks/v1/` is the frozen playbook/scorecard bundle;
+  `config/playbooks/matcher-policy.json` holds the four probability bands,
+  derived matcher features, vetoes, and sizing weights.
+- Decision journals live at `data/decisions/{source}/{run_id}/`; replay uses
+  `data/decisions/replay/{run_id}/`. They contain the probability band,
+  reason codes, profile/policy hashes, and 60s labels for learning-loop work.
+
+### Commands available now
+
+```powershell
+.\.venv\Scripts\python.exe runner.py demo
+.\.venv\Scripts\python.exe runner.py live1
+.\.venv\Scripts\python.exe runner.py demo --paper
+.\.venv\Scripts\python.exe runner.py demo --signal-only
+.\.venv\Scripts\python.exe runner.py check demo
+.\.venv\Scripts\python.exe runner.py check live1
+.\.venv\Scripts\python.exe runner.py demo --test
+.\.venv\Scripts\python.exe runner.py replay demo --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
+.\.venv\Scripts\python.exe -m tools manual journal --run latest --format md
+.\.venv\Scripts\python.exe -m tools manual compare --run latest --model v4
+.\.venv\Scripts\python.exe -m tools manual backtest --run latest --asset US2000_N
+.\.venv\Scripts\python.exe -m tools playbook verify --version v1
+```
+
+There is no `runner.py paper` command, no `--settings` flag, and no live
+confirmation flag. Use the account name as the command and `--paper` /
+`--signal-only` as mutually exclusive modifiers.
+
+### v4 legacy boundary
+
+The v4 trained route is **legacy for this next phase**. Existing v4 packages
+keep their six-family candidate universe unless metadata explicitly opts into
+`event2_continuation`; v4 trained mode is not the target for new runs. Do not
+train or promote new v4 artifacts, and do not use trained-mode runs as the
+first test of a rebuilt feature layer. Build v5 packages first, then test them
+in `--signal-only` and `--paper` before demo/live promotion.
+
+Manual mode is already selectable per account with
+`accounts.<name>.signal_set = "manual"` (or in `settings.test.json`); manual
+admission requires `playbook.enabled` with `shadow` or `enforce`. Use manual
+signal-only runs to collect decision labels while preparing v5.
+
+### Local prerequisites (gitignored)
+
+A clean checkout does not contain `data/models/`, `data/ticks/`,
+`data/history/`, or `data/decisions/`. Before running account checks or
+training:
+
+1. regenerate or restore the required package manifests/artifacts under
+   `data/models/`;
+2. ensure the tick/history corpora exist under `data/ticks/` and
+   `data/history/`;
+3. create `settings.test.json` locally only if experimenting with alternate
+   signal sets/stakes; never commit it.
+
+---
+
 ## Objective
 
 Build and promote a v5 trained event package for directional win probability
@@ -143,13 +219,14 @@ AUC/accuracy alone is not promotion evidence.
 ## 6. Paper and live rollout
 
 1. Promote paper manifest only after holdout/live validation report is attached.
-2. Run `runner.py check` and a signal-only or paper session; inspect decision
+2. Run `runner.py check <account>` and a signal-only/paper session (`runner.py <account> --signal-only` or `--paper`); inspect decision
    journal/`eval_trade` receipts and match rate.
-3. Paper run: observe tick-ingress warm-up, real-time serving drift, conflicts,
-   and settlement/report reconciliation.
+3. Local paper session (`runner.py <account> --paper`): observe tick-ingress
+   warm-up, real-time serving drift, conflicts, and settlement/report
+   reconciliation.
 4. Demo run: same package with demo gates.
 5. Live promotion requires the existing live gate: pinned balance id, live
-   scope manifest, `--i-understand-live`, kill switch, and explicit operator
+   scope manifest, pinned account balance, kill switch, and explicit operator
    decision. No package is auto-promoted to live.
 
 ---
@@ -175,7 +252,7 @@ This keeps trade autopsy working without v5-specific code paths.
 - [ ] train baseline + manual-imitation + ranker + hybrid experiments
 - [ ] run `tools manual journal/compare/dataset` on available decision journals
 - [ ] evaluate v4 vs v5 vs manual on held-out live ticks
-- [ ] write paper manifest and run `runner.py check`
+- [ ] write paper manifest and run `runner.py check <account>`
 - [ ] signal-only/paper review before any demo/live rollout
 - [ ] update `AGENTS.md` decisions and model manifest pins
 
@@ -183,6 +260,7 @@ This keeps trade autopsy working without v5-specific code paths.
 
 ## Related Documentation
 
+- [V5 Next-Run Context](../planning/v5-next-run-context.md)
 - [Manual Mode and Decision Journal](23_MANUAL_MODE_AND_DECISION_JOURNAL.md)
 - [Manual Labels and Decision Journal](../data/12_MANUAL_LABELS_AND_DECISION_JOURNAL.md)
 - [Model Validation](09_MODEL_VALIDATION.md)

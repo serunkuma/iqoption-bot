@@ -61,7 +61,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "harvest",
         help="listen while you scroll, then store everything on Ctrl+C",
     )
-    harvest.add_argument("--settings", default="settings.json")
+    harvest.add_argument("account", help="account name declared in settings.json")
     harvest.add_argument(
         "--session",
         default=None,
@@ -87,8 +87,8 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="look back a duration instead of --from/--to, e.g. 12h or 2d",
     )
-    harvest.add_argument("--host", default=DEFAULT_CAPTURE_HOST)
-    harvest.add_argument("--port", type=int, default=DEFAULT_CAPTURE_PORT)
+    harvest.add_argument("--host", default=None, help="bridge host override (default: account bridge)")
+    harvest.add_argument("--port", type=int, default=None, help="bridge port override (default: account bridge_port)")
     harvest.add_argument("--no-derive", action="store_true", help="skip derived ticks")
     harvest.add_argument(
         "--no-validate", action="store_true", help="skip the 5s->60s rollup check"
@@ -165,7 +165,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     status = sub.add_parser("status", help="show stored candles and derived rows")
-    status.add_argument("--settings", default="settings.json")
 
     synth = sub.add_parser(
         "synthesize-ticks",
@@ -180,7 +179,6 @@ def _build_parser() -> argparse.ArgumentParser:
     synth.add_argument("--size", type=int, default=5)
     synth.add_argument("--tick-size", type=float, default=0.01)
     synth.add_argument("--seed", type=int, default=42)
-    synth.add_argument("--settings", default="settings.json")
 
     return parser
 
@@ -708,7 +706,13 @@ def _record_session(settings, args, symbol: str, window) -> Optional[Path]:
 
 
 def _harvest(args: argparse.Namespace) -> int:
-    settings = load_settings(args.settings, repo_root=ROOT)
+    settings = load_settings(
+        "settings.json", account=args.account, repo_root=ROOT
+    )
+    if args.host is None:
+        args.host = settings.bridge.host
+    if args.port is None:
+        args.port = settings.bridge.port
     root = settings.storage.history_root
     symbol = args.symbol or settings.asset.symbol or DEFAULT_SYMBOL
 
@@ -766,7 +770,7 @@ def _synthesize(args: argparse.Namespace) -> int:
     )
     from engines.storage.history_csv import candles_path, safe_asset_name
 
-    settings = load_settings(args.settings, repo_root=ROOT)
+    settings = load_settings("settings.json", repo_root=ROOT)
     from engines.market.assets import AssetRegistry, default_registry_path
 
     registry = AssetRegistry.load(default_registry_path(ROOT))
@@ -813,7 +817,7 @@ def _synthesize(args: argparse.Namespace) -> int:
 
 
 def _status(args: argparse.Namespace) -> int:
-    settings = load_settings(args.settings, repo_root=ROOT)
+    settings = load_settings("settings.json", repo_root=ROOT)
     for line in describe(settings.storage.history_root):
         print(line)
     for line in describe_ticks(settings.storage.tick_root):

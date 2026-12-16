@@ -41,7 +41,6 @@ def _parser() -> argparse.ArgumentParser:
         required=True,
         help="local time (asset schedule timezone by default), e.g. '2026-12-15 10:56' or '10:56'",
     )
-    parser.add_argument("--settings", default="settings.json", help="settings file for paths and asset timezone")
     parser.add_argument("--candidate", action="store_true", help="explain the candidate at this time, even if untraded")
     parser.add_argument("--window", type=float, default=DEFAULT_WINDOW_SECONDS, help="match window in seconds (default 60)")
     parser.add_argument(
@@ -137,7 +136,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         pass
     args = _parser().parse_args(list(argv) if argv is not None else None)
     try:
-        settings = load_settings(args.settings, repo_root=ROOT)
+        settings = load_settings("settings.json", repo_root=ROOT)
     except SettingsError as exc:
         print(f"settings error: {exc}", file=sys.stderr)
         return 2

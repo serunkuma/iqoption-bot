@@ -31,7 +31,12 @@ from .feature_schema import EVENT_TYPES, READINGS_BY_EVENT
 from .path_features import path_context_from_source
 from .filter_features import FilterFeatureBuilder
 from .package_inference import TrainedPackageEngine
-from .playbook_matcher import PlaybookMatcher, build_playbook_matcher
+from .playbook_matcher import (
+    PlaybookMatcher,
+    build_playbook_matcher,
+    probability_admission,
+    probability_bands_for_settings,
+)
 from .manual_profiles import ManualProfileRouter
 from .reentry import CHAIN_NONE, ReentryPolicy
 from .trade_classification import (
@@ -48,20 +53,6 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 
 SIGNAL_CONFLICT_MIN_GAP = 2.0
-
-
-def _probability_bucket(probability: Any) -> Optional[str]:
-    try:
-        value = float(probability)
-    except (TypeError, ValueError):
-        return None
-    pct = value * 100.0
-    if pct < 50.0:
-        return "below_50"
-    if pct >= 65.0:
-        return "65+"
-    low = int(pct // 5.0) * 5
-    return f"{low}-{low + 5}"
 
 
 def _rank_from_card(
@@ -222,6 +213,8 @@ class TriggerEngine:
         self.playbook_matcher: Optional[PlaybookMatcher] = (
             build_playbook_matcher(settings) if settings is not None else None
         )
+        #: Canonical admission bands from the matcher policy, snapshotted.
+        self._probability_bands = probability_bands_for_settings(settings)
         self.last_playbook_decision: Optional[dict[str, Any]] = None
         self._manual_router: Optional[ManualProfileRouter] = None
         self._manual_profile_meta: Optional[dict[str, Any]] = None
@@ -561,7 +554,29 @@ class TriggerEngine:
                     matcher_failures.append(
                         f"playbook_{playbook_decision.get('decision')}"
                     )
-            failures = gate_failures + matcher_failures
+            # Manual admission uses the matcher policy's probability bands: a
+            # candidate below breakeven, or one with no probability at all, is
+            # denied. Probability is the fitted manual calibration if present,
+            # otherwise the matcher's probability estimate.
+            band_failures: list[str] = []
+            if evaluation.decision is not None:
+                manual_probability: Optional[float] = None
+                if evaluation.calibrated and evaluation.probability is not None:
+                    manual_probability = evaluation.probability
+                elif isinstance(playbook_decision, Mapping):
+                    raw_probability = playbook_decision.get("probability_estimate")
+                    if raw_probability is not None:
+                        manual_probability = float(raw_probability)
+                band_id, admission = probability_admission(
+                    manual_probability, self._probability_bands
+                )
+                if admission == "deny":
+                    band_failures.append(
+                        "below_breakeven"
+                        if band_id != "unknown"
+                        else "probability_unknown"
+                    )
+            failures = gate_failures + matcher_failures + band_failures
             # Execution/availability gates shared with the trained path:
             # cooldown, open-trade occupancy, and re-entry chain/probation.
             if not failures and evaluation.decision is not None:
@@ -622,6 +637,10 @@ class TriggerEngine:
                     self._bump(state, "abstain:context_card")
                 elif matcher_failures:
                     self._bump(state, "abstain:playbook")
+                elif "below_breakeven" in failures:
+                    self._bump(state, "abstain:below_breakeven")
+                elif "probability_unknown" in failures:
+                    self._bump(state, "abstain:probability_unknown")
                 elif "cooldown" in failures:
                     self._bump(state, "abstain:cooldown")
                 elif "open_trade" in failures:
@@ -734,21 +753,18 @@ class TriggerEngine:
             elif any("context_veto" in reason for reason in reasons):
                 rejection_gate = "context_card"
                 rejection_reason = "Candidates rejected by the context card gate"
+            elif any("below_breakeven" in reason for reason in reasons):
+                rejection_gate = "probability_band"
+                rejection_reason = "Candidates below the breakeven probability band"
+            elif any("probability_unknown" in reason for reason in reasons):
+                rejection_gate = "probability_unknown"
+                rejection_reason = "Candidates had no probability estimate"
             else:
                 rejection_gate = "manual_abstain"
                 rejection_reason = "No candidate passed the calibrated gates"
             self.last_rejection = {
                 "gate": rejection_gate,
                 "reason": rejection_reason,
-            }
-            self._record_decisions(
-                state, manual_items, selected_key=None, competition=competition
-            )
-            return None
-        if competition.get("winner") is None:
-            self.last_rejection = {
-                "gate": "manual_abstain",
-                "reason": "No candidate passed the calibrated gates",
             }
             self._record_decisions(
                 state, manual_items, selected_key=None, competition=competition
@@ -764,6 +780,15 @@ class TriggerEngine:
                     if gate == "signal_conflict"
                     else "No clear winning signal; staying out"
                 ),
+            }
+            self._record_decisions(
+                state, manual_items, selected_key=None, competition=competition
+            )
+            return None
+        if competition.get("winner") is None:
+            self.last_rejection = {
+                "gate": "manual_abstain",
+                "reason": "No candidate passed the calibrated gates",
             }
             self._record_decisions(
                 state, manual_items, selected_key=None, competition=competition
@@ -1008,6 +1033,9 @@ class TriggerEngine:
                 manual_probability = probability
             elif isinstance(pb, Mapping):
                 manual_probability = pb.get("probability_estimate")
+            band_id, _admission = probability_admission(
+                manual_probability, self._probability_bands
+            )
             model_opinion = dict(card.get("model_opinion") or {}) if isinstance(card, Mapping) else {}
             if isinstance(pb, Mapping):
                 model_opinion["playbook_probability"] = pb.get("probability_estimate")
@@ -1035,7 +1063,7 @@ class TriggerEngine:
                     reason_codes=codes,
                     primary_reason=primary,
                     scores=scores,
-                    manual_probability_bucket=_probability_bucket(manual_probability),
+                    probability_band=band_id,
                     manual_probability=manual_probability,
                     playbook=(
                         {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,7 +22,7 @@ from engines.signal.event_driven.trigger import (
     TriggerEngine,
 )
 from engines.storage.decisions import DecisionJournal
-from settings import load_settings
+from settings import ManualSettings, load_settings
 from tests.event_helpers import decision_features, decision_levels, make_event
 from tests.paper_helpers import make_signal, write_settings
 from tests.test_event_package import EventPackageTest, FakePackage, snapshot_and_event
@@ -210,6 +211,16 @@ class CompetitionTest(unittest.TestCase):
 class ManualProfileRouterTest(unittest.TestCase):
     def test_preloaded_profiles_route_deterministically_and_honor_hysteresis(self) -> None:
         settings = load_settings("settings.json", repo_root=ROOT)
+        settings = replace(
+            settings,
+            manual=ManualSettings(
+                enabled=True,
+                profiles_path=Path("config/manual/profiles.json"),
+                active_profile=None,
+                auto_route=True,
+                hysteresis_seconds=300.0,
+            ),
+        )
         router = ManualProfileRouter.from_settings(settings)
         assert router is not None
         self.assertEqual(
@@ -286,7 +297,7 @@ class SignalOnlyTest(unittest.IsolatedAsyncioTestCase):
             execution={"stake": 1.0, "signal_only": True},
             manual={
                 "enabled": True,
-                "profiles_path": str(ROOT / "config" / "manual_profiles.json"),
+                "profiles_path": str(ROOT / "config" / "manual" / "profiles.json"),
                 "active_profile": "balanced",
                 "auto_route": False,
             },

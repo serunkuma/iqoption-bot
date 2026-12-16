@@ -23,14 +23,19 @@ calibration, the optional package, and the trigger. Exactly one engine is
 active per process.
 
 ```json
-"signal": {
-  "engine": "cycle_driven",
-  "calibration_path": "config/cycle_driven.bch.rule.json"
+"signal_sets": {
+  "my_set": {"engine": "event_driven", "mode": "trained", "packages": {"US2000_N": "data/models/US2000_N/v4.json"}}
+},
+"accounts": {
+  "demo": {"kind": "demo", "balance_id": 108121381, "bridge_port": 8767, "signal_set": "my_set", ...}
 }
 ```
 
-`engine` is `event_driven` or `cycle_driven`. The engines are **exclusive**:
-they switch, they never stack, and they never both open a paper trade.
+Each account selects one signal set; a set is `event_driven` or `cycle_driven`
+and has one `mode` (`manual`, `trained`, or `rule`). The engines are
+**exclusive**: they switch, they never stack, and they never both open a paper
+trade. The committed sets are `trained_v4`, `trained_v4_live`, and `manual`;
+`config/cycle_driven.bch.rule.json` is no longer shipped.
 
 ---
 
@@ -152,16 +157,17 @@ playbook IDs, setup/trigger/invalidation/risk blocks, scorecard axis details and
 evidence, veto IDs, probability source/band, conviction, and bundle/policy hashes.
 Every event-driven candidate ledger row and selected signal context carries the
 decision (renderable in `eval_trade` and `tools manual`). The lane `playbook`
-setting selects `off`, `shadow`, or `enforce`; `shadow` logs decisions without
-blocking orders and `enforce` gates on `eligible` (default allowed status:
-`validated`; `watch` is shadow-only and cannot amplify stake). The paper
-`settings.json` enables shadow mode for v1; live/demo settings remain unchanged
-until reviewed.
+setting (`playbook.mode`, global) selects `off`, `shadow`, or `enforce`;
+`shadow` logs decisions without blocking orders and `enforce` gates on
+`eligible` (default allowed status: `validated`; `watch` is shadow-only and
+cannot amplify stake). `settings.json` enables shadow mode for v1. Only
+`enforce` uses scorecard ranking/conflict gates; shadow/off ranking stays
+legacy probability/score and is order-neutral.
 
 ### Risk engine and dynamic stake
 
 `engines/risk/engine.py` sits between the signal engine and execution. Fixed,
-martingale, and dynamic stake modes are mutually exclusive; `execution.stake`
+martingale, and dynamic stake modes are mutually exclusive; `accounts.<name>.stake`
 is the base/minimum in every mode. The risk engine receives the signal,
 `playbook_decision`, balance, payout, and optional broker cap, and returns a
 journaled `RiskDecision` consumed by paper and Blitz execution; runner calls it
@@ -171,7 +177,9 @@ Dynamic stake is opt-in and disabled by default. It scales upward only from the
 base stake:
 
 - probability band gives a cap `B(p)` calibrated in the matcher policy
-  (`1.0` below breakeven, `1.25`, `1.5`, `2.0` in v1 policy);
+  (`below_breakeven` 1.0 deny, `edge_low` 1.0 allow_fixed, `edge_moderate` 1.5
+  allow, `edge_high` 2.0 allow); `edge_low` is fixed-stake only and never
+  amplifies;
 - matcher conviction `C` (`0..1`) combines score margin, weighted axis score,
   probability edge, and multi-timeframe alignment, scaled to zero for non-validated
   or non-passing decisions;
@@ -208,24 +216,37 @@ workflow and gates.
 ### Manual mode, signal-only, and shared candidate competition
 
 Manual mode remains a decision layer over shared event candidates, not a
-separate engine. `execution.signal_only` (or `runner.py paper --signal-only`)
-suppresses paper/demo/live order placement while keeping signal generation,
-playbook/risk evaluation, journals, and hypothetical risk stake for both manual
-and trained modes.
+separate engine. It is selected per account by setting `signal_set` to
+`manual` (the manual signal set points at `config/manual/profiles.json`). The
+manual decision is hard-gated by the canonical probability bands from
+`config/playbooks/matcher-policy.json`: `below_breakeven` or unknown probability
+denies; `edge_low` allows fixed stake only; `edge_moderate`/`edge_high` allow
+dynamic caps 1.5/2.0. Manual probability is the fitted manual calibration curve
+if present, else the matcher's `probability_estimate`; manual accounts therefore
+need the playbook matcher enabled (`shadow` or `enforce`).
 
-All candidates that pass their gates compete in the same tick: rank by
-playbook/scorecard total when available, else calibrated probability scaled to
-17, and require at least a 2-point gap over every other admitted candidate. An
-opposite-direction candidate inside the gap is `signal_conflict`; other in-gap
-competition is `no_clear_signal`; either means stay out with no signal.
+`runner.py <account> --signal-only` suppresses paper/demo/live order placement
+while keeping signal generation, playbook/risk evaluation, journals, and
+hypothetical 60s risk settlements for both manual and trained modes. `--paper`
+settles locally with the account risk; the two flags are mutually exclusive.
 
-Runtime manual profiles (`config/manual_profiles.json`) are preloaded and
-hashed at startup; `manual.active_profile` fixes one or `manual.auto_route`
-selects deterministically from causal structure facts with hysteresis, all
-journaled. Every candidate decision is appended to the decision journal
-(`engines/storage/decisions.py`) with canonical reason codes, scores,
-playbook/model opinions, active profile, candidate rank, `clear_winner`, and
-`signal_conflict`; see
+All candidates that pass their gates compete in the same tick: in `enforce`
+mode rank by playbook/scorecard total when available, else calibrated
+probability scaled to 17; in `shadow`/`off` rank by legacy probability/score.
+A clear winner requires at least a 2-point gap over every other admitted
+candidate. An opposite-direction candidate inside the gap is `signal_conflict`;
+other in-gap competition is `no_clear_signal`; either means stay out with no
+signal.
+
+Manual profiles live in `config/manual/`: `profiles.json` (registry, router
+rules, `auto_route: true`, 300s hysteresis), shared `scoring.json` (weights,
+caps, score floors), and `balanced.json` / `trend_continuation.json` /
+`range_rotation.json` (gate + cooldown overlays). Profiles are preloaded and
+hashed at startup; the router selects deterministically from causal structure
+facts, all journaled. Every candidate decision is appended to the decision
+journal (`engines/storage/decisions.py`) with canonical reason codes, scores,
+`probability_band` (replacing the old 5-point bucket), playbook/model opinions,
+active profile, candidate rank, `clear_winner`, and `signal_conflict`; see
 [Manual Mode and Decision Journal](23_MANUAL_MODE_AND_DECISION_JOURNAL.md) and
 [V5 Model Build Playbook](24_V5_MODEL_BUILD_PLAYBOOK.md).
 
@@ -259,8 +280,9 @@ Modes:
 | `rule` | no | streak, cycle phase, payout floor, probability floor |
 | `trained` | yes | a pinned `CycleModel` |
 
-`config/cycle_driven.bch.rule.json` is the runnable rule lane:
-`trigger_mode: "bar"`, `payout_floor: 0.86`, `min_tick_size: 1e-05`.
+A cycle rule set can still be declared as a signal set with `engine:
+cycle_driven`, `mode: rule`, and a `calibration_path`; no committed account
+uses one. Lane tick sizes are read from `lanes` and override calibration maps.
 
 ---
 
@@ -328,9 +350,8 @@ losses and can require a different event/trigger, opposite side, top-bucket
 probability, or one or more consecutive shadow wins. Both the runtime trigger
 and `signal evaluate` use the same `ReentryPolicy`; shadow-confirmation trades
 are simulated with the same one-open/cooldown rules and untraded candidates
-remain labelled in the ledger with a `sequence` snapshot. Change the chain in
-`config/event_driven.us2000.*.json` or pass `--reentry-chain chainX` to
-`signal evaluate`.
+remain labelled in the ledger with a `sequence` snapshot. Change the chain per signal set (`signal_sets.<name>.reentry_chain`
+in `settings.json`) or pass `--reentry-chain chainX` to `signal evaluate`.
 
 `signal evaluate` writes shadow/admission summaries, per-event and per-session
 placement breakdowns, skipped-reentry/shadow counts, and candidate records when

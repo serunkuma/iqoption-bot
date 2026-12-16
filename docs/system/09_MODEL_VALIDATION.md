@@ -10,7 +10,7 @@ Status: Planning
 
 > An artifact may drive demo orders only when it validates against its manifest, its paper parity is measured over a meaningful sample, and the execution layer has fixed stake, one open position, a payout floor, a kill switch, and reconcile-on-start.
 
-The demo execution controls now exist; the artifact and parity gates do not.
+The demo/live execution controls exist; the artifact and parity gates do not. Schema 5 accounts are explicit: `demo` uses paper-scope packages; `live1` uses live-scope packages and runs without a confirmation flag by owner decision. Four live-scope manifests (gold, SPX, oil, DXY) were promoted by owner authorization from synthetic holdout evidence only; their promotion is a policy pin, not validation evidence. Manual mode adds a hard probability-band admission gate (`below_breakeven`/unknown deny, `edge_low` fixed stake only, dynamic caps 1.5/2.0 at `edge_moderate`/`edge_high`) but does not by itself satisfy this gate.
 
 ---
 

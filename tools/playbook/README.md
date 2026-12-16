@@ -221,8 +221,8 @@ The matcher supplies the risk engine with:
 - `sizing.probability_used`, source, components and weights
 
 The risk engine applies `base_stake * (1 + (band_cap - 1) * conviction)`,
-rounded down to `stake_step`, with `execution.stake` as the hard minimum and
-caps from `execution.dynamic_stake` (`max_multiplier`, `max_stake`,
+rounded down to `stake_step`, with the account stake as the hard minimum and
+caps from `accounts.<name>.dynamic_stake` (`max_multiplier`, `max_stake`,
 `max_stake_pct_balance`, balance, broker limits). Every trade journals the
 complete `risk_decision`; fixed, martingale and dynamic stake modes are
 mutually exclusive and settings never change mid-run.

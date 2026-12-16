@@ -2,11 +2,13 @@
 
 Every user-facing operation that is not the live trading lane lives here::
 
-    python -m tools history_data record
+    python -m tools history_data harvest demo
     python -m tools history_data status
+    python -m tools trade balance live1
 
-``runner.py`` remains the entry point for the live lane. Tools are small,
-single-purpose packages with their own ``cli.py`` and ``README.md``.
+``runner.py`` remains the entry point for trading (``runner.py <account>``).
+Tools are small, single-purpose packages with their own ``cli.py`` and
+``README.md``; account state is a positional argument where needed.
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ DESCRIPTIONS: dict[str, str] = {
     "playbook": "Create, calibrate, validate and freeze versioned playbooks",
     "report": "Summarise a run and reconcile it with the broker journal",
     "signal": "Build bars-only signal reports and inspect the rule gate",
-    "trade": "Place and inspect Blitz orders on the demo account",
+    "trade": "Place and inspect Blitz orders on a named account",
 }
 
 

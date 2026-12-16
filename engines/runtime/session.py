@@ -50,6 +50,13 @@ def file_hash(path: Path) -> str:
 
 
 def broker_journal_path(settings: Settings) -> Path:
+    kind = str(getattr(settings, "account_kind", "") or "").strip()
+    if kind == "live":
+        return Path(settings.execution.live_journal_path)
+    if kind == "demo":
+        demo_journal = getattr(settings.execution, "demo_journal_path", None)
+        if demo_journal is not None:
+            return Path(demo_journal)
     if settings.mode == "live":
         return Path(settings.execution.live_journal_path)
     if settings.mode == "demo":
@@ -72,7 +79,25 @@ def lane_metadata(
     ``settings.signal`` name that lane's asset and engine.
     """
 
-    calibration_path = settings.resolve(settings.signal.calibration_path)
+    signal = settings.signal
+    if signal.calibration_path is not None:
+        calibration_path = settings.resolve(signal.calibration_path)
+        calibration_meta = {
+            "path": str(calibration_path),
+            "sha256": file_hash(calibration_path),
+            "sources": list(calibration.sources),
+            "signal_set": getattr(signal, "signal_set", ""),
+        }
+    else:
+        calibration_meta = {
+            "path": (
+                f"inline:{getattr(signal, 'signal_set', '')}:"
+                f"{settings.asset.symbol}"
+            ),
+            "sha256": settings.settings_hash(),
+            "sources": list(calibration.sources),
+            "signal_set": getattr(signal, "signal_set", ""),
+        }
     package = lane.package
     return {
         "asset": {
@@ -86,11 +111,7 @@ def lane_metadata(
             "payout_rate": settings.execution.payout,
             "feature_schema_version": lane.feature_schema_version,
         },
-        "calibration": {
-            "path": str(calibration_path),
-            "sha256": file_hash(calibration_path),
-            "sources": list(calibration.sources),
-        },
+        "calibration": calibration_meta,
         "package": (
             {
                 "manifest": str(package.manifest_path),
@@ -125,6 +146,9 @@ def run_metadata(
     payload = {
         "run_id": run_id,
         "mode": settings.mode,
+        "account": getattr(settings, "account_name", ""),
+        "account_kind": getattr(settings, "account_kind", ""),
+        "signal_set": getattr(settings, "signal_set_name", ""),
         "status": "starting",
         "started_at": iso_now(),
         "code_commit": code_commit(settings.repo_root),

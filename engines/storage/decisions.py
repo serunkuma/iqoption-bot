@@ -62,6 +62,8 @@ DEFAULT_DECISION_REASONS = (
     "manual_skip",
     "manual_watch",
     "matcher_error",
+    "below_breakeven",
+    "probability_unknown",
     "unscored",
 )
 
@@ -148,7 +150,7 @@ class DecisionJournal:
         reason_codes: Optional[Iterable[str]] = None,
         primary_reason: Optional[str] = None,
         scores: Optional[Mapping[str, Any]] = None,
-        manual_probability_bucket: Optional[str] = None,
+        probability_band: Optional[str] = None,
         manual_probability: Optional[float] = None,
         playbook: Optional[Mapping[str, Any]] = None,
         model_opinion: Optional[Mapping[str, Any]] = None,
@@ -205,7 +207,7 @@ class DecisionJournal:
             "reason_codes": list(codes),
             "primary_reason": primary,
             "scores": dict(scores or {}),
-            "manual_probability_bucket": manual_probability_bucket,
+            "probability_band": probability_band,
             "manual_probability": (
                 None if manual_probability is None else float(manual_probability)
             ),

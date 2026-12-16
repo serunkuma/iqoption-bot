@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -201,36 +203,97 @@ class RunnerDemoTest(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(0.86, ledger["net_pnl"])
 
 
-class LiveFlagTest(unittest.TestCase):
-    def test_live_start_refuses_without_the_confirmation_flag(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            calibration = root / "config" / "cycle.json"
-            calibration.parent.mkdir(parents=True)
-            calibration.write_text(
-                json.dumps(
-                    {"mode": "rule", "trigger_mode": "bar", "payout_floor": 0.86}
-                ),
-                encoding="utf-8",
-            )
-            settings_path = root / "settings.json"
-            write_settings(
-                root,
-                mode="live",
-                payout=None,
-                active_id=2148,
-                engine="cycle_driven",
-                calibration_path=str(calibration),
-                execution={
-                    "stake": 10.0,
-                    "demo_only": False,
-                    "live_balance_id": 900000001,
-                    "min_payout": 86,
-                },
-            )
-            code = runner.main(["paper", "--settings", str(root / "settings.json")])
-            self.assertEqual(2, code)
-            self.assertTrue(settings_path.is_file())
+class RunnerCliTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        calibration = self.root / "config" / "cycle.json"
+        calibration.parent.mkdir(parents=True)
+        calibration.write_text(
+            json.dumps(
+                {"mode": "rule", "trigger_mode": "bar", "payout_floor": 0.86}
+            ),
+            encoding="utf-8",
+        )
+        write_settings(
+            self.root,
+            mode="live",
+            payout=None,
+            active_id=2148,
+            engine="cycle_driven",
+            calibration_path=str(calibration),
+            execution={
+                "stake": 10.0,
+                "demo_only": False,
+                "live_balance_id": 900000001,
+                "min_payout": 86,
+            },
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_live_account_runs_without_a_confirmation_flag(self) -> None:
+        seen = {}
+
+        async def fake_run(settings, *, include_ticks, duration=0.0):
+            seen["mode"] = settings.mode
+            seen["account"] = settings.account_name
+            seen["kind"] = settings.account_kind
+            return 0
+
+        with mock.patch.object(runner, "ROOT", self.root), mock.patch.object(
+            runner, "_run_paper_async", side_effect=fake_run
+        ):
+            code = runner.main(["test"])
+        self.assertEqual(0, code)
+        self.assertEqual("live", seen["mode"])
+        self.assertEqual("test", seen["account"])
+        self.assertEqual("live", seen["kind"])
+
+    def test_bare_runner_lists_accounts_and_returns_two(self) -> None:
+        err = io.StringIO()
+        with mock.patch.object(runner, "ROOT", self.root), contextlib.redirect_stderr(err):
+            code = runner.main([])
+        self.assertEqual(2, code)
+        self.assertIn("accounts: test", err.getvalue())
+
+    def test_unknown_account_is_rejected_with_known_accounts(self) -> None:
+        err = io.StringIO()
+        with mock.patch.object(runner, "ROOT", self.root), contextlib.redirect_stderr(err):
+            code = runner.main(["nope"])
+        self.assertEqual(2, code)
+        self.assertIn("unknown account", err.getvalue())
+        self.assertIn("test", err.getvalue())
+
+    def test_removed_confirmation_flag_is_not_accepted(self) -> None:
+        with mock.patch.object(runner, "ROOT", self.root):
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    runner.main(["test", "--i-understand-live"])
+
+    def test_paper_and_signal_only_flags_are_mutually_exclusive(self) -> None:
+        with mock.patch.object(runner, "ROOT", self.root):
+            with contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    runner.main(["test", "--paper", "--signal-only"])
+
+    def test_test_flag_selects_settings_test_json(self) -> None:
+        source = self.root / "settings.json"
+        target = self.root / "settings.test.json"
+        target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+        seen = {}
+
+        async def fake_run(settings, *, include_ticks, duration=0.0):
+            seen["source"] = settings.source_path.name
+            return 0
+
+        with mock.patch.object(runner, "ROOT", self.root), mock.patch.object(
+            runner, "_run_paper_async", side_effect=fake_run
+        ):
+            code = runner.main(["test", "--test"])
+        self.assertEqual(0, code)
+        self.assertEqual("settings.test.json", seen["source"])
 
 
 if __name__ == "__main__":

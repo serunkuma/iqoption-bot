@@ -131,9 +131,10 @@ evaluate` scores it on a dataset. Neither is evidence of an edge.
 
 ## Phase 4 — Demo execution (done) and paper returns
 
-`runner.py paper` runs `settings.mode`: `paper` locally, `demo` through the
-broker. The demo lane places at most one Blitz order per signal and settles from
-`position-changed`.
+`runner.py <account>` runs the account's signal set; `--paper` settles locally,
+normal `demo`/`live` sends Blitz orders through the broker, and `--signal-only`
+journals without orders. `--test` selects the local gitignored
+`settings.test.json` sandbox. Accounts are schema 5 (`demo`, `live1`).
 
 | Item | Acceptance |
 |---|---|

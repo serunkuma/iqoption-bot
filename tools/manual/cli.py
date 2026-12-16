@@ -348,7 +348,7 @@ def _journal_summary(decisions: Sequence[dict], labels: Mapping[str, dict], payo
                 bucket["n"] += 1
                 bucket["labelled"] += 1
                 bucket[{"win": "wins", "loss": "losses", "draw": "draws"}[outcome]] += 1
-            bucket_key = str(row.get("manual_probability_bucket") or "unknown")
+            bucket_key = str(row.get("probability_band") or "unknown")
             bucket = bucket_stats(buckets, bucket_key)
             bucket["n"] += 1
             bucket["labelled"] += 1
@@ -379,7 +379,7 @@ def _journal_summary(decisions: Sequence[dict], labels: Mapping[str, dict], payo
         "primary_reasons": dict(primary_reasons),
         "reason_codes": dict(reason_codes),
         "by_primary_reason": finalize(reasons),
-        "by_probability_bucket": finalize(buckets),
+        "by_probability_band": finalize(buckets),
         "payout": payout,
     }
 
@@ -411,13 +411,13 @@ def _journal_markdown(summary: Mapping[str, Any], run_id: str) -> str:
     lines.extend(
         [
             "",
-            "## By probability bucket",
+            "## By probability band",
             "",
-            "| Bucket | n | wins | losses | win% | EV |",
+            "| Band | n | wins | losses | win% | EV |",
             "|---|---:|---:|---:|---:|---:|",
         ]
     )
-    for key, bucket in (summary.get("by_probability_bucket") or {}).items():
+    for key, bucket in (summary.get("by_probability_band") or {}).items():
         wr = bucket.get("win_rate")
         ev = bucket.get("ev")
         lines.append(
@@ -672,7 +672,7 @@ def _dataset_rows(
                 "primary_reason": decision.get("primary_reason"),
                 "scores": decision.get("scores"),
                 "manual_probability": decision.get("manual_probability"),
-                "manual_probability_bucket": decision.get("manual_probability_bucket"),
+                "probability_band": decision.get("probability_band"),
                 "playbook": decision.get("playbook"),
                 "model_opinion": decision.get("model_opinion"),
                 "profile": decision.get("profile"),
@@ -691,7 +691,6 @@ def _parser() -> argparse.ArgumentParser:
         prog="python -m tools manual",
         description="Read-only manual walk of event-driven candidates and context cards.",
     )
-    parser.add_argument("--settings", default="settings.json")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def add_common(p: argparse.ArgumentParser) -> None:
@@ -772,7 +771,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         pass
     args = _parser().parse_args(list(argv) if argv is not None else None)
     try:
-        settings = load_settings(args.settings, repo_root=ROOT)
+        settings = load_settings("settings.json", repo_root=ROOT)
         run = _resolve_run(settings, args.run, args.mode)
         data = _load_run(settings, run)
     except (SettingsError, OSError, ValueError) as exc:
@@ -987,7 +986,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                             else {}
                         ),
                         manual_probability=manual_prob,
-                        manual_probability_bucket=None,
+                        probability_band=None,
                         decision_source="manual_replay",
                         operator_note="",
                         context_card=card,

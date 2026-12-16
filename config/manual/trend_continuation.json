@@ -1,0 +1,18 @@
+{
+  "mode": "manual",
+  "context_card": {
+    "gate": {
+      "enabled": true,
+      "veto_auction_states": [
+        "unclear"
+      ],
+      "veto_volatility_states": [
+        "dead"
+      ],
+      "veto_short_term_structures": [],
+      "veto_against_180s_trend": false,
+      "require_180s_walk": false
+    }
+  },
+  "signal_cooldown_seconds": 45.0
+}

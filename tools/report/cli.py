@@ -18,7 +18,6 @@ def _parser() -> argparse.ArgumentParser:
         prog="python -m tools report",
         description="Summarise a run and reconcile it with the broker order journal.",
     )
-    parser.add_argument("--settings", default="settings.json")
     parser.add_argument(
         "--run",
         default="latest",
@@ -87,7 +86,7 @@ def _list(settings, limit: int) -> int:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _parser().parse_args(list(argv) if argv is not None else None)
     try:
-        settings = load_settings(args.settings, repo_root=ROOT)
+        settings = load_settings("settings.json", repo_root=ROOT)
     except SettingsError as exc:
         print(f"settings error: {exc}")
         return 2
@@ -95,18 +94,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _list(settings, args.limit)
 
     run_dir = _resolve_run(settings, args.run)
-    journal = (
-        Path(args.broker_journal)
-        if args.broker_journal
-        else settings.storage.data_root / "trade" / "orders.jsonl"
-    )
     mode = settings.mode
+    run_payload = {}
     run_path = run_dir / "run.json"
     if run_path.is_file():
         try:
-            mode = str(json.loads(run_path.read_text(encoding="utf-8")).get("mode") or mode)
+            run_payload = json.loads(run_path.read_text(encoding="utf-8"))
+            mode = str(run_payload.get("mode") or mode)
         except (OSError, json.JSONDecodeError):
-            pass
+            run_payload = {}
+    journal_value = args.broker_journal
+    if not journal_value:
+        recorded = (run_payload.get("execution") or {}).get("broker_journal")
+        journal_value = recorded or (
+            settings.storage.data_root / "trade" / "orders.jsonl"
+        )
+    journal = Path(journal_value)
     report = build_report(
         run_dir,
         broker_journal=journal,

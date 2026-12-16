@@ -1,11 +1,15 @@
 """IQ Option runner.
 
 Commands:
-  paper          Subscribe to ticks, run the selected signal engine, and execute
-                 the configured lane: paper (local) or demo (Blitz broker).
-  check          Validate settings, calibration, executor, and the selected engine.
-  asset-discover Listen for active_ids and print observed identities.
-  replay         Feed a JSONL tick fixture through the paper runtime.
+  <account>                    Normal trading for a named account (demo/live).
+  <account> --paper            Local paper settlement using the account's risk.
+  <account> --signal-only      Journal signals/risk only; no orders.
+  check <account> [--test]     Validate settings, calibration, executor, and engine.
+  asset-discover <account>     Listen for active_ids and print observed identities.
+  replay <account> ...         Feed a JSONL tick fixture through the paper runtime.
+
+``--test`` selects the local untracked settings.test.json sandbox for every
+runner command. Accounts are declared under ``settings.json``'s ``accounts``.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ import contextlib
 import json
 import logging
 import signal
+import sys
 import threading
 import time
 import warnings
@@ -55,7 +60,7 @@ from engines.telemetry.operator import SessionStats, build_operator_status
 from engines.telemetry.status import StatusReporter
 from iqoption_api import IQClient, IQOptionError, OrderLimits
 from iqoption_api.ticks import IDENTITY_FIELDS
-from settings import Settings, SettingsError, load_settings
+from settings import Settings, SettingsError, available_accounts, load_settings
 from engines.contracts import Signal
 
 ROOT = Path(__file__).resolve().parent
@@ -345,6 +350,13 @@ async def _lane_worker(
         lane.failed = True
         LOGGER.error("[LANE] %s stopped: %s", lane.plan.symbol, exc)
         status.event("lane_failed", asset=lane.plan.symbol, detail=str(exc))
+
+
+def _calibration_label(settings: Settings) -> str:
+    path = getattr(settings.signal, "calibration_path", None)
+    if path is not None:
+        return Path(path).name
+    return f"inline:{getattr(settings.signal, 'signal_set', '')}"
 
 
 def _build_plans(settings: Settings) -> list[LanePlan]:
@@ -1097,7 +1109,9 @@ def _resolve_active_id(settings: Settings, registry: AssetRegistry) -> int:
 
 
 def _build_client(settings: Settings, registry: AssetRegistry) -> IQClient:
-    if settings.mode == "paper":
+    if settings.mode == "paper" or getattr(
+        settings.execution, "signal_only", False
+    ):
         return IQClient(
             host=settings.bridge.host,
             port=settings.bridge.port,
@@ -1234,13 +1248,17 @@ async def _run_paper_async(
     duration: float = 0.0,
 ) -> int:
     settings.validate_for_mode()
-    if settings.mode == "live":
-        kill_switch = Path(settings.execution.kill_switch_path)
-        if kill_switch.exists():
-            raise SettingsError(
-                f"kill switch present at {kill_switch}; refusing to start the "
-                "live lane"
-            )
+    if settings.mode in ("demo", "live"):
+        checked: set[Path] = {Path(settings.execution.kill_switch_path)}
+        global_kill = getattr(settings, "global_kill_switch_path", None)
+        if global_kill is not None:
+            checked.add(Path(global_kill))
+        for kill_switch in sorted(checked):
+            if kill_switch.exists():
+                raise SettingsError(
+                    f"kill switch present at {kill_switch}; refusing to start "
+                    f"account {settings.account_name or settings.mode!r}"
+                )
     plans = _build_plans(settings)
     primary = plans[0]
     session = RunSession.open(
@@ -1291,7 +1309,13 @@ async def _run_paper_async(
         )
         LOGGER.info("bounded run: stopping cleanly after %ss", duration)
 
-    if settings.mode == "demo":
+    if getattr(settings.execution, "signal_only", False):
+        LOGGER.info(
+            "[MODE] signal-only - journaling signals/risk for account %s; no "
+            "broker order is sent",
+            settings.account_name or settings.mode,
+        )
+    elif settings.mode == "demo":
         LOGGER.warning(
             "[MODE] demo - broker demo orders WILL be sent via ws://%s:%d; "
             "kill switch %s",
@@ -1367,12 +1391,13 @@ async def _run_paper_async(
         )
         for index, lane in enumerate(lanes):
             LOGGER.info(
-                "[LANE] %s engine=%s grid=%s seed=%d calibration=%s",
+                "[LANE] %s engine=%s grid=%s seed=%d signal_set=%s calibration=%s",
                 lane.plan.symbol,
                 lane.plan.lane.engine,
                 _observation_grid(lane.plan),
                 lane.seeded_candles,
-                lane.plan.settings.signal.calibration_path,
+                lane.plan.settings.signal_set_name,
+                _calibration_label(lane.plan.settings),
             )
 
         heartbeat_task = asyncio.create_task(
@@ -1574,7 +1599,8 @@ def _run_check(settings: Settings) -> int:
             f"{floor_text} min_payout={effective_min} "
             f"payout={plan.settings.execution.payout} "
             f"stake={plan.settings.execution.stake:g} "
-            f"calibration={plan.settings.signal.calibration_path.name} "
+            f"calibration={_calibration_label(plan.settings)} "
+            f"signal_set={plan.settings.signal_set_name} "
             f"{details}{schedule_text}"
         )
     if settings.mode == "demo":
@@ -1847,83 +1873,172 @@ def _run_replay(
     )
 
 
-def _load(repo_root: Path, settings_path: str) -> Settings:
-    return load_settings(settings_path, repo_root=repo_root)
+SETTINGS_FILE = "settings.json"
+TEST_SETTINGS_FILE = "settings.test.json"
 
 
-def main(argv: Optional[Iterable[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    sub = parser.add_subparsers(dest="command")
-
-    paper = sub.add_parser(
-        "paper", help="Run the configured lane: paper or demo"
+def _load(
+    repo_root: Path,
+    account: str,
+    *,
+    test: bool = False,
+    paper: bool = False,
+    signal_only: bool = False,
+) -> Settings:
+    path = TEST_SETTINGS_FILE if test else SETTINGS_FILE
+    return load_settings(
+        path,
+        account=account,
+        repo_root=repo_root,
+        paper=paper,
+        signal_only=signal_only,
     )
-    paper.add_argument("--settings", default="settings.json")
-    paper.add_argument("--no-tick-journal", action="store_true")
-    paper.add_argument(
+
+
+def _run_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="runner.py",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("account", help="account name declared in settings.json")
+    parser.add_argument(
+        "--test",
+        action="store_true",
+        help=f"use the local untracked {TEST_SETTINGS_FILE} sandbox",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--paper",
+        action="store_true",
+        help="settle locally (paper) using the account's lanes and risk",
+    )
+    mode.add_argument(
+        "--signal-only",
+        dest="signal_only",
+        action="store_true",
+        help="emit and journal signals/risk without placing paper/broker orders",
+    )
+    parser.add_argument("--no-tick-journal", action="store_true")
+    parser.add_argument(
         "--seconds",
         type=float,
         default=0.0,
         help="stop cleanly after N seconds; 0 runs until interrupted",
     )
-    paper.add_argument(
-        "--i-understand-live",
-        action="store_true",
-        help="required to start when settings.mode is 'live'",
+    return parser
+
+
+def _check_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="runner.py check",
+        description="Validate settings, calibration, executor, and the selected engine.",
     )
-    paper.add_argument(
-        "--signal-only",
+    parser.add_argument("account", help="account name declared in settings.json")
+    parser.add_argument(
+        "--test",
         action="store_true",
-        help="override settings to emit/journal signals without orders",
+        help=f"use the local untracked {TEST_SETTINGS_FILE} sandbox",
     )
+    return parser
 
-    check = sub.add_parser("check", help="Validate paper settings and the selected engine")
-    check.add_argument("--settings", default="settings.json")
 
-    discover = sub.add_parser("asset-discover", help="List observed active_ids")
-    discover.add_argument("--settings", default="settings.json")
-    discover.add_argument("--seconds", type=float, default=30.0)
-
-    replay = sub.add_parser("replay", help="Replay a JSONL tick fixture")
-    replay.add_argument("--input", required=True)
-    replay.add_argument("--data-root", required=True)
-    replay.add_argument("--settings", default="settings.json")
-    replay.add_argument(
-        "--signal-only",
-        action="store_true",
-        help="override settings to emit/journal signals without orders",
+def _discover_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="runner.py asset-discover",
+        description="List observed active_ids on the account's bridge port.",
     )
+    parser.add_argument("account", help="account name declared in settings.json")
+    parser.add_argument("--test", action="store_true")
+    parser.add_argument("--seconds", type=float, default=30.0)
+    return parser
 
-    args_list = list(argv) if argv is not None else None
-    args = parser.parse_args(args_list)
-    if args.command is None:
-        parser.print_help()
-        return 2
+
+def _replay_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="runner.py replay",
+        description="Replay a JSONL tick fixture through the account's paper runtime.",
+    )
+    parser.add_argument("account", help="account name declared in settings.json")
+    parser.add_argument("--input", required=True)
+    parser.add_argument("--data-root", required=True)
+    parser.add_argument("--test", action="store_true")
+    return parser
+
+
+def main(argv: Optional[Iterable[str]] = None) -> int:
+    args_list = list(argv) if argv is not None else list(sys.argv[1:])
 
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     warnings.filterwarnings("ignore", message=".*Trying to unpickle estimator.*")
+
+    run_parser = _run_parser()
+    if not args_list:
+        try:
+            accounts = available_accounts(SETTINGS_FILE, repo_root=ROOT)
+        except SettingsError as exc:
+            LOGGER.error("settings error: %s", exc)
+            return 2
+        run_parser.print_usage(sys.stderr)
+        print(
+            "accounts: " + (", ".join(accounts) if accounts else "(none declared)"),
+            file=sys.stderr,
+        )
+        return 2
+    first = args_list[0]
+    if first in ("-h", "--help"):
+        run_parser.print_help()
+        return 0
+    command: Optional[str] = None
+    if first in ("check", "asset-discover", "replay"):
+        command = first
+        sub_args = args_list[1:]
+        if first == "check":
+            if not sub_args:
+                _check_parser().print_usage(sys.stderr)
+                return 2
+            if sub_args[0] in ("-h", "--help"):
+                _check_parser().print_help()
+                return 0
+            args = _check_parser().parse_args(sub_args)
+        elif first == "asset-discover":
+            if not sub_args:
+                _discover_parser().print_usage(sys.stderr)
+                return 2
+            if sub_args[0] in ("-h", "--help"):
+                _discover_parser().print_help()
+                return 0
+            args = _discover_parser().parse_args(sub_args)
+        else:
+            if not sub_args:
+                _replay_parser().print_usage(sys.stderr)
+                return 2
+            if sub_args[0] in ("-h", "--help"):
+                _replay_parser().print_help()
+                return 0
+            args = _replay_parser().parse_args(sub_args)
+    else:
+        args = run_parser.parse_args(args_list)
+
     try:
-        settings = _load(ROOT, args.settings)
+        settings = _load(
+            ROOT,
+            args.account,
+            test=bool(getattr(args, "test", False)),
+            paper=bool(getattr(args, "paper", False)),
+            signal_only=bool(getattr(args, "signal_only", False))
+            if command is None
+            else False,
+        )
     except SettingsError as exc:
         LOGGER.error("settings error: %s", exc)
+        print(f"runner.py: {exc}", file=sys.stderr)
         return 2
 
-    if getattr(args, "signal_only", False) and not settings.execution.signal_only:
-        settings = replace(
-            settings,
-            execution=replace(settings.execution, signal_only=True),
-        )
-
-    if args.command == "paper":
-        if settings.mode == "live" and not getattr(args, "i_understand_live", False):
-            LOGGER.error(
-                "settings.mode is 'live' but --i-understand-live was not "
-                "passed; refusing to start real-money trading"
-            )
-            return 2
+    if command is None:
         try:
             return asyncio.run(
                 _run_paper_async(
@@ -1938,25 +2053,26 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             )
             return 1
         except IQOptionError as exc:
-            LOGGER.error("paper lane cannot start: %s", exc)
+            LOGGER.error("lane cannot start: %s", exc)
             return 1
         except (SettingsError, ValueError) as exc:
-            LOGGER.error("paper error: %s", exc)
+            LOGGER.error("run error: %s", exc)
             return 2
-    if args.command == "check":
+    if command == "check":
         try:
             return _run_check(settings)
         except (SettingsError, ValueError) as exc:
-            LOGGER.error("paper check failed: %s", exc)
+            LOGGER.error("check failed: %s", exc)
             return 2
-    if args.command == "asset-discover":
+    if command == "asset-discover":
         try:
             return _discover_asset(settings, args.seconds)
         except SettingsError as exc:
             LOGGER.error("asset discovery error: %s", exc)
             return 2
-    if args.command == "replay":
+    if command == "replay":
         try:
+            settings = replace(settings, mode="paper")
             return _run_replay(
                 settings,
                 input_path=Path(args.input),
@@ -1965,7 +2081,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         except (SettingsError, ValueError, OSError) as exc:
             LOGGER.error("replay error: %s", exc)
             return 2
-    parser.print_help()
+    run_parser.print_help()
     return 2
 
 

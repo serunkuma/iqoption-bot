@@ -8,7 +8,7 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 from engines.market.assets import AssetRegistry, default_registry_path
 from engines.runtime.session import broker_journal_path
@@ -42,34 +42,33 @@ def _payout(value: str) -> Optional[int]:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m tools trade",
-        description="Place and inspect Blitz orders on the IQ Option demo account.",
+        description="Place and inspect Blitz orders on a named IQ Option account.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    # Host and port default to settings.bridge when no override is passed.
-    common = {"--settings": "settings.json", "--host": None, "--port": None}
+    def add_account(p: argparse.ArgumentParser) -> None:
+        p.add_argument("account", help="account name declared in settings.json")
+        p.add_argument("--host", default=None)
+        p.add_argument(
+            "--port",
+            type=int,
+            default=None,
+            help="bridge port override; defaults to the account's bridge_port",
+        )
 
     balance = sub.add_parser("balance", help="show account balances")
-    balance.add_argument("--settings", default=common["--settings"])
-    balance.add_argument("--host", default=common["--host"])
-    balance.add_argument("--port", type=int, default=common["--port"], help="bridge port; defaults to settings.bridge.port")
+    add_account(balance)
 
     positions = sub.add_parser("positions", help="show open positions")
-    positions.add_argument("--settings", default=common["--settings"])
-    positions.add_argument("--host", default=common["--host"])
-    positions.add_argument("--port", type=int, default=common["--port"], help="bridge port; defaults to settings.bridge.port")
+    add_account(positions)
 
     quote = sub.add_parser("quote", help="show the live payout quote for an asset")
-    quote.add_argument("--settings", default=common["--settings"])
-    quote.add_argument("--host", default=common["--host"])
-    quote.add_argument("--port", type=int, default=common["--port"], help="bridge port; defaults to settings.bridge.port")
+    add_account(quote)
     quote.add_argument("--asset", required=True, help="symbol, e.g. US2000_N")
 
     buy = sub.add_parser("buy", help="place one Blitz order")
-    buy.add_argument("--settings", default=common["--settings"])
-    buy.add_argument("--host", default=common["--host"])
-    buy.add_argument("--port", type=int, default=common["--port"], help="bridge port; defaults to settings.bridge.port")
-    buy.add_argument("--asset", required=True, help="symbol, e.g. BCHUSD_otc")
+    add_account(buy)
+    buy.add_argument("--asset", required=True, help="symbol, e.g. US2000_N")
     buy.add_argument("--direction", choices=("call", "put"), required=True)
     buy.add_argument("--stake", type=float, default=DEFAULT_STAKE)
     buy.add_argument("--size", type=int, default=DEFAULT_SIZE, help="expiry seconds")
@@ -83,13 +82,16 @@ def _build_parser() -> argparse.ArgumentParser:
         "--min-payout",
         type=int,
         default=None,
-        help="refuse a quote below this percent; defaults to settings.execution.min_payout",
+        help="refuse a quote below this percent; defaults to execution.min_payout",
     )
     buy.add_argument(
         "--dry-run", action="store_true", help="print the frame and send nothing"
     )
     buy.add_argument(
-        "--max-stake", type=float, default=1.0, help="hard cap enforced by the client"
+        "--max-stake",
+        type=float,
+        default=None,
+        help="hard cap enforced by the client (defaults to the account risk cap)",
     )
     buy.add_argument(
         "--log-frames",
@@ -109,16 +111,14 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     watch = sub.add_parser("watch", help="wait for one order to settle")
-    watch.add_argument("--settings", default=common["--settings"])
-    watch.add_argument("--host", default=common["--host"])
-    watch.add_argument("--port", type=int, default=common["--port"], help="bridge port; defaults to settings.bridge.port")
+    add_account(watch)
     watch.add_argument("--option-id", type=int, required=True)
     watch.add_argument("--timeout", type=float, default=180.0)
 
     inspect = sub.add_parser(
         "inspect", help="explain a frame log: orders, replies, settlements"
     )
-    inspect.add_argument("--settings", default=common["--settings"])
+    add_account(inspect)
     inspect.add_argument(
         "--file", help="frame log to read; defaults to the newest one under data/"
     )
@@ -136,6 +136,12 @@ def _build_parser() -> argparse.ArgumentParser:
     inspect.add_argument("--limit", type=int, default=20, help="max frames to print")
 
     return parser
+
+
+def _load_for(args) -> Any:
+    return load_settings(
+        "settings.json", account=args.account, repo_root=ROOT
+    )
 
 
 def _journal_path(settings) -> Path:
@@ -157,10 +163,17 @@ def _resolve_active_id(symbol: str) -> tuple[int, str]:
 
 
 async def _run(args, action):
-    settings = load_settings(args.settings, repo_root=ROOT)
+    settings = _load_for(args)
+    args._settings = settings
+    demo = settings.account_kind != "live"
+    max_stake = getattr(args, "max_stake", None)
+    if max_stake is None:
+        from engines.risk.stake import max_stake_limit
+
+        max_stake = max_stake_limit(settings)
     limits = OrderLimits(
-        max_stake=getattr(args, "max_stake", DEFAULT_STAKE),
-        demo_only=True,
+        max_stake=float(max_stake),
+        demo_only=demo,
         kill_switch_path=settings.execution.kill_switch_path,
     )
     frame_log = None
@@ -198,7 +211,7 @@ def _balance(args) -> int:
 
 def _quote(args) -> int:
     active_id, name = _resolve_active_id(args.asset)
-    settings = load_settings(args.settings, repo_root=ROOT)
+    settings = _load_for(args)
 
     async def action(client: IQClient):
         return await client.payout(active_id)
@@ -217,8 +230,12 @@ def _quote(args) -> int:
 
 
 def _positions(args) -> int:
-    settings = load_settings(args.settings, repo_root=ROOT)
-    balance_id = settings.execution.demo_balance_id
+    settings = _load_for(args)
+    balance_id = (
+        settings.execution.demo_balance_id
+        if settings.account_kind != "live"
+        else settings.execution.live_balance_id
+    )
 
     async def action(client: IQClient):
         return await client.positions(balance_id=balance_id, timeout=3.0)
@@ -234,9 +251,14 @@ def _positions(args) -> int:
 
 def _buy(args) -> int:
     active_id, name = _resolve_active_id(args.asset)
-    settings = load_settings(args.settings, repo_root=ROOT)
+    settings = _load_for(args)
     client_min_payout = int(settings.execution.min_payout)
-    demo_balance_id = settings.execution.demo_balance_id
+    demo = settings.account_kind != "live"
+    balance_id = (
+        settings.execution.demo_balance_id
+        if demo
+        else settings.execution.live_balance_id
+    )
 
     async def action(client: IQClient):
         order = await client.buy(
@@ -245,8 +267,8 @@ def _buy(args) -> int:
             stake=args.stake,
             expiration_size=args.size,
             payout=args.payout,
-            demo=True,
-            balance_id=demo_balance_id,
+            demo=demo,
+            balance_id=balance_id,
             dry_run=args.dry_run,
             expired_in=args.expired_in,
             min_payout=(
@@ -291,7 +313,7 @@ def _watch(args) -> int:
 
 
 def _inspect(args) -> int:
-    settings = load_settings(args.settings, repo_root=ROOT)
+    settings = _load_for(args)
     path = Path(args.file) if args.file else frame_inspect.latest_log(settings.storage.data_root)
     if path is None or not path.is_file():
         print("no frame log found; run `trade buy --log-frames` first")

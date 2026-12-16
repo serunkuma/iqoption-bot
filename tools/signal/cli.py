@@ -714,28 +714,41 @@ def _promote(args: argparse.Namespace, settings) -> int:
 
 
 def _configured_reentry_chain(settings, asset: Optional[str]) -> Optional[str]:
-    """Read the lane's calibration overlay, if one resolves for the asset."""
+    """Read the lane's signal set or calibration overlay re-entry chain."""
 
     try:
         view = settings.with_lane(asset) if asset else settings
-        path = settings.resolve(view.signal.calibration_path)
-        if not path.is_file():
+        signal = view.signal
+        if getattr(signal, "reentry_chain", None):
+            return str(signal.reentry_chain)
+        path = getattr(signal, "calibration_path", None)
+        if path is None:
             return None
-        calibration = EventDrivenCalibration.load(str(path))
+        resolved = settings.resolve(path)
+        if not resolved.is_file():
+            return None
+        calibration = EventDrivenCalibration.load(str(resolved))
         return calibration.reentry_chain
-    except (AttributeError, OSError, ValueError):
+    except (AttributeError, OSError, TypeError, ValueError):
         return None
 
 
 def _configured_signal_cooldown(settings, asset: Optional[str]) -> Optional[float]:
-    """Read the lane calibration's signal cooldown for evaluation defaults."""
+    """Read the lane's signal cooldown for evaluation defaults."""
 
     try:
         view = settings.with_lane(asset) if asset else settings
-        path = settings.resolve(view.signal.calibration_path)
-        if not path.is_file():
+        signal = view.signal
+        value = getattr(signal, "signal_cooldown_seconds", None)
+        if value is not None:
+            return float(value)
+        path = getattr(signal, "calibration_path", None)
+        if path is None:
             return None
-        calibration = EventDrivenCalibration.load(str(path))
+        resolved = settings.resolve(path)
+        if not resolved.is_file():
+            return None
+        calibration = EventDrivenCalibration.load(str(resolved))
         return float(calibration.signal_cooldown_seconds)
     except (AttributeError, OSError, TypeError, ValueError):
         return None
@@ -833,7 +846,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     report.add_argument("--asset", default="BCHUSD-OTC")
     report.add_argument("--size", type=int, default=DEFAULT_SIZE)
     report.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
-    report.add_argument("--settings", default="settings.json")
     report.add_argument("--limit-segments", type=int, default=None)
     report.add_argument("--json", action="store_true")
 
@@ -843,7 +855,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     dataset.add_argument("--size", type=int, default=DEFAULT_SIZE)
     dataset.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
     dataset.add_argument("--output", default=None)
-    dataset.add_argument("--settings", default="settings.json")
     dataset.add_argument("--calibration", default=None)
     dataset.add_argument(
         "--ticks",
@@ -880,7 +891,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     train.add_argument("--version", default="v1")
     train.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
     train.add_argument("--force", action="store_true")
-    train.add_argument("--settings", default="settings.json")
     train.add_argument("--calibration", default=None)
     train.add_argument("--asset", default=None)
     train.add_argument("--tie-rule", default="push")
@@ -906,7 +916,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     evaluate.add_argument("--dataset", required=True)
     evaluate.add_argument("--asset", default=None)
     evaluate.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
-    evaluate.add_argument("--settings", default="settings.json")
     evaluate.add_argument("--json", action="store_true")
     evaluate.add_argument(
         "--simulate-execution",
@@ -943,7 +952,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     promote.add_argument("--dataset", default=None)
     promote.add_argument("--reason", required=True)
     promote.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
-    promote.add_argument("--settings", default="settings.json")
 
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.command == "inspect":
@@ -951,7 +959,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.command not in ("report", "dataset", "train", "evaluate", "promote"):
         parser.print_help()
         return 2
-    settings = load_settings(args.settings, repo_root=Path.cwd())
+    settings = load_settings(
+        "settings.json", repo_root=Path(__file__).resolve().parents[2]
+    )
     if args.command == "report":
         payload = _report(
             settings,

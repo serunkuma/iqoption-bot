@@ -8,7 +8,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 
-from .calibration import EventDrivenCalibration
+from .calibration import (
+    EventDrivenCalibration,
+    _merge,
+    _read_mapping,
+)
 
 
 @dataclass(frozen=True)
@@ -66,7 +70,7 @@ class ManualProfileRouter:
         if manual is None or not getattr(manual, "enabled", False):
             return None
         root = Path(getattr(settings, "repo_root", Path.cwd()))
-        registry_path = Path(getattr(manual, "profiles_path", "config/manual_profiles.json"))
+        registry_path = Path(getattr(manual, "profiles_path", "config/manual/profiles.json"))
         if not registry_path.is_absolute():
             registry_path = root / registry_path
         if not registry_path.is_file():
@@ -83,6 +87,18 @@ class ManualProfileRouter:
         profiles_raw = payload.get("profiles")
         if not isinstance(profiles_raw, Mapping) or not profiles_raw:
             raise ValueError("manual profiles registry requires profiles")
+        scoring_value = str(payload.get("scoring_path") or "").strip()
+        scoring_path: Optional[Path] = None
+        scoring_payload: Dict[str, Any] = {}
+        if scoring_value:
+            scoring_path = Path(scoring_value)
+            if not scoring_path.is_absolute():
+                scoring_path = root / scoring_path
+            if not scoring_path.is_file():
+                raise ValueError(
+                    f"manual scoring file not found: {scoring_path}"
+                )
+            scoring_payload = _read_mapping(scoring_path)
         profiles: Dict[str, ManualProfile] = {}
         for profile_id, entry in profiles_raw.items():
             if not isinstance(entry, Mapping):
@@ -99,7 +115,14 @@ class ManualProfileRouter:
                 raise ValueError(
                     f"manual profile {profile_id!r} calibration not found: {cal_path}"
                 )
-            calibration = EventDrivenCalibration.load(str(cal_path))
+            if scoring_path is not None:
+                merged = _merge(scoring_payload, _read_mapping(cal_path))
+                calibration = EventDrivenCalibration.from_mapping(
+                    merged,
+                    sources=(str(scoring_path), str(cal_path)),
+                )
+            else:
+                calibration = EventDrivenCalibration.load(str(cal_path))
             if calibration.mode != "manual":
                 raise ValueError(
                     f"manual profile {profile_id!r} calibration must be mode manual"

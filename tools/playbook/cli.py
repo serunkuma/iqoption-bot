@@ -165,7 +165,7 @@ def _asset_schedules(settings) -> Dict[str, Any]:
 
 
 def _calibration():
-    return EventDrivenCalibration.load(str(ROOT / "config" / "event_driven.manual.json"))
+    return EventDrivenCalibration.load(str(ROOT / "config" / "manual" / "scoring.json"))
 
 
 def _tick_ranges(path: Path) -> Dict[str, Any]:
@@ -1848,7 +1848,6 @@ def _parser() -> argparse.ArgumentParser:
         prog="python -m tools playbook",
         description="Create versioned event playbooks and manual scorecards from tick data.",
     )
-    parser.add_argument("--settings", default="settings.json")
     parser.add_argument("--version", default=PLAYBOOK_VERSION_DEFAULT)
     sub = parser.add_subparsers(dest="command", required=True)
 

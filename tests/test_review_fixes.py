@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 from engines.signal.event_driven.calibration import EventDrivenCalibration
-from engines.signal.event_driven.decision import WeightedDecisionEngine
+from engines.signal.event_driven.decision import CalibrationCurve, WeightedDecisionEngine
 from engines.signal.event_driven.playbook_matcher import (
     PlaybookMatcher,
     load_bundle,
@@ -150,22 +151,44 @@ class CandidateFamilyCoexistenceTest(unittest.TestCase):
             )
 
     def test_manual_profiles_calibrate_event2_continuation(self) -> None:
-        for path in (
-            "config/event_driven.manual.json",
-            "config/event_driven.manual.trend.json",
-            "config/event_driven.manual.range.json",
-        ):
-            calibration = EventDrivenCalibration.load(path)
-            self.assertIn("continuation", calibration.weights[2])
+        from engines.signal.event_driven.manual_profiles import ManualProfileRouter
+        from settings import ManualSettings
+
+        scoring = EventDrivenCalibration.load("config/manual/scoring.json")
+        self.assertIn("continuation", scoring.weights[2])
+        router = ManualProfileRouter.from_settings(
+            SimpleNamespace(
+                manual=ManualSettings(
+                    enabled=True,
+                    profiles_path=Path("config/manual/profiles.json"),
+                    active_profile=None,
+                    auto_route=True,
+                    hysteresis_seconds=300.0,
+                ),
+                repo_root=ROOT,
+            )
+        )
+        self.assertIsNotNone(router)
+        assert router is not None
+        self.assertEqual(
+            {"balanced", "trend_continuation", "range_rotation"},
+            set(router.profiles),
+        )
+        for profile in router.profiles.values():
+            self.assertIn("continuation", profile.calibration.weights[2])
 
 
 class ManualModeGateTest(unittest.TestCase):
     def _calibration(self):
         calibration = EventDrivenCalibration.load(
-            str(ROOT / "config/event_driven.manual.json")
+            str(ROOT / "config" / "manual" / "scoring.json")
         )
-        return calibration.with_overrides(
+        calibration = calibration.with_overrides(
             {"decision": {"min_score_by_level": {1: 0.0, 2: 0.0, 3: 0.0}}}
+        )
+        return replace(
+            calibration,
+            calibration=CalibrationCurve(fitted=True, slope=10.0, intercept=-2.0),
         )
 
     def _state(self, **overrides):
@@ -211,15 +234,16 @@ class ManualModeGateTest(unittest.TestCase):
     def test_manual_mode_applies_reentry_chain(self) -> None:
         snapshot, event = snapshot_and_event()
         trigger = TriggerEngine(settings=None, calibration=self._calibration())
-        policy = ReentryPolicy("chainF")
-        policy.consecutive_losses = 2
+        policy = ReentryPolicy("chainG")
+        policy.consecutive_losses = 1
+        policy.last_event_id = int(event.event_id)
         trigger._reentry_policy = policy
         state = self._state()
         signal = trigger._generate_manual_signal([event], snapshot, state)
         self.assertIsNone(signal)
         self.assertTrue(
             all(
-                row["reason"] == "reentry_chain_min_probability"
+                row["reason"] == "reentry_chain_different_event"
                 for row in state.rows
             )
         )

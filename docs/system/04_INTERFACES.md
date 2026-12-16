@@ -102,7 +102,7 @@ class ExecutionEngine(Protocol):
 `PaperExecutionEngine` settles from local ticks. `BlitzExecutionEngine` places
 one demo order through `IQClient`, confirms from the `option` frame, and settles
 from the broker's `position-changed`; `on_tick` only drains the completed
-settlement. Both are selected by `settings.mode` and write the same
+settlement. Both are selected by the account kind/runtime modifier and write the same
 `TradeRecord` row.
 
 Each lane owns one engine. `engines/execution/portfolio.py::Portfolio` is shared by

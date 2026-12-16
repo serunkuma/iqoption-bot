@@ -2,75 +2,109 @@
 
 Status: Current
 
-> One typed JSON document, `settings.json`, configures the account: the bridge, the fixed stake, the execution mode, and one **lane** per traded asset. `settings.py` validates it at startup; an unknown key, a wrong type, a duplicate asset, or an unsafe mode raises `SettingsError` and the command exits `2`.
+> One typed JSON document, `settings.json` (schema 5), configures global **lanes**, named **signal sets**, and named **accounts**. `settings.py` validates it at load; an unknown key, a wrong type, a duplicate lane, an unknown account/signal set, or an unsafe mode raises `SettingsError` and the command exits `2`. `settings.test.json` is a local gitignored full copy selected by runner `--test`.
 
 ---
 
-## Loading
+## Loading and Account Resolution
 
 | Source | Default |
 |---|---|
-| Settings file | `settings.json` |
-| Override | `runner.py <command> --settings <path>` |
+| Runner settings file | `settings.json`; `--test` selects `settings.test.json` |
+| Tools settings file | `settings.json` (positional account where account state is needed) |
+| Settings override | none; there is no `--settings` flag |
 
-There are no environment-variable overrides. `Settings.settings_hash()` produces a stable digest of the document and every lane's calibration, recorded in run metadata.
+`load_settings(path, account=name, repo_root=root)` resolves one account into the runtime view (`mode`, `lanes` with resolved signal settings, `execution` with account risk, `bridge` with the account port, `manual` for manual sets). `account` may be omitted by offline tools (first declared account). Unknown accounts fail with the list of known accounts. Replay forces paper mode. `Settings.settings_hash()` hashes the source document plus every referenced profile, scoring file, and trained manifest.
+
+Runtime modifiers (`runner.py`): `<account>` normal trading (`demo`/`live` by account kind); `--paper` local settlement with the account's lanes/risk (`mode=paper`); `--signal-only` journals signals/risk with no orders and keeps the account kind; `--paper` and `--signal-only` are mutually exclusive. `--test` exists only on runner commands. Tools take the account positionally where needed (`tools trade balance live1`, `tools martingale show live1`, `tools history_data harvest demo`).
 
 ---
 
 ## Top Level
 
-| Key | Values | Meaning |
-|---|---|---|
-| `schema_version` | `4` (or `3`, the single-asset form) | Settings schema version |
-| `mode` | `paper`, `demo`, or `live` | `paper` is local simulation; `demo` places Blitz orders on the demo account; `live` places real orders on `execution.live_balance_id` and needs `--i-understand-live`. |
+| Key | Meaning |
+|---|---|
+| `schema_version` | `5`; old schema 3/4 documents are rejected |
+| `lanes[]` | Global traded assets, shared by every account |
+| `signal_sets.<name>` | Named signal-engine configuration selectable per account |
+| `accounts.<name>` | Named trading environments (`demo`, `live1`) |
+| `bridge` | `host` (`127.0.0.1`); ports live on accounts |
+| `execution` | Shared execution defaults (payout, floor, timings, global kill switch) |
+| `playbook` | Static global matcher config (`off`/`shadow`/`enforce`; policy and bundle) |
+| `storage`, `telemetry`, `reporting` | Artifact roots, heartbeat, report output |
 
 ---
 
-## `assets`
-
-The list of lanes. One entry per traded asset; each lane is independent for asset,
-signal engine, calibration, stake, and payout, and the account is shared.
+## `lanes`
 
 | Key | Meaning |
 |---|---|
-| `symbol` | **Primary identity**, e.g. `XAUUSD_op`. Required and unique. |
-| `active_id` | Optional override. `null` means "resolve from the asset registry". Must be unique. |
-| `display_name` | Human-readable label, e.g. `Gold / USD` |
-| `signal` | Optional per-lane `{engine, calibration_path}`; falls back to the top-level `signal`. |
-| `stake` | Optional per-lane stake override; falls back to `execution.stake`. |
-| `payout` | Optional per-lane paper payout; falls back to `execution.payout`. |
-| `schedule` | Optional weekly market-hours schedule: `timezone_offset_hours`, `entry_buffer_seconds`, and `weekly` with `mon`..`sun` lists of `[start, end]` local times. The watchdog idles a scheduled-closed lane and entries are blocked inside the buffer before close. `23:59` is treated as end-of-day. |
+| `symbol` | **Primary identity**, e.g. `US2000_N`. Required and unique. |
+| `active_id` | Optional override; resolved from the asset registry when null. Unique. |
+| `display_name` | Human-readable label. |
+| `min_tick_size` | Smallest positive price step measured from that asset's own live tick store; overrides calibration fallback maps. |
+| `pip_size` | Round display/score scale on top of `min_tick_size`. |
+| `schedule` | Optional weekly market-hours schedule: `timezone_offset_hours`, `entry_buffer_seconds`, and `weekly` (`mon`..`sun`) lists of `[start, end]` local times. Scheduled closures idle the lane without stopping others; entries are blocked in the buffer before close. |
 
-`Settings` keeps `asset` and `signal` as the **primary** lane (the first entry), so
-single-asset tools (`tools trade`, `tools signal`, `runner.py replay`) keep working.
-`Settings.with_lane(symbol)` returns the whole document viewed as one lane.
-
-A `payout` below a lane's calibration `payout_floor` is refused at startup: the lane
-would abstain on every candidate, which looks like a quiet market.
-
-`schema_version: 3` with a singular `asset` and `signal` is still accepted and becomes
-a one-lane document. `asset` and `assets` together is an error.
+Every account uses the same lanes. `Settings.symbols`, `lane(symbol)`, `with_lane(symbol)`, and the primary `asset`/`signal` views are derived from them.
 
 ---
 
-## `signal`
+## `signal_sets`
 
 | Key | Meaning |
 |---|---|
-| `engine` | `cycle_driven` or `event_driven`; exactly one runs per lane |
-| `calibration_path` | That engine's overlay, e.g. `config/event_driven.us2000.trained.json` |
+| `engine` | `event_driven` or `cycle_driven` |
+| `mode` | `trained`, `manual`, or `rule` |
+| `payout_floor` | Set-level floor (default 0.86); with `execution.payout` checked at lane build |
+| `reentry_chain` | Set-level chain name (`none`, `chainA`..`chainG`) |
+| `signal_cooldown_seconds` | Set-level cooldown (default 60s when omitted by a calibration) |
+| `packages` | Trained set: `symbol -> manifest path`; every lane needs a manifest unless `calibration_path` is given |
+| `profiles_path` | Manual set: pointer to `config/manual/profiles.json` |
+| `scoring_path` | Manual set override; defaults to the registry's `scoring_path` |
+| `calibration_path` | Direct calibration file for legacy/rule/cycle sets (also allowed for manual without profiles) |
 
-The overlay is intentionally small: the default calibration supplies detector bands, weights, expiry, and the asset tick sizes. Every configured lane now has its own trained overlay:
-`config/event_driven.us2000.trained.json`, `config/event_driven.xauusd.trained.json`,
-`config/event_driven.usspx500.trained.json`, `config/event_driven.usoil.trained.json`, and
-`config/event_driven.dxy.trained.json`. `config/event_driven.manual.json` remains the
-shared source for the measured tick and pip sizes of the non-traditional instruments
-(`USSPX500_N`, `USOUSD_op`, `DXY`). See [Signal Engines](21_SIGNAL_ENGINES.md).
+Committed sets:
 
-Every lane's overlay must define `min_tick_sizes` **and** `pip_sizes` for that lane's
-symbol, or the lane refuses to start. ```Min tick size``` is the observed price
-quantum, not a guess: measure it from the stored corpus (see
-[Broker History](../data/10_BROKER_HISTORY.md)) before adding an asset.
+- `trained_v4`: `mode: trained`, `reentry_chain: chainG`, `signal_cooldown_seconds: 60`, paper-scope `packages` for all five lanes (`data/models/{asset}/v4.json`).
+- `trained_v4_live`: `mode: trained`, `reentry_chain: chainF`, `signal_cooldown_seconds: 60`, live-scope `packages` (`data/models/{asset}/v4-live.json`). A live account expects `promotion_scope: live` even under `--paper`; a demo account expects `paper`.
+- `manual`: `mode: manual`, `profiles_path: config/manual/profiles.json`.
+
+Manual configuration (`config/manual/`):
+
+| File | Contents |
+|---|---|
+| `profiles.json` | registry (`profiles` map, `default_profile`), `auto_route: true`, `hysteresis_seconds: 300`, `scoring_path: config/manual/scoring.json`, router rules |
+| `scoring.json` | full shared manual calibration: weights, evidence caps, score floors `0.60/0.65/0.70` by level, cooldown 60s, detector/calibration |
+| `balanced.json` | gate overlay (veto auction state `unclear`) + cooldown 60s |
+| `trend_continuation.json` | overlay adds volatility `dead` veto + cooldown 45s |
+| `range_rotation.json` | overlay adds `trend` auction veto, volatility `dead`, against-180s veto + cooldown 75s |
+
+The router routes by 1h structure (`breaking_*` -> `trend_continuation`, ready/no-break -> `range_rotation`, otherwise default `balanced`) with hysteresis; it was kept and auto-route is on. Manual tick sizes come from lanes; calibration files no longer carry per-asset tick maps.
+
+---
+
+## `accounts`
+
+| Key | Meaning |
+|---|---|
+| `kind` | `demo` or `live`; derives the demo-only execution flag and package scope expectations |
+| `balance_id` | Required positive pinned id (committed; 108121381 for demo; real id for live1) |
+| `bridge_port` | Required 1..65535; bridge port for this account/Chrome profile |
+| `signal_set` | Required name declared in `signal_sets` |
+| `stake`, `stake_mode` | Positive stake and `fixed`/`martingale`/`dynamic` (must agree with risk blocks) |
+| `max_open_trades`, `max_open_trades_per_asset` | `1..len(lanes)` and `<= max_open_trades` |
+| `journal_path`, `day_ledger_root` | Per-account broker order journal and persistent UTC-day ledger root |
+| `kill_switch_path` | Optional per-account kill file; global kill switch also checked |
+| `martingale` | Optional ladder: `enabled` (default false), `payout_rate` (0.86, must not exceed floor), `max_level` (>=1), `amounts` (`level_1..level_N`, strictly increasing; `level_1 == stake`), `on_bust` (`reset`/`halt`), `halt_scope` (`lane`/`account`) |
+| `dynamic_stake` | Optional conviction sizing, mutually exclusive with martingale: `enabled`, `max_multiplier` (>=1, default 2.0), `max_stake` (>= stake), `max_stake_pct_balance` (0..1), `stake_step` (positive) |
+
+Committed accounts:
+
+- `demo`: kind `demo`, balance `108121381`, port `8767`, signal set `trained_v4`, stake `1`, fixed, max open 5 (1 per asset), journal `data/trade/demo-orders.jsonl`, day ledger `data/trade/demo-ledger`.
+- `live1`: kind `live`, pinned real balance, port `8766`, signal set `trained_v4_live`, stake `1`, fixed (martingale disabled), max open 5 (1 per asset), journal `data/trade/live1-orders.jsonl`, day ledger `data/trade/live1-ledger`.
+
+Order records are per account; ticks (`data/ticks`), candidates, and decisions (`data/decisions`) are shared by asset. Per-account martingale state keys include the account name in `data/trade/martingale-state.json`.
 
 ---
 
@@ -78,155 +112,58 @@ quantum, not a guess: measure it from the stored corpus (see
 
 | Key | Default | Meaning |
 |---|---|---|
-| `host` | `127.0.0.1` | Bind address for the extension bridge |
-| `port` | `8766` | WebSocket port; one port per account/Chrome profile (profile setting must match; `settings.demo.json` uses `8767`) |
+| `host` | required (`127.0.0.1`) | Bind address for the extension bridge |
 
-The bridge is `iqoption_api/transport.py`. Other constants stay in `iqoption_api/ticks.py`: `STALE_AFTER_SECONDS` (5 s), `DEFAULT_QUEUE` (4096), and `CANDLE_FRAME`.
-
-One process binds each bridge port and receives frames from **every open IQ tab in that
-Chrome profile**. A subscription filters that stream by `active_id`, and a command is sent
-back to exactly one tab — the one whose chart streams the asset. Only one process can
-bind a port, so the lane, `tools trade`, and `tools history_data harvest` sharing that
-port are mutually exclusive. Different accounts/profiles use different ports (extension
-popup top **Bridge port** card, explicit selection required before connecting; connects
-to `ws://127.0.0.1:<port>`).
+Ports are declared per account (`accounts.<name>.bridge_port`). One process binds each port and receives frames from every open IQ tab in that Chrome profile; a subscription filters by `active_id` and a command goes to exactly one owning tab. The staleness window (`STALE_AFTER_SECONDS = 5`) and queue depth (`DEFAULT_QUEUE = 4096`) are fixed in `iqoption_api/ticks.py` and not configurable. The extension requires an explicit per-profile bridge port (`8766` live profile, `8767` demo profile).
 
 ---
 
-## `execution`
+## Shared `execution`
 
 | Key | Default | Validation |
 |---|---|---|
-| `stake` | `1.0` | Positive; fixed unless `execution.martingale.enabled` |
-| `payout` | `null` | Required for paper mode unless every lane sets its own; positive, below 5.0 |
-| `max_open_trades` | `1` | Account-wide cap; `1 .. number of lanes` |
-| `max_open_trades_per_asset` | `1` | Per-asset cap; `1 .. max_open_trades` |
+| `payout` | `null` | Required for paper mode; positive, below 5.0; lane floor checked at lane build |
+| `min_payout` | `85` | Integer percent `1..99`; broker quote must meet it on demo/live |
 | `settlement_grace_seconds` | `5.0` | Non-negative |
-| `cooldown_seconds` | `0.0` | Non-negative; blocks a new order after a settlement |
-| `settlement_timeout_seconds` | `180.0` | Positive; broker settlement wait after the contract |
-| `shutdown_settle_seconds` | `180.0` | Positive; extra wait on shutdown |
-| `min_payout` | `85` | Percent, `1..99`; the live quote must meet it in demo |
-| `demo_only` | `true` | Must be `true` in demo, `false` in live |
-| `signal_only` | `false` | Emit/journal signals and hypothetical risk without placing paper/demo/live orders; works for manual and trained engines; `runner.py paper --signal-only` overrides |
-| `live_balance_id` | `null` | Required in live mode; the exact real account id |
-| `live_journal_path` | `data/trade/live-orders.jsonl` | Real order journal |
-| `live_ledger_root` | `data/trade/live-ledger` | Persistent UTC-day settlement ledger, with a `by_asset` breakdown |
-| `demo_balance_id` | `null` | Optional pinned type-4 demo balance id (for example `108121381`) |
-| `demo_journal_path` | `data/trade/orders.jsonl` | Demo order journal; use one per demo account |
-| `kill_switch_path` | `data/trade/KILL` | Required; presence blocks every demo and live send |
-| `payout_refresh_seconds` | `30.0` | Non-negative; `0` disables the refresh |
-| `payout_max_age_seconds` | `90.0` | Positive; a stale quote is re-requested before an order |
-| `martingale` | disabled | Optional recovery ladder: `enabled` (bool, default `false`), `payout_rate` (default `0.86`, must not exceed the effective payout floor), `max_level` (positive int, default `3`; any depth), `amounts` (`level_1..level_N`, positive and strictly increasing; `level_1 == stake`), `on_bust` (`reset` default or `halt`), `halt_scope` (`lane` default or `account`, used when `on_bust=halt`). A draw keeps the current level/streak. When enabled, lane stake overrides must equal `level_1` |
-| `dynamic_stake` | disabled | Optional conviction-scaled stake (mutually exclusive with `martingale`): `enabled`, `max_multiplier` (>= 1, default 2.0), `max_stake` (optional, >= stake), `max_stake_pct_balance` (0..1, 0 disables), `stake_step` (positive, default 0.01). Base stake is the minimum; requires `playbook.enabled` |
+| `cooldown_seconds` | `0.0` | Non-negative |
+| `settlement_timeout_seconds` | `180.0` | Positive |
+| `shutdown_settle_seconds` | `180.0` | Positive |
+| `payout_refresh_seconds` | `30.0` | Non-negative |
+| `payout_max_age_seconds` | `90.0` | Positive |
+| `kill_switch_path` | `data/trade/KILL` | Global kill switch; broker starts refuse when present |
 
-Paper mode fails closed when `payout` is `null`, because profit and breakeven are
-undefined without it. Demo mode ignores `payout` and uses the broker quote; it
-fails closed when the quote is below `min_payout`.
+`--signal-only` sets `execution.signal_only` on the runtime view. Signal-only never sends orders; it records hypothetical 60s settlements so fixed/martingale/dynamic risk sequences advance for journaling. Dynamic stake requires `playbook.enabled` with `shadow` or `enforce`, caps at balance and broker limits, and is exclusive with martingale.
 
-`tools martingale calc|set|show|reset` owns the ladder arithmetic, settings
-edits, and persisted per-asset streak state. See [tools/martingale/README.md](../../tools/martingale/README.md).
+---
 
 ## `playbook`
 
-| Key | Default | Meaning |
-|---|---|---|
-| `enabled` | `false` | Enable the runtime playbook matcher; false means mode `off` |
-| `version` | `v1` | Frozen bundle under `config/playbooks/{version}/`, hash-verified |
-| `mode` | `off` | `off`, `shadow` (log decisions only), or `enforce` (gate signals) |
-| `policy_path` | `config/playbooks/matcher-policy.json` | Separate matcher-policy overlay (derived features, extra vetoes, sizing bands/conviction) |
-| `scorecard_path` | `null` | Optional separate scorecard override; pinned by hash in decisions |
-| `allow_statuses` | `["validated"]` | Playbook statuses permitted to pass under `enforce`; `watch` remains shadow-only by default |
+| Key | Meaning |
+|---|---|
+| `enabled`, `mode`, `version` | Static matcher config; mode `off`/`shadow`/`enforce`; bundle `v1` |
+| `policy_path` | Default `config/playbooks/matcher-policy.json` (probability bands, derived features, vetoes, conviction weights) |
+| `scorecard_path` | Optional scorecard override pinned by hash |
+| `allow_statuses` | Default `["validated"]` |
 
-## `manual`
+Probability bands in `matcher-policy.json` are the centralized admission vocabulary:
 
-| Key | Default | Meaning |
-|---|---|---|
-| `enabled` | `false` | Enable preloaded manual calibration profiles and router for manual-mode lanes |
-| `profiles_path` | `config/manual_profiles.json` | Registry of profile overlays; loaded/validated/hashed once at run start |
-| `active_profile` | `null` | Fixed profile for the run when `auto_route` is false (defaults to registry default) |
-| `auto_route` | `false` | Deterministically select a preloaded profile from causal structure facts; selection is journaled |
-| `hysteresis_seconds` | `300.0` | Minimum time between automatic profile switches |
+| Band | Min probability | Admission | Dynamic cap |
+|---|---:|---|---:|
+| `below_breakeven` | `0.0` | deny | `1.0` |
+| `edge_low` | `0.5376` | allow_fixed | `1.0` |
+| `edge_moderate` | `0.58` | allow | `1.5` |
+| `edge_high` | `0.62` | allow | `2.0` |
 
-Settings, matcher policy, scorecard, and frozen bundle are snapshotted at run
-start and never change mid-run. Dynamic stake reads the matcher decision, so
-`execution.dynamic_stake.enabled` requires `playbook.enabled`.
+Manual admission is hard-gated: a candidate is admitted only if its probability falls in `edge_low` or higher; below breakeven or unknown probability denies. Manual probability is the fitted manual calibration curve when fitted, otherwise the matcher's `probability_estimate`; therefore a manual account needs `playbook.enabled` with `shadow` or `enforce` (`off` or missing probability denies every manual candidate). Trained mode keeps its package threshold as the primary gate; the band is journaled as `probability_band` and caps dynamic stake. `edge_low` is fixed-stake only. Shadow playbook mode is order-neutral; only `enforce` uses scorecard ranking and conflict gates.
 
 ---
 
-## `reporting`
+## `storage`, `telemetry`, `reporting`
 
-| Key | Default | Meaning |
-|---|---|---|
-| `enabled` | `true` | Write `report.json`, `.md`, `.html` at run end |
-| `markdown` | `true` | Write the Markdown report |
-| `html` | `true` | Write the static HTML report |
+- `storage`: `data_root`, `run_root`, `ledger_root`, `model_root`, `manifest_root`, `history_root`, `datasets_root`, `tick_root`, `payout_root`, `decision_root` (decision journal default `data/decisions`).
+- `telemetry.heartbeat_seconds`: heartbeat interval.
+- `reporting.enabled`, `markdown`, `html`: run report outputs.
 
----
+Routes: every live/paper/demo run appends normalized ticks to `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`); decision rows/labels go to `data/decisions/{source}/{run_id}/` with `probability_band` and 60s labels; order journals and day ledgers are per account as above.
 
-## `storage`
-
-| Key | Default | Meaning |
-|---|---|---|
-| `storage` | `data_root` | `data` | Base for local artifacts |
-| `storage` | `run_root` | `data/runs` | Per-run journals and metadata |
-| `storage` | `ledger_root` | `data/event_ledger` | candidate ledger |
-| `storage` | `model_root` | `data/signal_models` | Imported or trained packages |
-| `storage` | `manifest_root` | `data/models` | Manifests |
-| `storage` | `history_root` | `data/history/assets` | Captured tick CSV and fetched ranges |
-| `storage` | `datasets_root` | `data/event_datasets` | Built event and cycle datasets |
-| `storage` | `tick_root` | `data/ticks` | Canonical live tick corpus (`provenance=live`) |
-| `storage` | `payout_root` | `data/payouts` | Quoted payout history per run |
-| `storage` | `decision_root` | `data/decisions` | Append-only decision journal and labels per run |
-
-All paths are repository-relative unless absolute. `data/` is gitignored.
-
----
-
-## `telemetry`
-
-| Key | Default | Meaning |
-|---|---|---|
-| `heartbeat_seconds` | `5.0` | Heartbeat interval |
-
----
-
-## Planned Sections
-
-| Section | Purpose | Milestone |
-|---|---|---|
-| `dataset` | store root, flush thresholds | B1 |
-
-The dataset store gets its own root under `data/dataset/`; run journals stay run-scoped.
-
----
-
-## Validation Rules
-
-1. Unknown keys and wrong types fail.
-2. `mode` is `paper`, `demo`, or `live`; live requires a pinned balance id and `demo_only: false`.
-3. `execution.payout` must be present for paper; demo uses the live quote.
-4. `execution.demo_only` must be `true`; `min_payout` must be a percent.
-5. `asset.active_id` may be `null`; it is resolved from `asset_names.json`, and ticks are rejected when neither the registry nor an override identifies the instrument.
-6. Paths resolve against the repository root.
-7. Every lane needs a `symbol`, a distinct `symbol` and `active_id`, and a calibration file that defines its tick and pip size.
-8. `max_open_trades` cannot exceed the number of lanes, and `max_open_trades_per_asset` cannot exceed `max_open_trades`.
-
----
-
-## Secrets
-
-- `.env`, credentials, and account data stay local and gitignored.
-- No `ssid`, token, or account identifier belongs in `settings.json`, `asset_names.json`, docs, or logs.
-- Broker credentials come from the live browser session or an OS secret store, never from this file.
-
----
-
-## Related Documentation
-
-- [Runtime and Entry Point](11_RUNTIME_AND_ENTRYPOINT.md)
-- [Security and Safety](06_SECURITY.md)
-- [Paper Runtime and Engines](18_PAPER_RUNTIME_AND_ENGINES.md)
-
----
-
-*Last updated: 2026-12-14*
+No secrets beyond owner-approved balance ids: credentials, tokens, and SSIDs never belong in `settings.json`, `asset_names.json`, docs, fixtures, or logs. `settings.test.json` is gitignored.
