@@ -1,7 +1,8 @@
 # manual
 
-Read-only manual walk tools over the event-driven candidate ledger and context
-cards. They never open the bridge or place orders.
+Offline manual walk and decision tooling over the event-driven candidate
+ledger, decision journal, and context cards. Read-only unless `replay --write`
+is used; never opens the bridge or places orders.
 
 ```powershell
 # inspect one candidate card
@@ -15,7 +16,50 @@ cards. They never open the bridge or place orders.
 
 # aggregate card labels vs 60s labels
 .\.venv\Scripts\python.exe -m tools manual summary --run latest
+
+# decision journal summary, reason codes, and outcome stats
+.\.venv\Scripts\python.exe -m tools manual journal --run latest --format md
+.\.venv\Scripts\python.exe -m tools manual journal --run latest --reason-codes --json
+
+# manual vs model agreement matrix
+.\.venv\Scripts\python.exe -m tools manual compare --run latest --model v4 --threshold 0.5376
+
+# interactive replay: labels stay hidden until you record take/skip/watch
+.\.venv\Scripts\python.exe -m tools manual replay --run latest --asset US2000_N --limit 20
+.\.venv\Scripts\python.exe -m tools manual replay --run latest --asset US2000_N --write
+
+# fixed/dynamic backtest over decision journal or admitted candidates
+.\.venv\Scripts\python.exe -m tools manual backtest --run latest --asset US2000_N --stake-mode fixed
+.\.venv\Scripts\python.exe -m tools manual backtest --run latest --asset US2000_N --stake-mode dynamic --json
+
+# export learning-loop dataset joining decision journal + context card + label
+.\.venv\Scripts\python.exe -m tools manual dataset --run latest --output data\event_datasets\manual\latest.jsonl
 ```
 
 A candidate without a `context_card` (a run created before ledger schema 2) is
 reported as a legacy row rather than failing the tool.
+
+## Decision journal
+
+Runtime runs write `data/decisions/{mode}/{run_id}/decisions.jsonl` and
+`labels.jsonl`. Replay decisions written with `--write` go to
+`data/decisions/replay/{run_id}/decisions.jsonl`. Each row includes action,
+canonical reason codes, primary reason, scores, manual probability bucket,
+playbook/model opinions, active profile, policy hashes, candidate rank,
+`clear_winner`, and `signal_conflict`.
+
+Reason codes live in `engines/events/reason_codes.py`; see
+[`docs/system/23_MANUAL_MODE_AND_DECISION_JOURNAL.md`](../../docs/system/23_MANUAL_MODE_AND_DECISION_JOURNAL.md).
+
+## Replay input
+
+At the `decision>` prompt enter:
+
+```text
+take location,no_trigger score=12 prob=0.61
+skip against_trend score=8 prob=0.54
+watch context_mismatch
+q
+```
+
+The candidate's 60s label/broker outcome is printed immediately after the input.

@@ -133,6 +133,8 @@ class RuntimeState:
     signal_audit: List[Any] = field(default_factory=list)
     # Optional sink for the streaming candidate ledger (event model).
     candidate_sink: Optional[Any] = None
+    # Optional sink for the streaming decision journal (manual/auto decisions).
+    decision_sink: Optional[Any] = None
     # Portfolio guard halt state (set by the runner when a limit is hit).
     trading_halted: bool = False
     halt_reason: Optional[str] = None

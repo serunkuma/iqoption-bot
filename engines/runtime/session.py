@@ -22,6 +22,7 @@ from engines.runtime.provenance import (
     finalize_report,
 )
 from engines.storage.candidates import build_candidate_ledger
+from engines.storage.decisions import DecisionJournal
 from engines.storage.journals import RunJournals
 from engines.storage.runs import RunStore
 from engines.telemetry.logging import attach_run_log, detach_run_log
@@ -112,7 +113,9 @@ def run_metadata(
     plans: Optional[Sequence[Any]] = None,
 ) -> Dict[str, Any]:
     adapter = (
-        "paper"
+        "signal_only"
+        if getattr(settings.execution, "signal_only", False)
+        else "paper"
         if settings.mode == "paper"
         else "blitz_live"
         if settings.mode == "live"
@@ -148,6 +151,7 @@ def run_metadata(
             ),
             "cooldown_seconds": settings.execution.cooldown_seconds,
             "demo_only": settings.execution.demo_only,
+            "signal_only": bool(getattr(settings.execution, "signal_only", False)),
             "kill_switch_path": str(settings.execution.kill_switch_path),
             "broker_journal": str(broker_journal_path(settings)),
             "martingale": (
@@ -199,6 +203,7 @@ class RunSession:
     status: StatusReporter
     payload: Dict[str, Any]
     ledger: Any
+    decisions: Any = None
     counters: Counter = field(default_factory=Counter)
     log_handler: Any = None
     _closed: bool = False
@@ -231,6 +236,16 @@ class RunSession:
             if with_ledger
             else None
         )
+        decisions = (
+            DecisionJournal(
+                source=settings.mode,
+                run_id=run_id,
+                root=settings.storage.decision_root,
+                assets=settings.symbols,
+            )
+            if with_ledger
+            else None
+        )
         payload = run_metadata(
             settings,
             run_id=run_id,
@@ -238,6 +253,8 @@ class RunSession:
             calibration=calibration,
             plans=plans,
         )
+        if decisions is not None:
+            payload["decision_journal"] = str(decisions.directory)
         return cls(
             settings=settings,
             lane=lane,
@@ -248,6 +265,7 @@ class RunSession:
             status=status,
             payload=payload,
             ledger=ledger,
+            decisions=decisions,
             log_handler=log_handler,
         )
 
@@ -279,6 +297,11 @@ class RunSession:
             return status_value
         self._closed = True
         self.journals.close()
+        if self.decisions is not None:
+            try:
+                self.decisions.close()
+            except Exception:
+                LOGGER.exception("Decision journal close failed")
         finished_at = iso_now()
         runtime_seconds = 0.0
         try:

@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.0.0",
+  "default_profile": "balanced",
+  "profiles": {
+    "balanced": {
+      "calibration_path": "config/event_driven.manual.json",
+      "description": "Default manual rubric overlay"
+    },
+    "trend_continuation": {
+      "calibration_path": "config/event_driven.manual.trend.json",
+      "description": "Allows trend continuation contexts with vetoes only for unclear/dead states"
+    },
+    "range_rotation": {
+      "calibration_path": "config/event_driven.manual.range.json",
+      "description": "Favors range rotation and vetoes trend and against-180s rotation contexts"
+    }
+  },
+  "router": {
+    "rules": [
+      {
+        "when": {
+          "structure_ready": true,
+          "structure_break_state": ["breaking_up", "breaking_down", "up", "down"]
+        },
+        "profile": "trend_continuation",
+        "reason": "one_hour_structure_break"
+      },
+      {
+        "when": {
+          "structure_ready": true,
+          "structure_break_state": ["none", "", null]
+        },
+        "profile": "range_rotation",
+        "reason": "structure_balanced_no_break"
+      }
+    ],
+    "default": "balanced",
+    "default_reason": "structure_not_ready_or_unmatched"
+  }
+}

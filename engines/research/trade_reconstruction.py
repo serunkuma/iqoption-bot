@@ -2163,6 +2163,16 @@ def _build_result(
         "risk_decision": ((trade or {}).get("signal_context") or {}).get(
             "risk_decision"
         ),
+        "manual_decision": (
+            (candidate or {}).get("manual_decision")
+            or ((trade or {}).get("signal_context") or {}).get("manual_decision")
+            or signal_ctx.get("manual_decision")
+        ),
+        "model_receipt": (
+            (candidate or {}).get("model_receipt")
+            or signal_ctx.get("model_receipt")
+            or ((trade or {}).get("signal_context") or {}).get("model_receipt")
+        ),
         "signal": signal_payload,
         "model": {
             "package": package_info,
@@ -2504,6 +2514,32 @@ def render_text(result: Mapping[str, Any]) -> str:
             f"cap_applied={risk_decision.get('cap_applied')}"
         )
 
+    manual_decision = result.get("manual_decision") or {}
+    if isinstance(manual_decision, Mapping) and manual_decision:
+        w("")
+        w("MANUAL / DECISION JOURNAL")
+        w(
+            f"  action={manual_decision.get('action')} "
+            f"primary_reason={manual_decision.get('primary_reason')} "
+            f"reason_codes={manual_decision.get('reason_codes')} "
+            f"workflow={manual_decision.get('workflow')} "
+            f"engine_mode={manual_decision.get('engine_mode')}"
+        )
+        w(
+            f"  score={manual_decision.get('manual_score')} "
+            f"probability={_fmt_pct(manual_decision.get('manual_probability'))} "
+            f"bucket={manual_decision.get('manual_probability_bucket')} "
+            f"clear_winner={manual_decision.get('clear_winner')} "
+            f"signal_conflict={manual_decision.get('signal_conflict')}"
+        )
+    model_receipt = result.get("model_receipt") or {}
+    if isinstance(model_receipt, Mapping) and model_receipt:
+        w("")
+        w("MODEL RECEIPT (GENERIC)")
+        for key, value in sorted(model_receipt.items()):
+            if isinstance(value, (str, int, float, bool)) or value is None:
+                w(f"  {key}: {value}")
+
     w("")
     w("SIGNAL & MODEL RECEIPT")
     w(f"  Event                 : {signal.get('event_id')} ({signal.get('event_name')}) / {signal.get('reading')} / trigger {signal.get('trigger_level')}")
@@ -2689,6 +2725,27 @@ def render_markdown(result: Mapping[str, Any]) -> str:
         w(f"| Multiplier / level / reason | {risk_decision.get('multiplier')} / {risk_decision.get('level')} / {risk_decision.get('reason')} |")
         w(f"| Probability / band | {_fmt_pct(risk_decision.get('probability_used'))} / {risk_decision.get('probability_band')} (cap {risk_decision.get('band_cap')}) |")
         w(f"| Conviction / cap applied | {risk_decision.get('conviction')} / {risk_decision.get('cap_applied')} |")
+        w("")
+    manual_decision = result.get("manual_decision") or {}
+    if isinstance(manual_decision, Mapping) and manual_decision:
+        w("## Manual decision journal")
+        w("")
+        w("| Field | Value |")
+        w("|---|---|")
+        w(f"| Action / reason | {manual_decision.get('action')} / {manual_decision.get('primary_reason')} |")
+        w(f"| Reason codes | {manual_decision.get('reason_codes')} |")
+        w(f"| Workflow / engine | {manual_decision.get('workflow')} / {manual_decision.get('engine_mode')} |")
+        w(f"| Score / probability bucket | {manual_decision.get('manual_score')} / {manual_decision.get('manual_probability_bucket')} |")
+        w("")
+    model_receipt = result.get("model_receipt") or {}
+    if isinstance(model_receipt, Mapping) and model_receipt:
+        w("## Model receipt (generic)")
+        w("")
+        w("| Field | Value |")
+        w("|---|---|")
+        for key, value in sorted(model_receipt.items()):
+            if isinstance(value, (str, int, float, bool)) or value is None:
+                w(f"| {key} | {value} |")
         w("")
     w("## Signal and model receipt")
     w("")

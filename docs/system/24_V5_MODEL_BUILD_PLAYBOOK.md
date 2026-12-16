@@ -1,0 +1,190 @@
+# V5 Model Build Playbook
+
+Status: Current
+
+> Repeatable process for building v5 packaged trained signal models from the
+> rebuilt feature layer, manual decision labels, and existing v4/path/context
+> evidence. This is the operating note for the next model-building run; v5
+> packages are not built yet.
+
+---
+
+## Objective
+
+Build and promote a v5 trained event package for directional win probability
+and filter selection that:
+
+- uses the rebuilt causal feature layer (feature selection documented and
+  pinned)
+- leverages manual-mode decision labels as auxiliary supervision and ranking
+  experiments
+- is compared against v4 and manual decisions on the same out-of-sample
+  candidates
+- can be paper-tested first and only later promoted to live scope under the
+  existing gates
+
+The primary promotion target is calibrated 60-second win probability. Manual
+imitation and learning-to-rank are auxiliary experiments, not substitutes for
+out-of-sample win-probability calibration.
+
+---
+
+## 1. Feature selection and schema
+
+### Inputs
+
+- Rebuilt v5 feature sources: event/context card, path features, tick-walk
+  features, and any newly rebuilt auction/microstructure features.
+- Feature selection must be causal by construction: every feature available at
+  trigger time and no future/outcome/label fields.
+- Manual labels/reason codes are not silently mixed into the win-probability
+  feature vector unless explicitly versioned; auxiliary targets live in a
+  separate experiment schema.
+
+### Process
+
+1. List candidate feature blocks and their provenance (synthetic/live,
+   normalization, missing-value rules).
+2. Screen on discovery only: missingness, variance, leakage audit, correlation
+   with target, and out-of-fold stability.
+3. Keep a minimal explainable feature set; drop unstable or redundant features.
+4. Pin `feature_schema_version`, `feature_names` ordering, and derived feature
+   schema in the v5 package metadata.
+5. Update `docs/data/09_MODEL_INPUTS.md` and the event model tests before
+   training.
+
+### Acceptance
+
+- deterministic feature order and pinned schema version
+- zero future-field access in feature tests
+- missing values handled consistently between offline dataset and live serving
+
+---
+
+## 2. Datasets and splits
+
+- Use stored synthetic ticks derived from 5s bars for historical training where
+  needed and live ticks separately for validation; never mix provenance labels.
+- Build event datasets via the existing `tools signal dataset` route with v5
+  schema.
+- Split chronologically by UTC day/session:
+  - discovery/training days
+  - holdout day(s)
+  - later live-tick validation slice
+- Never random-split time series.
+- Include manual decision-journal labels as a separate joined table for
+  auxiliary experiments, preserving decision timestamps and reason codes.
+
+---
+
+## 3. Manual-label experiments
+
+From `tools manual dataset` + `tools manual compare`:
+
+1. **Manual imitation classifier** — predict `take`/`skip` from causal
+   context/card features. Measure out-of-sample AUC and agreement, but do not
+   treat it as profitability.
+2. **Learning-to-rank model** — rank competing candidates using manual
+   preference/rank and reason codes; evaluate selection quality and conflict
+   reduction.
+3. **Hybrid win model** — train v5 win-probability model with feature blocks
+   plus explicit auxiliary/manual-derived features where leakage-safe; compare
+   against plain win-probability v5 and v4.
+
+For every experiment record the label definition, train/holdout dates, feature
+schema, manual journal hash, and whether manual labels were targets or features.
+
+---
+
+## 4. Training and calibration
+
+1. Train baseline logistic models plus any candidate nonlinear model; keep the
+   model family and hyperparameters in the manifest.
+2. Calibrate probabilities with the existing calibration-curve approach;
+   record calibration points/method and payout assumption (default 0.86,
+   breakeven 53.76%).
+3. Select filter threshold and estimated value rules on discovery, then lock
+   them before holdout scoring.
+4. Save directional and filter artifacts with deterministic versions and
+   attribution metadata.
+5. Write package metadata/manifest under `data/models/{asset}/{version}.json`
+   with `promotion_scope: paper` first.
+
+Required manifest fields:
+
+- `artifact_schema_version`, `version`, `asset(s)`, `promotion_scope`
+- target definition (`win_60s`, auxiliary flags)
+- `feature_schema_version`, feature names/ordering
+- manual-label schema/version and journal reference if used
+- training corpus provenance, date ranges, row counts, code commit
+- calibration method/points, threshold, payout floor
+- artifact paths and hashes
+- model attribution metadata
+
+---
+
+## 5. Evaluation gates
+
+Evaluate on holdout and live-tick validation using the same frozen package:
+
+- placement-aware win rate, Wilson CI, EV, per-asset/day consistency
+- calibration error and reliability
+- drawdown, losing streaks, exposure under fixed stake
+- comparison against v4 and manual catalogue/shadow decisions on overlapping
+  candidates
+- signal-conflict/no-clear-signal frequency if competition logic is enabled
+- no lookahead and unpromoted-scope checks
+
+A package below the 53.76% breakeven on held-out evidence is not an edge.
+AUC/accuracy alone is not promotion evidence.
+
+---
+
+## 6. Paper and live rollout
+
+1. Promote paper manifest only after holdout/live validation report is attached.
+2. Run `runner.py check` and a signal-only or paper session; inspect decision
+   journal/`eval_trade` receipts and match rate.
+3. Paper run: observe tick-ingress warm-up, real-time serving drift, conflicts,
+   and settlement/report reconciliation.
+4. Demo run: same package with demo gates.
+5. Live promotion requires the existing live gate: pinned balance id, live
+   scope manifest, `--i-understand-live`, kill switch, and explicit operator
+   decision. No package is auto-promoted to live.
+
+---
+
+## 7. Packaging and `eval_trade` compatibility
+
+`eval_trade` already renders:
+- playbook and risk decisions
+- manual decision-journal fields
+- a generic `model_receipt` mapping
+
+V5 serving should populate `model_receipt` with generic keys:
+`model_id`, `version`, `target`, `probability`, `rank_score`,
+`feature_schema_version`, `calibration`, `threshold`, `attribution`.
+This keeps trade autopsy working without v5-specific code paths.
+
+---
+
+## 8. Next-run checklist
+
+- [ ] finalize rebuilt v5 feature schema and docs
+- [ ] build discovery/holdout datasets with pinned provenance
+- [ ] train baseline + manual-imitation + ranker + hybrid experiments
+- [ ] run `tools manual journal/compare/dataset` on available decision journals
+- [ ] evaluate v4 vs v5 vs manual on held-out live ticks
+- [ ] write paper manifest and run `runner.py check`
+- [ ] signal-only/paper review before any demo/live rollout
+- [ ] update `AGENTS.md` decisions and model manifest pins
+
+---
+
+## Related Documentation
+
+- [Manual Mode and Decision Journal](23_MANUAL_MODE_AND_DECISION_JOURNAL.md)
+- [Manual Labels and Decision Journal](../data/12_MANUAL_LABELS_AND_DECISION_JOURNAL.md)
+- [Model Validation](09_MODEL_VALIDATION.md)
+- [Signal Engines](21_SIGNAL_ENGINES.md)
+- [ML Pipeline](08_ML_PIPELINE.md)

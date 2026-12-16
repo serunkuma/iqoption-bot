@@ -1,0 +1,193 @@
+# Manual Mode and Decision Journal
+
+Status: Current
+
+> How the operator runs manual mode safely: shadow logging, replay practice,
+> signal-only execution, automatic preloaded profiles, shared candidate
+> competition, and the append-only decision journal.
+
+---
+
+## Mode model
+
+Three orthogonal controls compose cleanly:
+
+| Control | Values | Meaning |
+|---|---|---|
+| Engine mode | `manual`, `trained` | Which signal/scoring source proposes candidates |
+| Execution policy | `signal_only`, `paper`, `demo`, `live` | Whether orders are suppressed or sent through existing gates |
+| Manual workflow | `shadow`, `replay`, `auto` | How manual decisions are captured or produced |
+
+`execution.signal_only: true` (or `runner.py paper --signal-only`) is an
+execution suppression policy, not a separate engine. It runs the normal signal
+engine, playbook matcher, candidate competition, and risk engine, journals the
+signal and hypothetical `risk_decision`, and sends **no** paper/demo/live order.
+It works for both manual and trained engine modes.
+
+The paper `settings.json` keeps `signal_only: false`; the flag/field is the
+safe override for first manual runs, matcher-policy experiments, v5 package
+testing, and label collection.
+
+---
+
+## Workflows
+
+### Shadow (signal logging)
+
+- Candidates and cards are evaluated by the configured manual/trained engine.
+- The decision journal records `take` / `skip` / `watch`, primary reason codes,
+  scores, playbook/model opinions, and optional operator notes.
+- No orders are placed. Use `execution.signal_only: true` to log signals
+  without execution.
+
+### Replay
+
+- Loads a historical candidate ledger + labels (and tick store for `eval_trade`).
+- `tools manual replay` prints each candidate and context card with the 60s
+  label hidden.
+- The operator enters `take`, `skip`, or `watch` with optional reason codes and
+  manual score/probability.
+- The outcome is revealed only after the decision is recorded.
+- `--write` appends replay decisions to
+  `data/decisions/replay/{run_id}/decisions.jsonl`.
+
+### Auto-manual and static profiles
+
+Manual mode can be automated without mutating files during a run:
+
+- `config/manual_profiles.json` lists preloaded manual calibration overlays
+  (`balanced`, `trend_continuation`, `range_rotation`).
+- Every profile is loaded, validated, and hashed at startup.
+- `manual.active_profile` fixes one profile for the run; `manual.auto_route`
+  selects deterministically from causal structure features with optional
+  hysteresis.
+- Selection/profile changes are journaled in `event_funnel` and every decision
+  row records `profile_id`, `calibration_sha256`, `registry_sha256`, and
+  `selection_reason`.
+- No settings or calibration files are edited mid-run; a new profile set
+  requires a new run.
+
+---
+
+## Candidate competition and signal conflict
+
+All candidates that pass their gates compete in the same tick/decision window:
+
+1. Rank by playbook/scorecard total when available; otherwise by calibrated
+   probability scaled to the 17-point rubric.
+2. A clear winner requires the top candidate to lead by at least the
+   `SIGNAL_CONFLICT_MIN_GAP` (currently 2 rubric points) over every other
+   admitted candidate.
+3. Any other candidate within the gap with the opposite direction is a
+   `signal_conflict`.
+4. Other within-gap competition is `no_clear_signal`.
+5. If no clear winner exists, **stay out**: no signal is emitted, `last_rejection`
+   records the gate, and candidate decisions are journaled as `skip` with
+   `clear_winner: false`.
+
+There is no separate tournament mode or approval queue. Semi-auto is the
+donor-style **signal-only** mode; signal conflicts are the merged competition
+outcome.
+
+---
+
+## Decision journal
+
+`engines/storage/decisions.py` owns the append-only journal:
+
+```text
+data/decisions/{mode}/{run_id}/journal.json
+data/decisions/{mode}/{run_id}/decisions.jsonl
+data/decisions/{mode}/{run_id}/labels.jsonl
+```
+
+Each decision row schema `1.0.0` includes:
+
+- decision/candidate/run identity, timestamp, asset, entry price, event/reading,
+  direction, trigger level
+- `workflow` (`auto`/`replay`), `execution_policy`, `engine_mode`
+- `action` (`take`/`skip`/`watch`), `primary_reason`, `reason_codes`
+- scores (playbook axis scores/total/max/min, rank score/source, raw manual
+  score/probability)
+- manual probability bucket and probability
+- playbook, model opinion, active profile, and policy hashes
+- `decision_source`, operator note, process compliance, candidate rank,
+  `clear_winner`, `signal_conflict`
+- outcome fields filled by `labels.jsonl` at the 60-second expiry
+
+Rejected candidates are labelled too, giving the v5 learning loop a complete
+decision set rather than only executed trades.
+
+---
+
+## Reason codes
+
+Canonical codes live in `engines/events/reason_codes.py`:
+
+`accept`, `accept_high_conviction`, `location`, `location_unclear`,
+`middle_of_range_no_invalidation`, `context_mismatch`, `auction_state_unclear`,
+`reading_inappropriate`, `no_trigger`, `trigger_weak`, `trigger_missing`,
+`invalidation_unclear`, `invalidation_missing`, `against_trend`,
+`countertrend_risk`, `trend_conflict`, `model_disagreement`,
+`model_uncalibrated`, `model_missing`, `volatility_unsuitable`,
+`volatility_dead`, `session_closed`, `news_window`, `rule_violation`,
+`score_below_cutoff`, `playbook_veto`, `playbook_below_score`,
+`playbook_no_match`, `playbook_excluded`, `watch_status`, `signal_conflict`,
+`no_clear_signal`, `signal_selected`, `not_selected`, `open_trade`, `cooldown`,
+`signal_expired`, `execution_suppressed_signal_only`, `approval_missing`,
+`approval_rejected`, `manual_take`, `manual_skip`, `manual_watch`,
+`matcher_error`, `unscored`.
+
+---
+
+## Operator commands
+
+```powershell
+# inspect / walk / summary
+.\.venv\Scripts\python.exe -m tools manual inspect --run latest --candidate 20
+.\.venv\Scripts\python.exe -m tools manual walk --run latest --asset US2000_N --reveal
+.\.venv\Scripts\python.exe -m tools manual summary --run latest
+
+# decision journal analytics
+.\.venv\Scripts\python.exe -m tools manual journal --run latest --format md
+.\.venv\Scripts\python.exe -m tools manual journal --run latest --reason-codes
+
+# manual vs model comparison
+.\.venv\Scripts\python.exe -m tools manual compare --run latest --model v4 --threshold 0.5376
+
+# interactive replay and fixed/dynamic backtest
+.\.venv\Scripts\python.exe -m tools manual replay --run latest --asset US2000_N
+.\.venv\Scripts\python.exe -m tools manual backtest --run latest --asset US2000_N --stake-mode fixed
+.\.venv\Scripts\python.exe -m tools manual backtest --run latest --asset US2000_N --stake-mode dynamic
+
+# learning dataset export
+.\.venv\Scripts\python.exe -m tools manual dataset --run latest --output data\event_datasets\manual\latest.jsonl
+
+# signal-only live/paper lane
+.\.venv\Scripts\python.exe runner.py paper --signal-only
+```
+
+`tools eval_trade` now renders the playbook decision, risk decision, manual
+decision-journal fields, and a generic `model_receipt` so future v5 packages
+need no separate reconstruction path.
+
+---
+
+## Safety rules
+
+- Signal-only never sends orders and does not require broker balance checks.
+- Paper/demo/live execution still goes through guard, payout floor, kill switch,
+  balance, exposure, and risk caps.
+- Watch playbooks and `watch` decisions never auto-amplify stake.
+- Settings, matcher policy, scorecard override, profiles, and frozen bundle are
+  static for the run.
+- Replay never uses future labels or future ticks in features/scores.
+
+---
+
+## Related Documentation
+
+- [Manual Labels and Decision Journal](../data/12_MANUAL_LABELS_AND_DECISION_JOURNAL.md)
+- [V5 Model Build Playbook](24_V5_MODEL_BUILD_PLAYBOOK.md)
+- [Signal Engines](21_SIGNAL_ENGINES.md)
+- [Configuration](03_CONFIGURATION.md)

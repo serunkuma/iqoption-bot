@@ -111,6 +111,28 @@ class RunnerDemoTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"mode": "demo"', trades)
         self.assertIn('"outcome": "win"', trades)
 
+    async def test_signal_only_demo_journals_signal_without_order(self) -> None:
+        settings = write_settings(
+            self.root,
+            mode="demo",
+            payout=None,
+            active_id=2148,
+            engine="cycle_driven",
+            calibration_path=str(self.settings.signal.calibration_path),
+            execution={"signal_only": True},
+        )
+        client = FakeBrokerClient(order=make_order(), settlement=make_settlement())
+        with mock.patch.object(runner, "_build_client", return_value=client):
+            with mock.patch.object(runner, "BridgeFeed", FakeFeed):
+                code = await runner._run_paper_async(settings, include_ticks=False)
+        self.assertEqual(0, code)
+        self.assertEqual([], client.buy_calls)
+        runs = list((self.root / "data" / "runs").iterdir())
+        payload = json.loads((runs[-1] / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual("signal_only", payload["execution"]["adapter"])
+        self.assertEqual(0, payload["counters"].get("trades", 0))
+        self.assertGreaterEqual(payload["counters"].get("signals", 0), 1)
+
     async def test_demo_lane_uses_pinned_demo_balance_and_journal(self) -> None:
         settings = write_settings(
             self.root,

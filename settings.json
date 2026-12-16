@@ -341,6 +341,7 @@
     "live_ledger_root": "data/trade/live-ledger",
     "payout_refresh_seconds": 30.0,
     "payout_max_age_seconds": 90.0,
+    "signal_only": false,
     "dynamic_stake": {
       "enabled": false,
       "max_multiplier": 2.0,
@@ -357,6 +358,13 @@
     "scorecard_path": null,
     "allow_statuses": ["validated"]
   },
+  "manual": {
+    "enabled": true,
+    "profiles_path": "config/manual_profiles.json",
+    "active_profile": "balanced",
+    "auto_route": false,
+    "hysteresis_seconds": 300.0
+  },
   "storage": {
     "data_root": "data",
     "run_root": "data/runs",
@@ -366,7 +374,8 @@
     "history_root": "data/history/assets",
     "datasets_root": "data/event_datasets",
     "tick_root": "data/ticks",
-    "payout_root": "data/payouts"
+    "payout_root": "data/payouts",
+    "decision_root": "data/decisions"
   },
   "telemetry": {
     "heartbeat_seconds": 5.0

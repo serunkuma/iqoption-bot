@@ -205,6 +205,30 @@ risk-adjusted improvement keeps dynamic disabled.
 See [`tools/playbook/README.md`](../../tools/playbook/README.md) for the full
 workflow and gates.
 
+### Manual mode, signal-only, and shared candidate competition
+
+Manual mode remains a decision layer over shared event candidates, not a
+separate engine. `execution.signal_only` (or `runner.py paper --signal-only`)
+suppresses paper/demo/live order placement while keeping signal generation,
+playbook/risk evaluation, journals, and hypothetical risk stake for both manual
+and trained modes.
+
+All candidates that pass their gates compete in the same tick: rank by
+playbook/scorecard total when available, else calibrated probability scaled to
+17, and require at least a 2-point gap over every other admitted candidate. An
+opposite-direction candidate inside the gap is `signal_conflict`; other in-gap
+competition is `no_clear_signal`; either means stay out with no signal.
+
+Runtime manual profiles (`config/manual_profiles.json`) are preloaded and
+hashed at startup; `manual.active_profile` fixes one or `manual.auto_route`
+selects deterministically from causal structure facts with hysteresis, all
+journaled. Every candidate decision is appended to the decision journal
+(`engines/storage/decisions.py`) with canonical reason codes, scores,
+playbook/model opinions, active profile, candidate rank, `clear_winner`, and
+`signal_conflict`; see
+[Manual Mode and Decision Journal](23_MANUAL_MODE_AND_DECISION_JOURNAL.md) and
+[V5 Model Build Playbook](24_V5_MODEL_BUILD_PLAYBOOK.md).
+
 ---
 
 ## Cycle Engine

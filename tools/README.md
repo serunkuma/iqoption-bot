@@ -423,23 +423,32 @@ See [Logging and Reporting](../docs/system/22_LOGGING_AND_REPORTING.md).
 
 ## manual
 
-Read-only offline walk over the event-driven candidate ledger and its context
-cards.
+Offline walk, replay, decision-journal analytics, and backtesting over the
+event-driven candidate ledger, decision journal, and context cards.
 
 ```powershell
-# inspect one candidate card
+# inspect / walk / summary
 .\.venv\Scripts\python.exe -m tools manual inspect --run latest --candidate 20
-
-# walk a session window, revealing 60s labels/outcomes
 .\.venv\Scripts\python.exe -m tools manual walk --run latest --asset US2000_N --from "10:46" --to "11:30" --reveal
-
-# group context card labels against 60s labels
 .\.venv\Scripts\python.exe -m tools manual summary --run latest
+
+# decision journal summary and manual-vs-model comparison
+.\.venv\Scripts\python.exe -m tools manual journal --run latest --format md
+.\.venv\Scripts\python.exe -m tools manual compare --run latest --model v4 --threshold 0.5376
+
+# interactive replay (labels hidden until decision) and backtest
+.\.venv\Scripts\python.exe -m tools manual replay --run latest --asset US2000_N --write
+.\.venv\Scripts\python.exe -m tools manual backtest --run latest --asset US2000_N --stake-mode dynamic
+
+# learning-loop dataset
+.\.venv\Scripts\python.exe -m tools manual dataset --run latest --output data\event_datasets\manual\latest.jsonl
 ```
 
 `--run latest` picks the newest run directory under the candidate ledger. The
 tool never opens the bridge or contacts the broker; legacy rows without a
-context card are shown with a clear notice.
+context card are shown with a clear notice. See
+[`tools/manual/README.md`](manual/README.md) for reason codes, replay prompt
+syntax, and decision-journal paths.
 
 ---
 

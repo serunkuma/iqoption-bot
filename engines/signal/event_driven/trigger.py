@@ -6,9 +6,10 @@ import json
 import logging
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Mapping, Optional
 
 from engines.contracts import RuntimeState, Signal, TickData
+from engines.events.reason_codes import normalize_reason_codes, reason_codes_from_text
 
 from .calibration import EventDrivenCalibration
 from .context_card import (
@@ -31,6 +32,7 @@ from .path_features import path_context_from_source
 from .filter_features import FilterFeatureBuilder
 from .package_inference import TrainedPackageEngine
 from .playbook_matcher import PlaybookMatcher, build_playbook_matcher
+from .manual_profiles import ManualProfileRouter
 from .reentry import CHAIN_NONE, ReentryPolicy
 from .trade_classification import (
     CANDIDATE_POLICY_FULL,
@@ -44,6 +46,134 @@ if TYPE_CHECKING:
     from engines.data.feature_builder import MarketSnapshot
 
 LOGGER = logging.getLogger(__name__)
+
+SIGNAL_CONFLICT_MIN_GAP = 2.0
+
+
+def _probability_bucket(probability: Any) -> Optional[str]:
+    try:
+        value = float(probability)
+    except (TypeError, ValueError):
+        return None
+    pct = value * 100.0
+    if pct < 50.0:
+        return "below_50"
+    if pct >= 65.0:
+        return "65+"
+    low = int(pct // 5.0) * 5
+    return f"{low}-{low + 5}"
+
+
+def _rank_from_card(
+    card: Optional[Mapping[str, Any]],
+    score: Any = None,
+    probability: Any = None,
+) -> tuple[float, str, Optional[Mapping[str, Any]]]:
+    decision = (card or {}).get("playbook_decision") if isinstance(card, Mapping) else None
+    if isinstance(decision, Mapping):
+        scorecard = decision.get("scorecard") or {}
+        if scorecard.get("total_score") is not None and decision.get("playbook_id"):
+            return float(scorecard.get("total_score")), "playbook_scorecard", scorecard
+    try:
+        if probability is not None:
+            return float(probability) * 17.0, "probability_scaled", None
+    except (TypeError, ValueError):
+        pass
+    try:
+        if score is not None:
+            return float(score) * 17.0, "score_scaled", None
+    except (TypeError, ValueError):
+        pass
+    return 0.0, "unscored", None
+
+
+def _select_clear_winner(items: list[dict], min_gap: float = SIGNAL_CONFLICT_MIN_GAP) -> dict:
+    ordered = sorted(
+        items,
+        key=lambda item: (-float(item.get("rank_score", 0.0)), str(item.get("key"))),
+    )
+    if not ordered:
+        return {
+            "clear": False,
+            "winner": None,
+            "runner_up": None,
+            "gap": None,
+            "gate": None,
+            "ranked": [],
+        }
+    top = ordered[0]
+    if len(ordered) == 1:
+        return {
+            "clear": True,
+            "winner": top,
+            "runner_up": None,
+            "gap": None,
+            "gate": None,
+            "ranked": ordered,
+        }
+    second = ordered[1]
+    gap = float(top.get("rank_score", 0.0)) - float(second.get("rank_score", 0.0))
+    within = [
+        item
+        for item in ordered[1:]
+        if gap < float(min_gap) - 1e-9
+        and float(top.get("rank_score", 0.0)) - float(item.get("rank_score", 0.0))
+        < float(min_gap) - 1e-9
+    ]
+    if not within:
+        return {
+            "clear": True,
+            "winner": top,
+            "runner_up": second,
+            "gap": gap,
+            "gate": None,
+            "ranked": ordered,
+        }
+    conflict = any(
+        str(item.get("direction") or "").upper()
+        != str(top.get("direction") or "").upper()
+        for item in within
+    )
+    gate = "signal_conflict" if conflict else "no_clear_signal"
+    return {
+        "clear": False,
+        "winner": None,
+        "runner_up": second,
+        "gap": gap,
+        "gate": gate,
+        "ranked": ordered,
+    }
+
+
+def _scorecard_scores(
+    card: Optional[Mapping[str, Any]],
+    score: Any,
+    probability: Any,
+) -> dict[str, Any]:
+    decision = (card or {}).get("playbook_decision") if isinstance(card, Mapping) else None
+    if isinstance(decision, Mapping):
+        scorecard = decision.get("scorecard") or {}
+        axes = scorecard.get("axes") or {}
+        scores: dict[str, Any] = {
+            "axes": {
+                str(axis_id): int((axis or {}).get("score", 0) or 0)
+                for axis_id, axis in axes.items()
+            },
+            "total": scorecard.get("total_score"),
+            "max": scorecard.get("total_max"),
+            "min_total": scorecard.get("min_total"),
+            "calibrated": True,
+        }
+        return scores
+    return {
+        "axes": {},
+        "total": None,
+        "max": None,
+        "min_total": None,
+        "manual_score": score,
+        "probability": probability,
+        "calibrated": False,
+    }
 
 
 class TriggerEngine:
@@ -91,6 +221,29 @@ class TriggerEngine:
             build_playbook_matcher(settings) if settings is not None else None
         )
         self.last_playbook_decision: Optional[dict[str, Any]] = None
+        self._manual_router: Optional[ManualProfileRouter] = None
+        self._manual_profile_meta: Optional[dict[str, Any]] = None
+        self._manual_profile_selected_at: Optional[float] = None
+        if (
+            settings is not None
+            and calibration.mode == "manual"
+            and getattr(getattr(settings, "manual", None), "enabled", False)
+        ):
+            router = ManualProfileRouter.from_settings(settings)
+            if router is not None:
+                active = getattr(settings.manual, "active_profile", None)
+                auto_route = bool(getattr(settings.manual, "auto_route", False))
+                if active is not None and active not in router.profiles:
+                    raise ValueError(
+                        f"manual.active_profile {active!r} is not in the profile registry"
+                    )
+                self._manual_router = router
+                if not auto_route:
+                    chosen = active or router.default_profile
+                    self._activate_manual_profile(
+                        chosen,
+                        reason="startup",
+                    )
 
     def update_from_context(self, tick: TickData, state: RuntimeState) -> None:
         """Resolve a pending shadow-confirmation trade, if one is open."""
@@ -339,6 +492,7 @@ class TriggerEngine:
                 "reason": "Manual mode requires calibrated weights",
             }
             return None
+        self._select_manual_profile(snapshot, state)
 
         level = _martingale_level(state)
         evaluations = self.decision_engine.evaluate_all(tuple(events), level=level)
@@ -441,28 +595,114 @@ class TriggerEngine:
             self._bump(state, f"proposals:{event_id}")
         self._bump(state, "proposals", len(candidates_by_event))
 
-        decision = self.decision_engine.select_from_evaluations(evaluations)
-        selected_card = None
-        if decision is not None:
-            for evaluation in evaluations:
-                if (
-                    evaluation.decision is decision
-                    or (
+        manual_items: list[dict] = []
+        for index, evaluation in enumerate(evaluations):
+            card = (
+                evaluation.context_card
+                if isinstance(evaluation.context_card, Mapping)
+                else {}
+            )
+            rank_score, rank_source, _ = _rank_from_card(
+                card, evaluation.score, evaluation.probability
+            )
+            manual_items.append(
+                {
+                    "key": index,
+                    "event": evaluation.event,
+                    "reading": evaluation.reading,
+                    "direction": evaluation.direction_label,
+                    "score": evaluation.score,
+                    "probability": evaluation.probability,
+                    "calibrated": bool(evaluation.calibrated),
+                    "admitted": bool(evaluation.admitted and evaluation.decision is not None),
+                    "reason": evaluation.reason,
+                    "context_card": card,
+                    "evaluation": evaluation,
+                    "rank_score": rank_score,
+                    "rank_source": rank_source,
+                }
+            )
+        admitted_items = [item for item in manual_items if item["admitted"]]
+        competition_enabled = (
+            self.playbook_matcher is not None
+            or getattr(state, "decision_sink", None) is not None
+        )
+        if competition_enabled:
+            competition = _select_clear_winner(admitted_items)
+        else:
+            legacy_decision = self.decision_engine.select_from_evaluations(evaluations)
+            winner_item = None
+            if legacy_decision is not None:
+                for item in manual_items:
+                    evaluation = item["evaluation"]
+                    if evaluation.decision is legacy_decision or (
                         evaluation.decision is not None
-                        and evaluation.reading == decision.reading
-                        and evaluation.direction == decision.direction
-                        and evaluation.event is decision.event
-                    )
-                ):
-                    selected_card = evaluation.context_card
-                    break
-        if decision is None:
+                        and evaluation.reading == legacy_decision.reading
+                        and evaluation.direction == legacy_decision.direction
+                        and evaluation.event is legacy_decision.event
+                    ):
+                        winner_item = item
+                        break
+            competition = {
+                "clear": winner_item is not None,
+                "winner": winner_item,
+                "ranked": manual_items,
+                "gate": None,
+                "gap": None,
+            }
+        if not admitted_items:
             self.last_rejection = {
                 "gate": "manual_abstain",
                 "reason": "No candidate passed the calibrated gates",
             }
+            self._record_decisions(
+                state, manual_items, selected_key=None, competition=competition
+            )
+            return None
+        if competition.get("winner") is None:
+            self.last_rejection = {
+                "gate": "manual_abstain",
+                "reason": "No candidate passed the calibrated gates",
+            }
+            self._record_decisions(
+                state, manual_items, selected_key=None, competition=competition
+            )
+            return None
+        if not competition["clear"]:
+            gate = str(competition["gate"] or "no_clear_signal")
+            self._bump(state, f"abstain:{gate}")
+            self.last_rejection = {
+                "gate": gate,
+                "reason": (
+                    "Signal conflict: competing candidates conflict and no clear winner exists"
+                    if gate == "signal_conflict"
+                    else "No clear winning signal; staying out"
+                ),
+            }
+            self._record_decisions(
+                state, manual_items, selected_key=None, competition=competition
+            )
+            return None
+        winner = competition["winner"]
+        selected_eval = winner["evaluation"]
+        decision = selected_eval.decision
+        selected_card = selected_eval.context_card
+        if decision is None:
+            self.last_rejection = {
+                "gate": "manual_abstain",
+                "reason": "Selected candidate had no decision",
+            }
+            self._record_decisions(
+                state, manual_items, selected_key=None, competition=competition
+            )
             return None
 
+        self._record_decisions(
+            state,
+            manual_items,
+            selected_key=winner["key"],
+            competition=competition,
+        )
         self._bump(state, f"selected:{decision.event_id}")
         self._bump(state, "selected")
         self.last_rejection = None
@@ -473,6 +713,7 @@ class TriggerEngine:
             "evidence": dict(decision.evidence),
             "target_level": decision.target_level,
             "runway_atr": decision.runway_atr,
+            "profile": dict(self._manual_profile_meta or {}),
         }
         if selected_card is not None:
             details["context_card"] = selected_card
@@ -492,6 +733,59 @@ class TriggerEngine:
             mode="manual",
             decision_details=details,
         )
+
+    def _build_decision_engine(self, calibration: Any) -> WeightedDecisionEngine:
+        return WeightedDecisionEngine(
+            settings=calibration.decision,
+            caps=calibration.evidence_caps,
+            weights=calibration.weights,
+            curve=calibration.calibration,
+            expiry_seconds=calibration.expiry_seconds,
+        )
+
+    def _activate_manual_profile(self, profile_id: str, *, reason: str) -> None:
+        if self._manual_router is None:
+            return
+        profile = self._manual_router.profiles.get(profile_id)
+        if profile is None:
+            raise ValueError(f"unknown manual profile: {profile_id!r}")
+        self.calibration = profile.calibration
+        self.decision_engine = self._build_decision_engine(profile.calibration)
+        self._manual_profile_meta = {
+            "profile_id": profile.profile_id,
+            "description": profile.description,
+            "calibration_path": str(profile.calibration_path),
+            "calibration_sha256": profile.calibration_sha256,
+            "registry_sha256": self._manual_router.registry_sha256,
+            "selection_reason": reason,
+        }
+
+    def _select_manual_profile(self, snapshot: "MarketSnapshot", state: RuntimeState) -> None:
+        if self._manual_router is None:
+            return
+        auto_route = bool(
+            getattr(getattr(self.settings, "manual", None), "auto_route", False)
+        )
+        current = (
+            self._manual_profile_meta or {}
+        ).get("profile_id")
+        if not auto_route and current is not None:
+            return
+        now = float(getattr(snapshot, "event_timestamp", 0.0) or 0.0)
+        selection = self._manual_router.select(
+            snapshot,
+            current_profile=current,
+            now=now,
+            last_switch_at=self._manual_profile_selected_at,
+        )
+        if current is None or selection.changed or selection.profile_id != current:
+            self._activate_manual_profile(selection.profile_id, reason=selection.reason)
+            self._manual_profile_selected_at = now
+            self._bump(state, f"profile:{selection.profile_id}")
+            self._bump(state, "profile_change" if selection.changed else "profile_initial")
+        elif selection.reason == "hysteresis_hold":
+            if self._manual_profile_meta is not None:
+                self._manual_profile_meta["selection_reason"] = "hysteresis_hold"
 
     def _context_policy(self) -> ContextCardPolicy:
         policy = getattr(self.calibration, "context_card_policy", None)
@@ -543,6 +837,137 @@ class TriggerEngine:
         except Exception:
             LOGGER.exception("Context card build failed; continuing without it")
             return None
+
+    def _record_decisions(
+        self,
+        state: RuntimeState,
+        items: list[dict],
+        *,
+        selected_key: Optional[Any],
+        competition: Mapping[str, Any],
+    ) -> None:
+        sink = getattr(state, "decision_sink", None)
+        if sink is None or not items:
+            return
+        execution = getattr(self.settings, "execution", None) if self.settings is not None else None
+        execution_policy = (
+            "signal_only"
+            if bool(getattr(execution, "signal_only", False))
+            else str(getattr(self.settings, "mode", "paper") or "paper")
+        )
+        engine_mode = str(getattr(self.calibration, "mode", "manual") or "manual")
+        ranked = competition.get("ranked") or []
+        rank_by_key = {
+            str(entry.get("key")): index + 1
+            for index, entry in enumerate(ranked)
+        }
+        gate = competition.get("gate")
+        for item in items:
+            key = item.get("key")
+            event = item.get("event")
+            card = item.get("context_card") if isinstance(item.get("context_card"), Mapping) else {}
+            pb = (card or {}).get("playbook_decision")
+            if not isinstance(pb, Mapping):
+                pb = item.get("playbook_decision") if isinstance(item.get("playbook_decision"), Mapping) else None
+            admitted = bool(item.get("admitted"))
+            reason = str(item.get("reason") or "")
+            selected = selected_key is not None and str(key) == str(selected_key)
+            if selected:
+                action = "take"
+                codes = ["signal_selected"]
+                if execution_policy == "signal_only":
+                    codes.append("execution_suppressed_signal_only")
+                primary = "signal_selected"
+                decision_source = (
+                    "manual_rubric" if engine_mode == "manual" else "trained_model"
+                )
+            elif admitted and selected_key is not None:
+                action = "skip"
+                codes = ["not_selected"]
+                primary = "not_selected"
+                decision_source = "engine"
+            elif admitted and gate in ("signal_conflict", "no_clear_signal"):
+                action = "skip"
+                codes = [str(gate)]
+                primary = str(gate)
+                decision_source = "engine"
+            elif isinstance(pb, Mapping) and pb.get("decision") == "watch_shadow":
+                action = "watch"
+                codes = ["watch_status"]
+                primary = "watch_status"
+                decision_source = "engine"
+            else:
+                action = "skip"
+                vetoes = list((pb or {}).get("vetoes") or ()) if isinstance(pb, Mapping) else []
+                codes = reason_codes_from_text(reason, decision="", vetoes=vetoes)
+                primary = codes[-1] if codes else "unscored"
+                decision_source = "engine"
+            probability = item.get("probability")
+            if not item.get("calibrated") and isinstance(pb, Mapping):
+                if probability is None:
+                    probability = pb.get("probability_estimate")
+            scores = _scorecard_scores(card, item.get("score"), probability)
+            scores["rank_score"] = item.get("rank_score")
+            scores["rank_source"] = item.get("rank_source")
+            manual_probability = None
+            if item.get("calibrated"):
+                manual_probability = probability
+            elif isinstance(pb, Mapping):
+                manual_probability = pb.get("probability_estimate")
+            model_opinion = dict(card.get("model_opinion") or {}) if isinstance(card, Mapping) else {}
+            if isinstance(pb, Mapping):
+                model_opinion["playbook_probability"] = pb.get("probability_estimate")
+                model_opinion["playbook_probability_source"] = pb.get("probability_source")
+            process = {
+                "reason_code_valid": bool(primary),
+                "has_context_card": bool(card),
+                "playbook_evaluated": bool(pb),
+                "clear_winner": bool(competition.get("clear")) if admitted else None,
+            }
+            try:
+                sink(
+                    timestamp=float(getattr(event, "timestamp", 0.0) or 0.0),
+                    asset=str(getattr(event, "asset", "") or ""),
+                    entry_price=float(getattr(event, "price", 0.0) or 0.0),
+                    event_id=int(getattr(event, "event_id", 0) or 0),
+                    reading=item.get("reading"),
+                    direction=item.get("direction"),
+                    trigger_level=getattr(event, "trigger_level", None),
+                    workflow="auto",
+                    execution_policy=execution_policy,
+                    engine_mode=engine_mode,
+                    action=action,
+                    reason_codes=codes,
+                    primary_reason=primary,
+                    scores=scores,
+                    manual_probability_bucket=_probability_bucket(manual_probability),
+                    manual_probability=manual_probability,
+                    playbook=(
+                        {
+                            "id": pb.get("playbook_id"),
+                            "status": pb.get("status"),
+                            "confidence": pb.get("confidence"),
+                            "decision": pb.get("decision"),
+                            "eligible": pb.get("eligible"),
+                            "conviction": (pb.get("sizing") or {}).get("conviction"),
+                            "band": (pb.get("sizing") or {}).get("band_id"),
+                        }
+                        if isinstance(pb, Mapping)
+                        else {}
+                    ),
+                    model_opinion=model_opinion,
+                    profile=dict(self._manual_profile_meta or {}),
+                    policy=dict(pb.get("policy") or {}) if isinstance(pb, Mapping) else {},
+                    decision_source=decision_source,
+                    operator_note="",
+                    process_compliance=process,
+                    candidate_rank=rank_by_key.get(str(key)),
+                    clear_winner=bool(competition.get("clear")) if admitted else None,
+                    signal_conflict=bool(gate == "signal_conflict") if admitted else None,
+                )
+            except Exception:
+                LOGGER.exception("Decision journal write failed; continuing")
+                continue
 
     def _evaluate_playbook(
         self,
@@ -936,16 +1361,86 @@ class TriggerEngine:
             )
         self._emit_candidates(state, evaluations)
 
-        admitted = [item for item in candidates if item["action"] == "place"]
-        best = max(
-            admitted,
-            key=lambda item: (
-                item["expected_value"],
-                item["probability"],
-                item["prediction"].margin,
-            ),
-            default=None,
+        competition_items: list[dict] = []
+        for item in candidates:
+            card = card_by_item.get(id(item)) or {}
+            rank_score, rank_source, _ = _rank_from_card(
+                card, item["probability"], item["probability"]
+            )
+            direction = "CALL" if int(item["direction"]) > 0 else "PUT"
+            competition_items.append(
+                {
+                    "key": id(item),
+                    "item": item,
+                    "event": item["event"],
+                    "reading": item["reading"],
+                    "direction": direction,
+                    "score": item["probability"],
+                    "probability": item["probability"],
+                    "calibrated": True,
+                    "admitted": item["action"] == "place",
+                    "reason": (
+                        "passed"
+                        if item["action"] == "place"
+                        else "shadow_probation"
+                        if item["action"] == "shadow"
+                        else "open_trade"
+                        if item["action"] == "skip_open"
+                        else "cooldown"
+                        if item.get("cooling")
+                        else "below_threshold"
+                    ),
+                    "context_card": card,
+                    "rank_score": rank_score,
+                    "rank_source": rank_source,
+                }
+            )
+        admitted_items = [item for item in competition_items if item["admitted"]]
+        competition_enabled = (
+            self.playbook_matcher is not None
+            or getattr(state, "decision_sink", None) is not None
         )
+        if competition_enabled:
+            competition = _select_clear_winner(admitted_items)
+        else:
+            raw_admitted = [
+                item for item in candidates if item["action"] == "place"
+            ]
+            legacy_best = max(
+                raw_admitted,
+                key=lambda item: (
+                    item["expected_value"],
+                    item["probability"],
+                    item["prediction"].margin,
+                ),
+                default=None,
+            )
+            competition = {
+                "clear": legacy_best is not None,
+                "winner": {"item": legacy_best} if legacy_best is not None else None,
+                "ranked": competition_items,
+                "gate": None,
+                "gap": None,
+            }
+        if admitted_items and not competition["clear"]:
+            gate = str(competition["gate"] or "no_clear_signal")
+            self._bump(state, f"abstain:{gate}")
+            self.last_rejection = {
+                "gate": gate,
+                "reason": (
+                    "Signal conflict: competing candidates conflict and no clear winner exists"
+                    if gate == "signal_conflict"
+                    else "No clear winning signal; staying out"
+                ),
+            }
+            self._record_decisions(
+                state,
+                competition_items,
+                selected_key=None,
+                competition=competition,
+            )
+            return None
+        best = competition["winner"]["item"] if competition["clear"] else None
         if best is None:
             shadow_candidates = [
                 item for item in candidates if item["action"] == "shadow"
@@ -973,6 +1468,12 @@ class TriggerEngine:
                     "gate": "shadow_probation",
                     "reason": "Waiting for a winning shadow confirmation trade",
                 }
+                self._record_decisions(
+                    state,
+                    competition_items,
+                    selected_key=None,
+                    competition=competition,
+                )
                 return None
             if open_busy:
                 self.last_rejection = {
@@ -1008,8 +1509,20 @@ class TriggerEngine:
                     "gate": "below_threshold",
                     "reason": "No candidate cleared the calibrated EV threshold",
                 }
+            self._record_decisions(
+                state,
+                competition_items,
+                selected_key=None,
+                competition=competition,
+            )
             return None
 
+        self._record_decisions(
+            state,
+            competition_items,
+            selected_key=id(best),
+            competition=competition,
+        )
         self._recent[best["key"]] = float(best["event"].timestamp)
         event = best["event"]
         probability = float(best["probability"])

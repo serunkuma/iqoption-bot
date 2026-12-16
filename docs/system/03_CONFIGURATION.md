@@ -107,6 +107,7 @@ to `ws://127.0.0.1:<port>`).
 | `shutdown_settle_seconds` | `180.0` | Positive; extra wait on shutdown |
 | `min_payout` | `85` | Percent, `1..99`; the live quote must meet it in demo |
 | `demo_only` | `true` | Must be `true` in demo, `false` in live |
+| `signal_only` | `false` | Emit/journal signals and hypothetical risk without placing paper/demo/live orders; works for manual and trained engines; `runner.py paper --signal-only` overrides |
 | `live_balance_id` | `null` | Required in live mode; the exact real account id |
 | `live_journal_path` | `data/trade/live-orders.jsonl` | Real order journal |
 | `live_ledger_root` | `data/trade/live-ledger` | Persistent UTC-day settlement ledger, with a `by_asset` breakdown |
@@ -135,6 +136,16 @@ edits, and persisted per-asset streak state. See [tools/martingale/README.md](..
 | `policy_path` | `config/playbooks/matcher-policy.json` | Separate matcher-policy overlay (derived features, extra vetoes, sizing bands/conviction) |
 | `scorecard_path` | `null` | Optional separate scorecard override; pinned by hash in decisions |
 | `allow_statuses` | `["validated"]` | Playbook statuses permitted to pass under `enforce`; `watch` remains shadow-only by default |
+
+## `manual`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Enable preloaded manual calibration profiles and router for manual-mode lanes |
+| `profiles_path` | `config/manual_profiles.json` | Registry of profile overlays; loaded/validated/hashed once at run start |
+| `active_profile` | `null` | Fixed profile for the run when `auto_route` is false (defaults to registry default) |
+| `auto_route` | `false` | Deterministically select a preloaded profile from causal structure facts; selection is journaled |
+| `hysteresis_seconds` | `300.0` | Minimum time between automatic profile switches |
 
 Settings, matcher policy, scorecard, and frozen bundle are snapshotted at run
 start and never change mid-run. Dynamic stake reads the matcher decision, so
@@ -165,6 +176,7 @@ start and never change mid-run. Dynamic stake reads the matcher decision, so
 | `storage` | `datasets_root` | `data/event_datasets` | Built event and cycle datasets |
 | `storage` | `tick_root` | `data/ticks` | Canonical live tick corpus (`provenance=live`) |
 | `storage` | `payout_root` | `data/payouts` | Quoted payout history per run |
+| `storage` | `decision_root` | `data/decisions` | Append-only decision journal and labels per run |
 
 All paths are repository-relative unless absolute. `data/` is gitignored.
 

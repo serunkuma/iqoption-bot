@@ -35,7 +35,8 @@ Status: Current
 - [Broker History](data/10_BROKER_HISTORY.md) - Scrolling the chart, request/response pairing, timeframe trade-offs, validation
 - [Dataset Store](data/11_DATASET_STORE.md) - Canonical candles, derived ticks, 5s bars, provenance, what history cannot support
 - [AMT Feature Specification](data/05_AMT_FEATURE_SPEC.md) — Historical: the removed AMT feature stack
-- [Tick Store](data/07_TICK_STORE.md) — The canonical live tick corpus (`data/ticks`), its schema, writer, and gaps
+- [Tick Store](data/07_TICK_STORE.md) - The canonical live tick corpus (`data/ticks`), its schema, writer, and gaps
+- [Manual Labels and Decision Journal](data/12_MANUAL_LABELS_AND_DECISION_JOURNAL.md) - Decision journal/label schema, causality rules, and learning-loop dataset contract
 - [Snapshots and Continuity](data/08_SNAPSHOTS_AND_CONTINUITY.md) — Historical: the removed candle-close sampler
 
 **Use when:** You need exact data contracts, formulas, or schemas.
@@ -59,8 +60,10 @@ Status: Current
 - [Event Model Artifact](system/12_MODEL_SUITE.md) — Planned: one event model, manifest, schema pin
 - [Execution and Resolution](system/14_EXECUTION_AND_RESOLUTION.md) — Paper local settlement and demo Blitz broker execution
 - [Paper Runtime and Engines](system/18_PAPER_RUNTIME_AND_ENGINES.md) — Paper lane end to end: warmup, settlement, storage
-- [Signal Engines](system/21_SIGNAL_ENGINES.md) — The event and cycle engines, the lane switch, and the bars-only report
-- [Logging and Reporting](system/22_LOGGING_AND_REPORTING.md) — Run events, run log, JSON/Markdown/HTML report, broker reconciliation
+- [Signal Engines](system/21_SIGNAL_ENGINES.md) - The event and cycle engines, the lane switch, and the bars-only report
+- [Logging and Reporting](system/22_LOGGING_AND_REPORTING.md) - Run events, run log, JSON/Markdown/HTML report, broker reconciliation
+- [Manual Mode and Decision Journal](system/23_MANUAL_MODE_AND_DECISION_JOURNAL.md) - Shadow/replay/signal-only manual workflows, reason codes, profiles, candidate competition, and operator commands
+- [V5 Model Build Playbook](system/24_V5_MODEL_BUILD_PLAYBOOK.md) - Next-run checklist from feature selection through paper/live packaging
 - [IQ Option API](system/19_IQ_OPTION_API.md) - Blitz order placement through the extension bridge, with the captured frame shape and safety limits
 - [IQ Model Ownership](system/20_IQ_MODEL_OWNERSHIP.md) — Planned: schemas, labels, splits, calibration, manifests
 - [Signal Router](system/13_SIGNAL_ROUTER.md) — Historical: the removed EV router

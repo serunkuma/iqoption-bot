@@ -219,6 +219,37 @@ class PlaybookSettings:
 
 
 @dataclass(frozen=True)
+class ManualSettings:
+    """Preloaded manual calibration profiles and deterministic selector."""
+
+    enabled: bool = False
+    profiles_path: Path = Path("config/manual_profiles.json")
+    active_profile: Optional[str] = None
+    auto_route: bool = False
+    hysteresis_seconds: float = 300.0
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.enabled, bool):
+            raise ValueError("manual.enabled must be a boolean")
+        if not isinstance(self.auto_route, bool):
+            raise ValueError("manual.auto_route must be a boolean")
+        path = Path(self.profiles_path)
+        if not str(path).strip():
+            raise ValueError("manual.profiles_path is required")
+        object.__setattr__(self, "profiles_path", path)
+        if self.active_profile is not None:
+            value = str(self.active_profile).strip()
+            object.__setattr__(self, "active_profile", value or None)
+        try:
+            hysteresis = float(self.hysteresis_seconds)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("manual.hysteresis_seconds must be numeric") from exc
+        if hysteresis < 0:
+            raise ValueError("manual.hysteresis_seconds must be non-negative")
+        object.__setattr__(self, "hysteresis_seconds", hysteresis)
+
+
+@dataclass(frozen=True)
 class ExecutionSettings:
     stake: float
     payout: Optional[float]
@@ -247,6 +278,8 @@ class ExecutionSettings:
     dynamic_stake: DynamicStakeSettings = field(
         default_factory=DynamicStakeSettings
     )
+    #: Emit and journal signals without placing paper/demo/live orders.
+    signal_only: bool = False
 
     @property
     def stake_mode(self) -> str:
@@ -268,6 +301,7 @@ class StorageSettings:
     datasets_root: Path
     tick_root: Path
     payout_root: Path
+    decision_root: Path
 
 
 @dataclass(frozen=True)
@@ -298,6 +332,8 @@ class Settings:
     source_path: Path
     #: Static matcher configuration; snapshotted at run start.
     playbook: PlaybookSettings = field(default_factory=PlaybookSettings)
+    #: Preloaded manual calibration profiles; static snapshot for the run.
+    manual: ManualSettings = field(default_factory=ManualSettings)
 
     def resolve(self, value: str | Path) -> Path:
         path = Path(value)
@@ -445,6 +481,11 @@ class Settings:
                 value = playbook.get(key)
                 if value is not None:
                     playbook[key] = str(value)
+        manual = payload.get("manual")
+        if isinstance(manual, dict):
+            value = manual.get("profiles_path")
+            if value is not None:
+                manual["profiles_path"] = str(value)
         return payload
 
 
@@ -706,6 +747,9 @@ def load_settings(
     )
     martingale = _parse_martingale(execution_raw.get("martingale"))
     dynamic_stake = _parse_dynamic_stake(execution_raw.get("dynamic_stake"))
+    signal_only = execution_raw.get("signal_only", False)
+    if not isinstance(signal_only, bool):
+        raise SettingsError("execution.signal_only must be a boolean")
     if martingale.enabled and dynamic_stake.enabled:
         raise SettingsError(
             "execution.martingale and execution.dynamic_stake are mutually "
@@ -744,6 +788,7 @@ def load_settings(
                 )
 
     playbook = _parse_playbook(payload.get("playbook"), root)
+    manual = _parse_manual(payload.get("manual"), root)
 
     storage_raw = _mapping(payload.get("storage"), "storage")
     def storage_path(key: str, default: str = "") -> Path:
@@ -805,6 +850,7 @@ def load_settings(
             max_open_trades_per_asset=max_per_asset,
             martingale=martingale,
             dynamic_stake=dynamic_stake,
+            signal_only=signal_only,
         ),
         storage=StorageSettings(
             data_root=storage_path("data_root"),
@@ -816,6 +862,7 @@ def load_settings(
             datasets_root=storage_path("datasets_root", "data/event_datasets"),
             tick_root=storage_path("tick_root", "data/ticks"),
             payout_root=storage_path("payout_root", "data/payouts"),
+            decision_root=storage_path("decision_root", "data/decisions"),
         ),
         telemetry=TelemetrySettings(heartbeat_seconds=heartbeat),
         reporting=ReportingSettings(
@@ -826,6 +873,7 @@ def load_settings(
         repo_root=root,
         source_path=source_path,
         playbook=playbook,
+        manual=manual,
     )
 
 
@@ -1015,6 +1063,39 @@ def _parse_playbook(raw: Any, root: Path) -> PlaybookSettings:
         )
     except ValueError as exc:
         raise SettingsError(f"playbook: {exc}") from exc
+
+
+def _parse_manual(raw: Any, root: Path) -> ManualSettings:
+    if raw is None:
+        return ManualSettings()
+    if not isinstance(raw, Mapping):
+        raise SettingsError("manual must be an object")
+    allowed = {
+        "enabled",
+        "profiles_path",
+        "active_profile",
+        "auto_route",
+        "hysteresis_seconds",
+    }
+    unknown = set(raw) - allowed
+    if unknown:
+        raise SettingsError(f"unknown manual keys: {sorted(unknown)}")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise SettingsError("manual.enabled must be a boolean")
+    profiles_value = str(raw.get("profiles_path", "config/manual_profiles.json")).strip()
+    if not profiles_value:
+        raise SettingsError("manual.profiles_path is required")
+    try:
+        return ManualSettings(
+            enabled=enabled,
+            profiles_path=storage_path_like(profiles_value, root),
+            active_profile=raw.get("active_profile"),
+            auto_route=raw.get("auto_route", False),
+            hysteresis_seconds=float(raw.get("hysteresis_seconds", 300.0)),
+        )
+    except (TypeError, ValueError) as exc:
+        raise SettingsError(f"manual: {exc}") from exc
 
 
 def storage_path_like(value: str, root: Path) -> Path:

@@ -427,7 +427,17 @@ class TriggerMatcherIntegrationTest(unittest.TestCase):
                 mode="shadow",
             )
             snapshot, event, trigger, state = self._trigger_with_matcher(matcher)
-            signal = trigger._generate_package_signal([event], snapshot, state)
+            # Use the single edge-rotation candidate so the shadow test isolates
+            # matcher logging rather than signal competition.
+            trigger._package_engine = FakePackage(candidate_policy="edge_rotation")
+            event4 = make_event(
+                event_id=4,
+                features=decision_features(),
+                levels=decision_levels(),
+                price=float(snapshot.source.current_price),
+                timestamp=float(snapshot.source.event_timestamp),
+            )
+            signal = trigger._generate_package_signal([event4], snapshot, state)
             self.assertIsNotNone(signal)
             assert signal is not None
             self.assertIsNotNone(signal.context_snapshot.get("playbook_decision"))

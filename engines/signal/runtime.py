@@ -35,6 +35,7 @@ class SignalRuntime:
         trigger: Any,
         *,
         candidate_ledger: Optional[Any] = None,
+        decision_journal: Optional[Any] = None,
         run_id: str,
     ) -> None:
         self.settings = settings
@@ -42,6 +43,7 @@ class SignalRuntime:
         self.trigger = trigger
         self.asset = settings.asset.symbol
         self._candidate_ledger = candidate_ledger
+        self._decision_journal = decision_journal
         self._last_tick_time: Optional[float] = None
         self._last_tick_wall_time: Optional[float] = None
         self._stale_ticks = 0
@@ -63,6 +65,8 @@ class SignalRuntime:
         self.state.payout_rate = float(settings.execution.payout or 0.0)
         if candidate_ledger is not None:
             self.state.candidate_sink = candidate_ledger.record
+        if decision_journal is not None:
+            self.state.decision_sink = decision_journal.record
 
     @property
     def snapshot(self) -> Any:
@@ -191,6 +195,8 @@ class SignalRuntime:
 
         if self._candidate_ledger is not None:
             self._candidate_ledger.on_tick(tick_time, price)
+        if self._decision_journal is not None:
+            self._decision_journal.on_tick(tick_time, price)
 
         self.trigger.update_from_context(tick, self.state)
         if not self.state.can_evaluate():
@@ -260,6 +266,11 @@ class SignalRuntime:
                 self._candidate_ledger.close()
             except Exception:
                 LOGGER.exception("Candidate ledger close failed")
+        if self._decision_journal is not None:
+            try:
+                self._decision_journal.close()
+            except Exception:
+                LOGGER.exception("Decision journal close failed")
         return archive
 
     def _on_candle_closed(self, candle: Any) -> None:

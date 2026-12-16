@@ -29,6 +29,7 @@ from engines.execution.blitz import BlitzExecutionEngine
 from engines.execution.live_ledger import LiveDayLedger
 from engines.execution.paper import PaperExecutionEngine
 from engines.execution.portfolio import Portfolio
+from engines.execution.signal_only import SignalOnlyExecution
 from engines.data.bars import BarAggregator, bar_close_ticks, bar_size_from_grid
 from engines.market.assets import AssetRegistry, default_registry_path
 from engines.market.feed import BridgeFeed
@@ -258,6 +259,7 @@ async def _open_lane(
         plan.calibration,
         plan.lane.trigger,
         candidate_ledger=session.ledger,
+        decision_journal=getattr(session, "decisions", None),
         run_id=run_id,
     )
     entry = registry.find(view.asset.symbol)
@@ -274,6 +276,13 @@ async def _open_lane(
             len(seeded),
             view.asset.symbol,
         )
+    if getattr(view.execution, "signal_only", False) and float(runtime.state.payout_rate or 0.0) <= 0:
+        fallback_payout = float(
+            getattr(plan.calibration, "payout_floor", 0.0)
+            or getattr(view.execution, "payout", 0.0)
+            or 0.86
+        )
+        runtime.set_payout(fallback_payout)
     execution = _build_execution(
         view,
         client,
@@ -981,6 +990,23 @@ async def _consume(
                         risk_decision=risk_decision.to_dict(),
                     )
                     return
+                if getattr(settings.execution, "signal_only", False):
+                    status.event(
+                        "signal_only",
+                        asset=getattr(signal, "asset", ""),
+                        direction=signal.direction,
+                        stake=risk_decision.stake,
+                        stake_mode=risk_decision.stake_mode,
+                        reason=risk_decision.reason,
+                        risk_decision=risk_decision.to_dict(),
+                    )
+                    await execution.on_signal(
+                        signal,
+                        tick_time,
+                        tick.current_price,
+                        risk_decision=risk_decision,
+                    )
+                    return
                 trade = await execution.on_signal(
                     signal, tick_time, tick.current_price, risk_decision=risk_decision
                 )
@@ -1103,6 +1129,14 @@ def _build_execution(
     registry: AssetRegistry,
     portfolio: Optional[Any] = None,
 ):
+    if getattr(settings.execution, "signal_only", False):
+        return SignalOnlyExecution(
+            settings,
+            runtime.state,
+            run_id=run_id,
+            trade_journal=journals.trades,
+            portfolio=portfolio,
+        )
     if settings.mode == "paper":
         return PaperExecutionEngine(
             settings,
@@ -1451,7 +1485,9 @@ def _run_check(settings: Settings) -> int:
     settings.validate_for_mode()
     plans = _build_plans(settings)
     adapter = (
-        "paper"
+        "signal_only"
+        if getattr(settings.execution, "signal_only", False)
+        else "paper"
         if settings.mode == "paper"
         else "blitz_live"
         if settings.mode == "live"
@@ -1495,6 +1531,7 @@ def _run_check(settings: Settings) -> int:
         f"max_open_trades_per_asset={settings.execution.max_open_trades_per_asset} "
         f"stake={settings.execution.stake:g} "
         f"stake_mode={settings.execution.stake_mode} "
+        f"execution_policy={'signal_only' if getattr(settings.execution, 'signal_only', False) else settings.mode} "
         f"max_stake={max_stake_limit(settings):g} "
         f"martingale={martingale_text} "
         f"dynamic_stake={dynamic_text} "
@@ -1671,13 +1708,23 @@ async def _run_replay_async(
         calibration,
         lane.trigger,
         candidate_ledger=session.ledger,
+        decision_journal=getattr(session, "decisions", None),
         run_id=run_id,
     )
-    paper = PaperExecutionEngine(
-        settings,
-        runtime.state,
-        run_id=run_id,
-        trade_journal=journals.trades,
+    paper = (
+        SignalOnlyExecution(
+            settings,
+            runtime.state,
+            run_id=run_id,
+            trade_journal=journals.trades,
+        )
+        if getattr(settings.execution, "signal_only", False)
+        else PaperExecutionEngine(
+            settings,
+            runtime.state,
+            run_id=run_id,
+            trade_journal=journals.trades,
+        )
     )
     run_payload = session.payload
     session.write()
@@ -1823,6 +1870,11 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         action="store_true",
         help="required to start when settings.mode is 'live'",
     )
+    paper.add_argument(
+        "--signal-only",
+        action="store_true",
+        help="override settings to emit/journal signals without orders",
+    )
 
     check = sub.add_parser("check", help="Validate paper settings and the selected engine")
     check.add_argument("--settings", default="settings.json")
@@ -1835,6 +1887,11 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     replay.add_argument("--input", required=True)
     replay.add_argument("--data-root", required=True)
     replay.add_argument("--settings", default="settings.json")
+    replay.add_argument(
+        "--signal-only",
+        action="store_true",
+        help="override settings to emit/journal signals without orders",
+    )
 
     args_list = list(argv) if argv is not None else None
     args = parser.parse_args(args_list)
@@ -1852,6 +1909,12 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     except SettingsError as exc:
         LOGGER.error("settings error: %s", exc)
         return 2
+
+    if getattr(args, "signal_only", False) and not settings.execution.signal_only:
+        settings = replace(
+            settings,
+            execution=replace(settings.execution, signal_only=True),
+        )
 
     if args.command == "paper":
         if settings.mode == "live" and not getattr(args, "i_understand_live", False):
