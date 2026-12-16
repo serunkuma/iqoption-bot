@@ -267,6 +267,7 @@ class CandidateEvaluation:
     level: int = 1
     min_score: float = 0.0
     regime: Optional[str] = None
+    context_card: Optional[Mapping[str, Any]] = None
 
     @property
     def direction_label(self) -> Optional[str]:

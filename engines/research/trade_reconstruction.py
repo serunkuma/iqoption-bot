@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from engines.risk.bust import wilson_interval
+from engines.signal.event_driven.context_card import render_context_card_markdown
 from engines.signal.event_driven.feature_schema import FEATURE_NAMES
 from engines.signal.event_driven.reentry import (
     chain_names,
@@ -2153,6 +2154,7 @@ def _build_result(
         },
         "verdict": verdict,
         "tick_walk": tick_walk,
+        "context_card": (candidate or {}).get("context_card"),
         "signal": signal_payload,
         "model": {
             "package": package_info,
@@ -2473,6 +2475,13 @@ def render_text(result: Mapping[str, Any]) -> str:
     w(f"TICK WALK — {tick_walk.get('window_seconds')}s BEFORE TRIGGER")
     w("  " + str(tick_walk.get("summary") or "No tick walk available."))
 
+    context_card = result.get("context_card")
+    if isinstance(context_card, Mapping):
+        w("")
+        w("CONTEXT CARD")
+        for line in render_context_card_markdown(context_card).splitlines():
+            w("  " + line.replace("**", ""))
+
     w("")
     w("SIGNAL & MODEL RECEIPT")
     w(f"  Event                 : {signal.get('event_id')} ({signal.get('event_name')}) / {signal.get('reading')} / trigger {signal.get('trigger_level')}")
@@ -2641,6 +2650,12 @@ def render_markdown(result: Mapping[str, Any]) -> str:
         w("|---:|---|---:|")
         for sample in tick_walk["samples"]:
             w(f"| {sample.get('offset_seconds')}s | {sample.get('local')} | {_fmt_num(sample.get('price'), 2)} |")
+        w("")
+    context_card = result.get("context_card")
+    if isinstance(context_card, Mapping):
+        w("## Context card")
+        w("")
+        w(render_context_card_markdown(context_card))
         w("")
     w("## Signal and model receipt")
     w("")

@@ -18,6 +18,7 @@ from typing import Sequence
 COMMANDS: dict[str, str] = {
     "eval_trade": "tools.eval_trade.cli",
     "history_data": "tools.history_data.cli",
+    "manual": "tools.manual.cli",
     "martingale": "tools.martingale.cli",
     "report": "tools.report.cli",
     "signal": "tools.signal.cli",
@@ -27,6 +28,7 @@ COMMANDS: dict[str, str] = {
 DESCRIPTIONS: dict[str, str] = {
     "eval_trade": "Reconstruct a recorded trade or candidate from asset + time",
     "history_data": "Capture and inspect tick data under data/history",
+    "manual": "Walk candidates and context cards manually (read-only)",
     "martingale": "Calculate and configure payout-aware martingale ladders",
     "report": "Summarise a run and reconcile it with the broker journal",
     "signal": "Build bars-only signal reports and inspect the rule gate",

@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 
+from .context_card import ContextCardPolicy, ManualContextGate
 from .decision import (
     CalibrationCurve,
     DecisionSettings,
@@ -53,6 +54,8 @@ class EventDrivenCalibration:
     live_override: bool = False
     live_override_reason: Optional[str] = None
     reentry_chain: str = CHAIN_NONE
+    context_card_policy: ContextCardPolicy = field(default_factory=ContextCardPolicy)
+    context_card_gate: ManualContextGate = field(default_factory=ManualContextGate)
     sources: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
@@ -171,6 +174,10 @@ class EventDrivenCalibration:
             "live_override": self.live_override,
             "live_override_reason": self.live_override_reason,
             "reentry_chain": self.reentry_chain,
+            "context_card": {
+                "policy": self.context_card_policy.to_dict(),
+                "gate": self.context_card_gate.to_dict(),
+            },
         }
 
     def with_overrides(self, overrides: Mapping[str, Any]) -> "EventDrivenCalibration":
@@ -242,6 +249,7 @@ class EventDrivenCalibration:
             "live_override",
             "live_override_reason",
             "reentry_chain",
+            "context_card",
         }
         unknown = set(config) - known
         if unknown:
@@ -262,6 +270,23 @@ class EventDrivenCalibration:
         curve_raw = config.get("calibration", {})
         if not isinstance(curve_raw, Mapping):
             raise ValueError("event calibration calibration section must be a mapping")
+        context_card_raw = config.get("context_card", {})
+        if not isinstance(context_card_raw, Mapping):
+            raise ValueError("event calibration context_card section must be a mapping")
+        context_card_unknown = set(context_card_raw) - {"policy", "gate"}
+        if context_card_unknown:
+            raise ValueError(
+                "Unknown event context_card keys: "
+                f"{sorted(context_card_unknown)}"
+            )
+        policy_raw = context_card_raw.get("policy", {})
+        gate_raw = context_card_raw.get("gate", {})
+        if not isinstance(policy_raw, Mapping):
+            raise ValueError("event calibration context_card.policy must be a mapping")
+        if not isinstance(gate_raw, Mapping):
+            raise ValueError("event calibration context_card.gate must be a mapping")
+        context_card_policy = ContextCardPolicy.from_mapping(policy_raw)
+        context_card_gate = ManualContextGate.from_mapping(gate_raw)
         decision_known = set(DecisionSettings.__dataclass_fields__)
         decision_unknown = set(decision_raw) - decision_known - {"min_score"}
         if decision_unknown:
@@ -321,6 +346,8 @@ class EventDrivenCalibration:
                 else None
             ),
             reentry_chain=canonical_chain_name(config.get("reentry_chain")),
+            context_card_policy=context_card_policy,
+            context_card_gate=context_card_gate,
             sources=sources,
         )
 

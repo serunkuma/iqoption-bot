@@ -122,6 +122,51 @@ class RunReportTest(unittest.TestCase):
         self.assertEqual(2, report.candidates["rejected"])
         self.assertEqual(2, report.candidates["reasons"]["no_streak"])
 
+    def test_flags_open_live_order_without_settlement(self) -> None:
+        live_run = Path(self._tmp.name) / "runs" / "live-run"
+        live_run.mkdir()
+        (live_run / "run.json").write_text(
+            json.dumps(
+                {
+                    "run_id": "live-run",
+                    "mode": "live",
+                    "asset": {"symbol": "US2000_N"},
+                    "signal": {"engine": "event_driven", "mode": "trained"},
+                    "started_at": "2026-12-15T09:00:00+00:00",
+                    "finished_at": "2026-12-15T09:10:00+00:00",
+                }
+            ),
+            encoding="utf-8",
+        )
+        _write(
+            live_run / "trades.jsonl",
+            [
+                {
+                    "trade_id": "live-open-1",
+                    "event": "open",
+                    "mode": "live",
+                    "status": "open",
+                    "outcome": None,
+                    "profit": None,
+                    "stake": 1.0,
+                    "payout": 0.86,
+                    "entry_time": 1000.0,
+                    "broker_option_id": 9001,
+                    "signal_context": {"signal_timestamp": 999.0},
+                }
+            ],
+        )
+        journal = Path(self._tmp.name) / "live-orders.jsonl"
+        _write(
+            journal,
+            [{"event": "confirmed", "option_id": 9001, "request_id": 1}],
+        )
+        report = build_report(live_run, broker_journal=journal)
+        kinds = [issue.kind for issue in report.issues]
+        self.assertIn("missing_settlement", kinds)
+        self.assertEqual(1, report.reconciliation["unmatched_confirmed"])
+        self.assertEqual([9001], report.reconciliation["unmatched_confirmed_ids"])
+
     def test_reports_a_profit_mismatch(self) -> None:
         _write(
             self.broker_journal,

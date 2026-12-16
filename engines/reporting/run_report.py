@@ -644,18 +644,23 @@ def _reconcile(
             settlements[key] = row
     details["confirmed"] = len(confirmed)
     details["settlements"] = len(settlements)
+    unmatched = sorted(set(confirmed) - set(settlements))
+    details["unmatched_confirmed"] = len(unmatched)
+    details["unmatched_confirmed_ids"] = unmatched
 
     for trade in trades:
-        if trade.get("mode") != "demo":
+        mode = str(trade.get("mode") or "")
+        if mode not in ("demo", "live"):
             continue
         option_value = trade.get("broker_option_id")
         if option_value is None:
-            issues.append(
-                ReconciliationIssue(
-                    "missing_option_id", str(trade.get("trade_id", "")), None,
-                    "demo trade has no broker option id",
+            if mode == "demo":
+                issues.append(
+                    ReconciliationIssue(
+                        "missing_option_id", str(trade.get("trade_id", "")), None,
+                        "demo trade has no broker option id",
+                    )
                 )
-            )
             continue
         option_id = int(option_value)
         if option_id not in confirmed:
@@ -666,13 +671,28 @@ def _reconcile(
                 )
             )
         status = str(trade.get("status", ""))
-        if status in ("settled", "settled_unknown") and option_id not in settlements:
+        if (
+            option_id in confirmed
+            and option_id not in settlements
+            and (
+                status in ("settled", "settled_unknown")
+                or (mode == "live" and status == "open")
+            )
+        ):
+            detail = (
+                "run says settled; broker journal has no settlement"
+                if status in ("settled", "settled_unknown")
+                else "live order is still open/unsettled in the broker journal"
+            )
             issues.append(
                 ReconciliationIssue(
                     "missing_settlement", str(trade.get("trade_id", "")),
-                    option_id, "run says settled; broker journal has no settlement",
+                    option_id, detail,
                 )
             )
+            continue
+        if mode != "demo":
+            continue
         broker = settlements.get(option_id)
         if broker is not None:
             broker_result = str(broker.get("result", "")).lower()

@@ -421,6 +421,28 @@ See [Logging and Reporting](../docs/system/22_LOGGING_AND_REPORTING.md).
 
 ---
 
+## manual
+
+Read-only offline walk over the event-driven candidate ledger and its context
+cards.
+
+```powershell
+# inspect one candidate card
+.\.venv\Scripts\python.exe -m tools manual inspect --run latest --candidate 20
+
+# walk a session window, revealing 60s labels/outcomes
+.\.venv\Scripts\python.exe -m tools manual walk --run latest --asset US2000_N --from "10:46" --to "11:30" --reveal
+
+# group context card labels against 60s labels
+.\.venv\Scripts\python.exe -m tools manual summary --run latest
+```
+
+`--run latest` picks the newest run directory under the candidate ledger. The
+tool never opens the bridge or contacts the broker; legacy rows without a
+context card are shown with a clear notice.
+
+---
+
 ## Adding a tool
 
 1. `tools/<name>/` with `__init__.py`, `cli.py`, `README.md`.

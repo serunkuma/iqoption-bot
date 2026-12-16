@@ -15,5 +15,17 @@
     "USOUSD_op": 0.01,
     "DXY": 0.001
   },
-  "signal_cooldown_seconds": 60.0
+  "signal_cooldown_seconds": 60.0,
+  "context_card": {
+    "gate": {
+      "enabled": true,
+      "veto_auction_states": [
+        "unclear"
+      ],
+      "veto_volatility_states": [],
+      "veto_short_term_structures": [],
+      "veto_against_180s_trend": false,
+      "require_180s_walk": false
+    }
+  }
 }

@@ -22,10 +22,11 @@ from typing import Dict, Iterable, List, Mapping, Optional, Sequence, TextIO
 
 from engines.risk.bust import wilson_interval
 
+from .context_card import CONTEXT_CARD_SCHEMA_VERSION
 from .feature_schema import FEATURE_NAMES, FEATURE_SCHEMA_VERSION
 from .labels import EXPIRY_SECONDS
 
-LEDGER_SCHEMA_VERSION = 1
+LEDGER_SCHEMA_VERSION = 2
 
 
 @dataclass
@@ -52,6 +53,7 @@ class CandidateLedger:
         enabled: bool = True,
         assets: Sequence[str] = (),
         feature_schema_version: str = FEATURE_SCHEMA_VERSION,
+        context_card_schema_version: str = CONTEXT_CARD_SCHEMA_VERSION,
     ) -> None:
         if not source:
             raise ValueError("Ledger source is required")
@@ -64,6 +66,7 @@ class CandidateLedger:
         self.max_tick_delay_seconds = float(max_tick_delay_seconds)
         self.enabled = bool(enabled)
         self.feature_schema_version = str(feature_schema_version)
+        self.context_card_schema_version = str(context_card_schema_version)
         self.directory = self.root / source / run_id
         self._sequence = 0
         self._pending: Dict[str, _Pending] = {}
@@ -80,6 +83,7 @@ class CandidateLedger:
             metadata = {
                 "ledger_schema_version": LEDGER_SCHEMA_VERSION,
                 "feature_schema_version": self.feature_schema_version,
+                "context_card_schema_version": self.context_card_schema_version,
                 "source": source,
                 "run_id": run_id,
                 "settings_hash": settings_hash,
@@ -125,6 +129,7 @@ class CandidateLedger:
         model_features: Optional[Mapping[str, float]] = None,
         path_ticks: Optional[Sequence[Mapping[str, object]]] = None,
         path_context: Optional[Mapping[str, object]] = None,
+        context_card: Optional[Mapping[str, object]] = None,
     ) -> Optional[str]:
         """Append one candidate row and schedule its labels."""
         if not self.enabled or self._candidates is None:
@@ -187,6 +192,9 @@ class CandidateLedger:
             "regime": regime,
             "reentry_chain": reentry_chain,
             "sequence": dict(sequence) if sequence is not None else None,
+            "context_card": (
+                None if context_card is None else dict(context_card)
+            ),
         }
         self._candidates.write(json.dumps(row, separators=(",", ":")) + "\n")
         self._candidates.flush()

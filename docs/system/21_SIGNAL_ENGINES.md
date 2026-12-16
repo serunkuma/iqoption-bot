@@ -48,6 +48,48 @@ An auction-event detector plus a weighted decision. It has two modes:
 The event engine needs real tick profiles for its readiness tier
 (`market_ready`), so it cannot be trained on bars alone.
 
+### Candidate context card
+
+Every event-driven candidate carries a deterministic `context_card`
+(`engines/signal/event_driven/context_card.py`, schema `1.0.0`) built strictly
+from trigger-time data:
+
+- location against the 3-candle value area (`poc_3`, `vah_3`, `val_3`,
+  `high_3`, `low_3`, `high_7`, `low_7`), distances in ATR and raw points
+- auction-state label (`balance`, `probe`, `acceptance`, `rejection`, `trend`,
+  `unclear`) with a documented rule id and evidence
+- short-term structure (`HH/HL`, `LH/LL`, `mixed`), breakout/failed-breakout
+  state, and one-hour structure
+- volatility state (`dead`, `active`, `expanding`, `contracting`, `stable`)
+- causal 180-second pre-trigger tick walk (net move, range position, trend
+  persistence, final-30s impulse, side-relative MFE/MAE, tick density,
+  alignment) computed by `tick_walk.py`
+- session phase from the lane schedule (`closed`, `pre_close`, `first_hour`,
+  `midday`, `close`, `unknown`)
+- `model_opinion`: the manual weighted score/evidence or trained package
+  probabilities, explicitly marked as input, not the decision
+
+The card is persisted on every candidate row in the candidate ledger (schema
+v2, `context_card` field) and on the selected signal context. It is built for
+both manual and trained event-driven candidates. Missing inputs stay `null`
+with a `missing` list; future ticks, labels, and outcomes are never read.
+
+Manual calibration may optionally define `context_card.gate` vetoes (for
+example `veto_auction_states: ["unclear"]`, `veto_against_180s_trend`,
+`require_180s_walk`) or `context_card.policy` thresholds. A vetoed manual
+candidate is recorded as rejected with a `context_veto:<rule>` reason.
+`context_card_feature_vector(card)` exposes the causal card sections as numeric
+features for future trained packages without changing the current v4 package
+schema.
+
+The read-only manual walk tool inspects and summarises cards offline:
+
+```powershell
+.\.venv\Scripts\python.exe -m tools manual inspect --run latest --candidate 20
+.\.venv\Scripts\python.exe -m tools manual walk --run latest --asset US2000_N --reveal
+.\.venv\Scripts\python.exe -m tools manual summary --run latest
+```
+
 ---
 
 ## Cycle Engine

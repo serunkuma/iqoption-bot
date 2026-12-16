@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 from engines.contracts import RuntimeState, Signal, TickData
 
 from .calibration import EventDrivenCalibration
+from .context_card import (
+    ContextCardPolicy,
+    build_context_card,
+    build_event_context,
+)
 from .contract import (
     EVENT_EXPIRY_SECONDS,
     SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS,
@@ -35,6 +41,8 @@ from engines.signal.quality import normalize_quality
 
 if TYPE_CHECKING:
     from engines.data.feature_builder import MarketSnapshot
+
+LOGGER = logging.getLogger(__name__)
 
 
 class TriggerEngine:
@@ -328,6 +336,59 @@ class TriggerEngine:
 
         level = _martingale_level(state)
         evaluations = self.decision_engine.evaluate_all(tuple(events), level=level)
+        contexts = self._event_contexts(snapshot, events)
+        gate = getattr(self.calibration, "context_card_gate", None)
+        gated: list[CandidateEvaluation] = []
+        for evaluation in evaluations:
+            card = self._safe_context_card(
+                snapshot,
+                evaluation.event,
+                context=contexts.get(id(evaluation.event)),
+                reading=evaluation.reading,
+                direction=evaluation.direction_label,
+                mode="manual",
+                model_opinion={
+                    "manual": {
+                        "mode": "manual",
+                        "score": evaluation.score,
+                        "calibrated": bool(evaluation.calibrated),
+                        "probability": (
+                            evaluation.probability if evaluation.calibrated else None
+                        ),
+                        "min_score": evaluation.min_score,
+                        "level": evaluation.level,
+                        "admitted": bool(evaluation.admitted),
+                        "reason": evaluation.reason,
+                        "evidence": dict(evaluation.evidence or {}),
+                        "note": (
+                            "manual weighted score; descriptive unless calibrated"
+                        ),
+                    }
+                },
+            )
+            gate_failures: list[str] = []
+            if gate is not None and getattr(gate, "enabled", False) and evaluation.decision is not None:
+                gate_failures = list(gate.evaluate(card or {}))
+            if gate_failures:
+                reason = ";".join(gate_failures)
+                if card is not None:
+                    card["context_gate_failures"] = gate_failures
+                    manual = card.setdefault("model_opinion", {}).setdefault("manual", {})
+                    manual["admitted"] = False
+                    manual["reason"] = reason
+                    manual["gate_failures"] = gate_failures
+                evaluation = replace(
+                    evaluation,
+                    admitted=False,
+                    reason=reason,
+                    decision=None,
+                    context_card=card,
+                )
+                self._bump(state, "abstain:context_card")
+            else:
+                evaluation = replace(evaluation, context_card=card)
+            gated.append(evaluation)
+        evaluations = gated
         self._emit_candidates(state, evaluations)
         for evaluation in evaluations:
             if not evaluation.admitted:
@@ -342,6 +403,20 @@ class TriggerEngine:
         self._bump(state, "proposals", len(candidates_by_event))
 
         decision = self.decision_engine.select_from_evaluations(evaluations)
+        selected_card = None
+        if decision is not None:
+            for evaluation in evaluations:
+                if (
+                    evaluation.decision is decision
+                    or (
+                        evaluation.decision is not None
+                        and evaluation.reading == decision.reading
+                        and evaluation.direction == decision.direction
+                        and evaluation.event is decision.event
+                    )
+                ):
+                    selected_card = evaluation.context_card
+                    break
         if decision is None:
             self.last_rejection = {
                 "gate": "manual_abstain",
@@ -352,6 +427,16 @@ class TriggerEngine:
         self._bump(state, f"selected:{decision.event_id}")
         self._bump(state, "selected")
         self.last_rejection = None
+        details = {
+            "score": decision.score,
+            "min_score": self.decision_engine.settings.min_score_for(level),
+            "martingale_level": level,
+            "evidence": dict(decision.evidence),
+            "target_level": decision.target_level,
+            "runway_atr": decision.runway_atr,
+        }
+        if selected_card is not None:
+            details["context_card"] = selected_card
         return self._build_signal(
             event=decision.event,
             reading=decision.reading,
@@ -362,15 +447,59 @@ class TriggerEngine:
             expiry=decision.expiry_seconds,
             snapshot=snapshot,
             mode="manual",
-            decision_details={
-                "score": decision.score,
-                "min_score": self.decision_engine.settings.min_score_for(level),
-                "martingale_level": level,
-                "evidence": dict(decision.evidence),
-                "target_level": decision.target_level,
-                "runway_atr": decision.runway_atr,
-            },
+            decision_details=details,
         )
+
+    def _context_policy(self) -> ContextCardPolicy:
+        policy = getattr(self.calibration, "context_card_policy", None)
+        if isinstance(policy, ContextCardPolicy):
+            return policy
+        return ContextCardPolicy()
+
+    def _context_schedule(self) -> Any:
+        asset = getattr(self.settings, "asset", None)
+        return getattr(asset, "schedule", None) if asset is not None else None
+
+    def _event_contexts(self, snapshot: "MarketSnapshot", events) -> dict:
+        contexts: dict[int, Any] = {}
+        policy = self._context_policy()
+        schedule = self._context_schedule()
+        for event in events:
+            try:
+                contexts[id(event)] = build_event_context(
+                    snapshot, event, policy=policy, schedule=schedule
+                )
+            except Exception:
+                LOGGER.exception("Context card event context failed; continuing without it")
+                contexts[id(event)] = None
+        return contexts
+
+    def _safe_context_card(
+        self,
+        snapshot: "MarketSnapshot",
+        event: Any,
+        *,
+        context: Optional[Any] = None,
+        reading: Optional[str],
+        direction: Optional[str],
+        mode: str,
+        model_opinion: Optional[dict] = None,
+    ) -> Optional[dict]:
+        try:
+            return build_context_card(
+                snapshot,
+                event,
+                context=context,
+                reading=reading,
+                direction=direction,
+                mode=mode,
+                model_opinion=model_opinion,
+                policy=self._context_policy(),
+                schedule=self._context_schedule(),
+            )
+        except Exception:
+            LOGGER.exception("Context card build failed; continuing without it")
+            return None
 
     def _emit_candidates(self, state: RuntimeState, evaluations) -> None:
         """Stream every evaluated candidate to the ledger, rejections included."""
@@ -415,6 +544,7 @@ class TriggerEngine:
                     model_features=evidence.get("model_features"),
                     path_ticks=evidence.get("path_ticks"),
                     path_context=evidence.get("path_context"),
+                    context_card=getattr(evaluation, "context_card", None),
                 )
             except Exception:
                 # Ledger failures must never affect trading.
@@ -466,6 +596,8 @@ class TriggerEngine:
         )
         open_busy = bool(getattr(state, "active_trade", None))
         shadow_busy = self._shadow_position is not None
+        contexts = self._event_contexts(snapshot, events)
+        card_by_item: dict[int, Any] = {}
         candidates = []
         for event in events:
             poc_3 = float(event.levels["poc_3"])
@@ -617,6 +749,35 @@ class TriggerEngine:
                     event=item["event"],
                 )
             path_info = item.get("path_info") or {}
+            direction_label = "CALL" if int(item["direction"]) > 0 else "PUT"
+            card = self._safe_context_card(
+                snapshot,
+                item["event"],
+                context=contexts.get(id(item["event"])),
+                reading=item["reading"],
+                direction=direction_label,
+                mode="trained",
+                model_opinion={
+                    "trained": {
+                        "mode": "trained",
+                        "directional_probability": float(
+                            item["prediction"].up_score
+                        ),
+                        "filter_raw_score": float(item["raw_score"]),
+                        "filter_probability": float(item["probability"]),
+                        "filter_threshold": float(item["threshold"]),
+                        "expected_value": float(item["expected_value"]),
+                        "payout_rate": float(payout),
+                        "admitted": item["action"] == "place",
+                        "reason": reason,
+                        "cooling": bool(item["cooling"]),
+                        "chain_failure": item.get("chain_failure"),
+                        "package_version": engine.version,
+                        "candidate_policy": candidate_policy,
+                    }
+                },
+            )
+            card_by_item[id(item)] = card
             evaluations.append(
                 CandidateEvaluation(
                     event=item["event"],
@@ -641,6 +802,7 @@ class TriggerEngine:
                     level=level,
                     min_score=float(item["threshold"]),
                     regime=None,
+                    context_card=card,
                 )
             )
         self._emit_candidates(state, evaluations)
@@ -748,6 +910,11 @@ class TriggerEngine:
                     self.calibration.live_override_reason
                     if live_override_active
                     else None
+                ),
+                **(
+                    {"context_card": card_by_item.get(id(best))}
+                    if card_by_item.get(id(best)) is not None
+                    else {}
                 ),
             },
         )
