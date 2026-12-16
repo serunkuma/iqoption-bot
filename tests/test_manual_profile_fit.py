@@ -22,6 +22,7 @@ from engines.signal.event_driven.decision import (
 from engines.signal.event_driven.features import EventFeatureBuilder
 from engines.signal.event_driven.feature_schema import FEATURE_SCHEMA_VERSION
 from engines.signal.event_driven.playbook_matcher import probability_admission
+from engines.signal.event_driven.scorecard_v2 import CANONICAL_BAND_IDS
 from engines.signal.event_driven.trigger import TriggerEngine
 from engines.risk.condition import (
     condition_entry,
@@ -60,6 +61,7 @@ from tools.manual.offline import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+TEST_PROFILE = ROOT / "tests" / "fixtures" / "v2_manual_profile.json"
 
 
 class HourControlFeatureTest(unittest.TestCase):
@@ -251,32 +253,22 @@ class RuntimeProfileTest(unittest.TestCase):
         self.assertEqual("family_not_allowed", by_reading["continuation"].reason)
         self.assertNotEqual("family_not_allowed", by_reading["rotation"].reason)
 
-    def test_trigger_uses_global_v2_bands_and_allowed_families(self) -> None:
+    def test_trigger_uses_v2_profile_bands_and_allowed_families(self) -> None:
         from engines.signal.event_driven.trigger import TriggerEngine
 
-        profiles = load_saved_profiles()
-        profile = profiles["XAUUSD_op"]
+        profile = EventDrivenCalibration.load(str(TEST_PROFILE))
         trigger = TriggerEngine(settings=None, calibration=profile)
-        # Untouched legacy manual profile files carry the old four-band table;
-        # the v2 hard cut ignores it and uses the canonical 8-band fallback.
-        self.assertEqual(4, len(profile.probability_bands))
-        self.assertEqual(8, len(trigger._probability_bands))
+        self.assertEqual(8, len(profile.probability_bands))
         self.assertEqual(
-            [dict(band) for band in trigger._global_probability_bands],
+            [dict(band) for band in profile.probability_bands],
             trigger._probability_bands,
         )
-        self.assertEqual(
-            frozenset(profile.allowed_families), frozenset()
-        )
+        self.assertEqual(10, len(profile.allowed_families))
         self.assertEqual(
             frozenset(profile.allowed_families),
             trigger.decision_engine.allowed_families,
         )
         self.assertEqual("balanced", trigger._manual_profile_meta["profile_id"])
-        self.assertNotEqual(
-            [dict(band) for band in profile.probability_bands],
-            trigger._probability_bands,
-        )
         # Repeated snapshots with conflicting 1h structure never swap profile.
         before = trigger.calibration
         for break_state in ("breaking_up", "none", "breaking_down", "none"):
@@ -293,28 +285,33 @@ class RuntimeProfileTest(unittest.TestCase):
             self.assertIs(before, trigger.calibration)
             self.assertEqual("balanced", trigger._manual_profile_meta["profile_id"])
 
-    def test_saved_profiles_load_as_full_fitted_profiles(self) -> None:
-        profiles = load_saved_profiles()
-        self.assertEqual({"XAUUSD_op"}, set(profiles))
-        for symbol, calibration in profiles.items():
-            self.assertEqual("manual", calibration.mode)
-            self.assertEqual("balanced", calibration.profile_id)
-            self.assertTrue(calibration.calibration.fitted, symbol)
-            self.assertGreater(calibration.calibration.slope, 0.0)
-            self.assertEqual(12, len(calibration.evidence_caps.__dataclass_fields__))
-            self.assertTrue(calibration.probability_bands, symbol)
-            self.assertIn("edge_low", {b["id"] for b in calibration.probability_bands})
-            self.assertEqual((), tuple(calibration.allowed_families))
-            for event_readings in calibration.weights.values():
-                for reading_weights in event_readings.values():
-                    self.assertEqual(set(EVIDENCE_NAMES), set(reading_weights))
-            self.assertTrue(calibration.fit_metadata)
-            self.assertTrue(calibration.condition_risk.get("conditions"))
-            self.assertTrue(
-                calibration.condition_risk.get("state_rules", {}).get(
-                    "shadow_recovery"
-                )
+    def test_saved_profiles_load_as_v2_calibrated_profiles(self) -> None:
+        calibration = EventDrivenCalibration.load(str(TEST_PROFILE))
+        self.assertEqual("manual", calibration.mode)
+        self.assertEqual("balanced", calibration.profile_id)
+        self.assertTrue(calibration.profile_calibration)
+        self.assertEqual(
+            16,
+            len(calibration.profile_calibration["probabilities_by_total"]),
+        )
+        self.assertEqual(8, len(calibration.probability_bands))
+        self.assertEqual(
+            list(CANONICAL_BAND_IDS),
+            [band["id"] for band in calibration.probability_bands],
+        )
+        self.assertGreaterEqual(
+            float(calibration.probability_bands[1]["min_probability"]),
+            BREAKEVEN - 1e-6,
+        )
+        self.assertEqual(10, len(calibration.allowed_families))
+        self.assertEqual({}, dict(calibration.weights))
+        self.assertTrue(calibration.fit_metadata)
+        self.assertTrue(calibration.condition_risk.get("conditions"))
+        self.assertTrue(
+            calibration.condition_risk.get("state_rules", {}).get(
+                "shadow_recovery"
             )
+        )
 
     def test_simulate_profile_enforces_gate_cooldown_and_open_trade(self) -> None:
         curves = CalibrationCurve(fitted=True, slope=20.0, intercept=-10.0)
@@ -519,29 +516,24 @@ class ConditionRiskTest(unittest.TestCase):
         from tests.test_event_package import snapshot_and_event
 
         snapshot, event = snapshot_and_event()
-        profile = load_saved_profiles()["XAUUSD_op"]
-        calibration = profile.with_overrides(
+        calibration = EventDrivenCalibration.load(str(TEST_PROFILE)).with_overrides(
             {
                 "decision": {"min_score_by_level": {1: 0.0, 2: 0.0, 3: 0.0}},
                 "context_card": {"gate": {"enabled": False}},
-            }
-        )
-        calibration = replace(
-            calibration,
-            calibration=CalibrationCurve(fitted=True, slope=20.0, intercept=-10.0),
-            condition_risk={
-                "schema_version": "1.0.0",
-                "default": {"action": "wait"},
-                "conditions": {},
-                "state_rules": {
-                    "shadow_recovery": {
-                        "prior_alpha": 1.0,
-                        "prior_beta": 1.0,
-                        "confidence": 0.8,
-                        "min_shadow_trades": 4,
-                    }
+                "condition_risk": {
+                    "schema_version": "1.0.0",
+                    "default": {"action": "wait"},
+                    "conditions": {},
+                    "state_rules": {
+                        "shadow_recovery": {
+                            "prior_alpha": 1.0,
+                            "prior_beta": 1.0,
+                            "confidence": 0.8,
+                            "min_shadow_trades": 4,
+                        }
+                    },
                 },
-            },
+            }
         )
         trigger = TriggerEngine(settings=None, calibration=calibration)
         decisions = []

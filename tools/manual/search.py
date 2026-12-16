@@ -1,98 +1,56 @@
-"""Candidate-profile search over discovery, validated on held-out splits.
+"""V2 manual profile search over discovery only.
 
-This module searches a small, predeclared grid of fitted rubric variants,
-condition policies, probability floors, context gates, cooldowns, and
-condition-risk limits. Selection uses discovery outcomes only; holdout
-(Dec 11 + live validation) is reported afterward and never used for fitting.
+The shared v2 playbook/scorecard is neutral.  Asset calibration (probability
+table + family offsets) and each tiered profile are fitted and selected from
+day-blocked out-of-fold discovery rows only.  Holdout (Dec 11) and live
+validation (Dec 14-15) are never loaded here; use ``tools manual
+validate-profiles`` after the search has frozen its profiles.
 """
 
 from __future__ import annotations
 
 import json
-import math
 import time
-from collections import defaultdict, deque
-from dataclasses import asdict, replace
+from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-import numpy as np
-
-from engines.risk.condition import (
-    condition_entry,
-    condition_facts,
-    condition_candidate_keys,
-    condition_wait_status,
-    new_condition_state,
-    record_realized_outcome,
-    record_shadow_outcome,
-    resolve_condition,
-    roll_condition_day,
-)
-from engines.signal.event_driven.calibration import EventDrivenCalibration
-from engines.signal.event_driven.decision import CalibrationCurve, EvidenceCaps
-from tools.manual.offline import (
+from tools.manual.v2_profiles import (
     ANALYSIS_ROOT,
+    BREAKEVEN,
     DEFAULT_PARQUET,
-    PAYOUT,
-    _fit_curve,
-    _gate_failures,
-    _score_floor_for_probability,
-    _wilson,
-    derive_caps,
-    derive_decision_settings,
-    fit_weights,
-    normalize_family_weights,
-    prepare_rows,
-    simulate_profile,
-    weights_from_family_map,
+    FAMILY_OFFSET_MIN_BRIER_GAIN,
+    FAMILY_OFFSET_MIN_DAYS,
+    FAMILY_OFFSET_MIN_SUPPORT,
+    GLOBAL_ACTION_FLOORS,
+    MANUAL_CONFIG_ROOT,
+    MIN_OOF_DECIDED,
+    SEARCH_POLICY_PATH,
+    TIER_DD,
+    TIER_HOLDOUT_MIN,
+    TIER_RATES,
+    TIER_STREAK,
+    active_hours,
+    all_event_families,
+    band_derivation_v2,
+    bands_from_floor,
+    canonical_json_sha,
+    condition_action_codes,
+    condition_metrics,
+    condition_policy_v2,
+    fit_calibration,
+    load_search_policy,
+    load_v2_bundle_policy,
+    make_profile_payload,
+    prepare_v2_rows,
+    simulate_v2,
 )
+from tools.manual.offline import GATE_GRID, PAYOUT, _wilson
 
-MANUAL_CONFIG_ROOT = Path(__file__).resolve().parents[2] / "config" / "manual"
-CAUTIOUS_PROBABILITY_FLOOR = 0.547634
-CONDITION_MIN_SUPPORT = 150
-
-MODEL_VARIANTS: Tuple[Dict[str, Any], ...] = (
-    {
-        "name": "per_family_l2_0.05_p90",
-        "cap_quantile": 0.90,
-        "l2": 0.05,
-        "pooled": False,
-    },
-    {
-        "name": "per_family_l2_0.20_p90",
-        "cap_quantile": 0.90,
-        "l2": 0.20,
-        "pooled": False,
-    },
-    {
-        "name": "per_family_l2_0.05_p80",
-        "cap_quantile": 0.80,
-        "l2": 0.05,
-        "pooled": False,
-    },
-    {
-        "name": "pooled_l2_0.05_p90",
-        "cap_quantile": 0.90,
-        "l2": 0.05,
-        "pooled": True,
-    },
-)
-
-PMIN_GRID = (0.46, 0.47, 0.48, 0.49, 0.50, 0.505, 0.51, 0.515, 0.52, 0.525, 0.53)
 COOLDOWN_GRID = (45.0, 60.0, 75.0)
-ALLOW_THRESHOLDS = (0.54, 0.53, 0.52, 0.51, 0.505, 0.50)
+ALLOW_THRESHOLDS = (0.54, 0.53, 0.52, 0.51, 0.50)
 CAUTIOUS_THRESHOLDS = (0.50, 0.48, 0.0)
-BASE_TIER_RANGES = {
-    "conservative": (26.0, 42.0),
-    "balanced": (32.0, 52.0),
-    "aggressive": (40.0, 120.0),
-}
-TIER_RANGES = {
-    "conservative": (22.0, 34.0),
-    "balanced": (28.0, 42.0),
-    "aggressive": (32.0, 90.0),
-}
 RISK_GRID = (
     (3.0, 2),
     (3.0, 3),
@@ -103,78 +61,14 @@ RISK_GRID = (
     (12.0, 4),
     (12.0, 6),
     (20.0, 6),
+    (22.0, 7),
+    (35.0, 9),
 )
-RISK_DD_GRID = tuple(item[0] for item in RISK_GRID)
-RISK_STREAK_GRID = tuple(item[1] for item in RISK_GRID)
-
-
-def _span_hours(rows: Sequence[Mapping[str, Any]]) -> float:
-    stamps = [float(row.get("timestamp") or 0.0) for row in rows]
-    return (max(stamps) - min(stamps)) / 3600.0 if stamps else 0.0
-
-
-def _row_condition_keys(row: Mapping[str, Any]) -> Tuple[str, ...]:
-    return tuple(condition_candidate_keys(condition_facts(row)))
-
-
-def _condition_metrics(
-    rows: Sequence[Mapping[str, Any]], *, payout: float = PAYOUT
-) -> Dict[str, Dict[str, Any]]:
-    """Per-condition sequence/outcome metrics from discovery candidates."""
-    grouped: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
-    for row in rows:
-        if row.get("outcome") not in ("win", "loss"):
-            continue
-        for key in _row_condition_keys(row):
-            grouped[key].append(row)
-    metrics: Dict[str, Dict[str, Any]] = {}
-    for key, subset in grouped.items():
-        if len(subset) < CONDITION_MIN_SUPPORT:
-            continue
-        ordered = sorted(
-            subset,
-            key=lambda row: (
-                float(row.get("timestamp") or 0.0),
-                str(row.get("_family") or ""),
-            ),
-        )
-        wins = sum(1 for row in ordered if row.get("outcome") == "win")
-        losses = len(ordered) - wins
-        pnl = 0.0
-        peak = 0.0
-        max_dd = 0.0
-        streak = 0
-        max_streak = 0
-        for row in ordered:
-            if row.get("outcome") == "win":
-                pnl += payout
-                streak = 0
-            else:
-                pnl -= 1.0
-                streak += 1
-                max_streak = max(max_streak, streak)
-            peak = max(peak, pnl)
-            max_dd = min(max_dd, pnl - peak)
-        win_rate = wins / len(ordered)
-        low, high = _wilson(wins, len(ordered))
-        metrics[key] = {
-            "n": len(ordered),
-            "wins": wins,
-            "losses": losses,
-            "win_rate": round(win_rate, 6),
-            "ev": round(win_rate * payout - (1.0 - win_rate), 6),
-            "wilson_low": None if low is None else round(low, 6),
-            "wilson_high": None if high is None else round(high, 6),
-            "observed_max_drawdown_usd": round(abs(max_dd), 6),
-            "observed_max_losing_streak": int(max_streak),
-        }
-    return metrics
 
 
 def _policy_candidates(
     metrics: Mapping[str, Mapping[str, Any]]
 ) -> List[Dict[str, Any]]:
-    """Build unique allow/cautious/wait condition policy partitions."""
     seen: Dict[Tuple[Tuple[str, str], ...], Dict[str, Any]] = {}
     for allow_t in ALLOW_THRESHOLDS:
         for cautious_t in CAUTIOUS_THRESHOLDS:
@@ -205,656 +99,180 @@ def _policy_candidates(
     return list(seen.values())
 
 
-def _action_arrays(
-    rows: Sequence[Mapping[str, Any]], actions: Mapping[str, str]
-) -> np.ndarray:
-    codes = np.full(len(rows), 2, dtype=np.int8)  # default allow
-    for index, row in enumerate(rows):
-        for key in _row_condition_keys(row):
-            action = actions.get(key)
-            if action is None:
-                continue
-            codes[index] = 0 if action == "wait" else 1 if action == "cautious" else 2
-            break
-    return codes
+def _read_discovery(parquet_path: Path):
+    import pandas as pd
 
-
-def _build_variant(
-    variant: Mapping[str, Any],
-    discovery: Sequence[Mapping[str, Any]],
-    holdout: Sequence[Mapping[str, Any]],
-    live: Sequence[Mapping[str, Any]],
-) -> Dict[str, Any]:
-    caps = derive_caps(discovery, quantile=float(variant["cap_quantile"]))
-    family_weights = fit_weights(
-        discovery,
-        caps=caps,
-        l2=float(variant["l2"]),
-        pooled=bool(variant["pooled"]),
-    )
-    weights_nested = weights_from_family_map(family_weights)
-    flat_weights = normalize_family_weights(family_weights)
-    prepared_discovery = prepare_rows(discovery, caps=caps)
-    prepared_holdout = prepare_rows(holdout, caps=caps)
-    prepared_live = prepare_rows(live, caps=caps)
-    scored: List[Tuple[float, int]] = []
-    for row in prepared_discovery:
-        if row.get("outcome") not in ("win", "loss"):
-            continue
-        score = _score_row(row, flat_weights)
-        if score is None:
-            continue
-        scored.append((score, 1 if row.get("outcome") == "win" else 0))
-    curve = _fit_curve([item[0] for item in scored], [item[1] for item in scored])
-    prepared_splits = {
-        "discovery": prepared_discovery,
-        "holdout": prepared_holdout,
-        "live_validation": prepared_live,
-    }
-    for prepared_rows in prepared_splits.values():
-        for row in prepared_rows:
-            score = _score_row(row, flat_weights)
-            if score is not None:
-                row["_score"] = score
-    return {
-        "name": str(variant["name"]),
-        "cap_quantile": float(variant["cap_quantile"]),
-        "l2": float(variant["l2"]),
-        "pooled": bool(variant["pooled"]),
-        "caps": caps,
-        "family_weights": family_weights,
-        "weights_nested": weights_nested,
-        "curve": curve,
-        "prepared": prepared_splits,
-    }
-
-
-def _score_row(row: Mapping[str, Any], flat_weights: Mapping[str, Any]) -> Optional[float]:
-    from tools.manual.offline import _score_with_weights
-
-    return _score_with_weights(
-        row.get("_evidence") or {},
-        flat_weights.get(str(row.get("_family") or ""), {}),
-    )
-
-
-def _prepared_arrays(
-    rows: Sequence[Mapping[str, Any]],
-    flat_weights: Mapping[str, Any],
-    curve: CalibrationCurve,
-    known_condition_keys: Optional[set] = None,
-) -> Dict[str, Any]:
-    """Precompute scoring/time/outcome arrays for fast static search."""
-    timestamps: List[float] = []
-    probabilities: List[float] = []
-    scores: List[float] = []
-    outcomes: List[int] = []
-    key_ids: List[int] = []
-    row_keys: List[Optional[str]] = []
-    key_map: Dict[Tuple[int, str], int] = {}
-    kept_rows: List[Mapping[str, Any]] = []
-    for row in sorted(rows, key=lambda item: (float(item.get("timestamp") or 0.0), str(item.get("_family") or ""))):
-        score = _score_row(row, flat_weights)
-        if score is None:
-            continue
-        outcome = str(row.get("outcome") or "")
-        if outcome == "win":
-            code = 1
-        elif outcome == "loss":
-            code = 0
-        elif outcome == "draw":
-            code = 2
-        else:
-            continue
-        probability, _ = curve.probability(score)
-        key = (int(row.get("event_id") or 0), str(row.get("trigger_level") or ""))
-        key_id = key_map.setdefault(key, len(key_map))
-        condition_keys = _row_condition_keys(row)
-        resolved_key: Optional[str] = None
-        if known_condition_keys:
-            for candidate in condition_keys:
-                if candidate in known_condition_keys:
-                    resolved_key = candidate
-                    break
-        timestamps.append(float(row.get("timestamp") or 0.0))
-        probabilities.append(float(probability))
-        scores.append(float(score))
-        outcomes.append(code)
-        key_ids.append(key_id)
-        row_keys.append(resolved_key)
-        kept_rows.append(row)
-    return {
-        "rows": kept_rows,
-        "timestamps": np.asarray(timestamps, dtype=float),
-        "timestamps_list": timestamps,
-        "probabilities": np.asarray(probabilities, dtype=float),
-        "probabilities_list": probabilities,
-        "scores": np.asarray(scores, dtype=float),
-        "scores_list": scores,
-        "outcomes": np.asarray(outcomes, dtype=np.int8),
-        "outcomes_list": outcomes,
-        "key_ids": np.asarray(key_ids, dtype=np.int32),
-        "key_ids_list": key_ids,
-        "row_keys": row_keys,
-        "gate_masks": [
-            np.asarray(
-                [not _gate_failures(row, gate) for row in kept_rows],
-                dtype=bool,
-            )
-            for gate in GATE_GRID
-        ],
-        "action_arrays": {},
-    }
-
-
-def _fast_static_eval(
-    arrays: Mapping[str, Any],
-    action_codes: np.ndarray,
-    gate_mask: np.ndarray,
-    *,
-    pmin: float,
-    cooldown: float,
-    payout: float,
-    span_hours: float,
-) -> Dict[str, Any]:
-    """Fast one-open-trade static simulation (without dynamic risk state)."""
-    probabilities = arrays["probabilities"]
-    eligible = (
-        (probabilities >= pmin)
-        & (action_codes != 0)
-        & ((action_codes == 2) | (probabilities >= CAUTIOUS_PROBABILITY_FLOOR))
-        & gate_mask
-    )
-    indices = np.flatnonzero(eligible)
-    timestamps = arrays["timestamps_list"]
-    outcomes = arrays["outcomes_list"]
-    key_ids = arrays["key_ids_list"]
-    last_entry = -1e18
-    last_key: Dict[int, float] = {}
-    trades = wins = losses = draws = 0
-    equity = 0.0
-    peak = 0.0
-    max_dd = 0.0
-    streak = 0
-    max_streak = 0
-    for index in indices.tolist():
-        timestamp = timestamps[index]
-        if timestamp - last_entry < 60.0:
-            continue
-        key_id = key_ids[index]
-        previous = last_key.get(key_id)
-        if previous is not None and timestamp - previous < cooldown:
-            continue
-        last_entry = timestamp
-        last_key[key_id] = timestamp
-        trades += 1
-        outcome = outcomes[index]
-        if outcome == 1:
-            wins += 1
-            losses_side = False
-            equity += payout
-            streak = 0
-        elif outcome == 0:
-            losses += 1
-            equity -= 1.0
-            streak += 1
-            max_streak = max(max_streak, streak)
-        else:
-            draws += 1
-        peak = max(peak, equity)
-        max_dd = min(max_dd, equity - peak)
-    decided = wins + losses
-    win_rate = wins / decided if decided else None
-    ev = win_rate * payout - (1.0 - win_rate) if win_rate is not None else None
-    low, high = _wilson(wins, decided)
-    ev_lower = (
-        float(low) * payout - (1.0 - float(low)) if low is not None else -9.0
-    )
-    rate = trades / span_hours if span_hours > 0 else 0.0
-    objective = (
-        ev_lower
-        - 0.0005 * abs(max_dd)
-        - 0.002 * max_streak
-    )
-    return {
-        "trades": trades,
-        "decided": decided,
-        "wins": wins,
-        "losses": losses,
-        "draws": draws,
-        "trades_per_hour": round(rate, 4),
-        "win_rate": None if win_rate is None else round(win_rate, 6),
-        "ev": None if ev is None else round(ev, 6),
-        "wilson_low": None if low is None else round(float(low), 6),
-        "wilson_high": None if high is None else round(float(high), 6),
-        "max_drawdown": round(float(max_dd), 6),
-        "max_losing_streak": int(max_streak),
-        "ev_lower": round(ev_lower, 6),
-        "objective": round(objective, 6),
-    }
-
-
-def _fast_dynamic_eval(
-    arrays: Mapping[str, Any],
-    gate_mask: np.ndarray,
-    *,
-    pmin: float,
-    cooldown: float,
-    payout: float,
-    span_hours: float,
-    score_floor: float,
-    condition_risk: Mapping[str, Any],
-) -> Dict[str, Any]:
-    """Fast full condition-risk simulation matching offline.simulate_profile."""
-    conditions = condition_risk.get("conditions") or {}
-    default_policy = condition_risk.get("default") or {"action": "allow"}
-    timestamps = arrays["timestamps_list"]
-    probabilities = arrays["probabilities_list"]
-    scores = arrays["scores_list"]
-    outcomes = arrays["outcomes_list"]
-    key_ids = arrays["key_ids_list"]
-    row_keys = arrays["row_keys"]
-    gate_list = gate_mask.tolist()
-    state = new_condition_state()
-    pending_shadow: deque = deque()
-    pending_realized: deque = deque()
-    last_entry = -1e18
-    last_key: Dict[int, float] = {}
-    trades = wins = losses = draws = 0
-    equity = 0.0
-    peak = 0.0
-    max_dd = 0.0
-    streak = 0
-    max_streak = 0
-    last_day = None
-    day_bucket = int(timestamps[0] // 86400) if timestamps else 0
-    for index, timestamp in enumerate(timestamps):
-        bucket = int(timestamp // 86400)
-        if bucket != day_bucket:
-            day_bucket = bucket
-            roll_condition_day(state, timestamp)
-        while pending_shadow and pending_shadow[0][0] <= timestamp:
-            _, key, outcome = pending_shadow.popleft()
-            entry = condition_entry(state, key)
-            record_shadow_outcome(entry, outcome)
-        while pending_realized and pending_realized[0][0] <= timestamp:
-            _, key, outcome, profit, policy = pending_realized.popleft()
-            entry = condition_entry(state, key)
-            record_realized_outcome(
-                entry,
-                outcome,
-                profit,
-                timestamp=timestamp,
-                policy=policy,
-            )
-        key = row_keys[index]
-        if key is None:
-            key = "default"
-            policy = default_policy
-        else:
-            policy = conditions.get(key) or default_policy
-        action = str(policy.get("action") or "allow")
-        resolved = {"key": key, "action": action, "policy": policy}
-        entry = condition_entry(state, key)
-        waiting, _, _ = condition_wait_status(entry, resolved, condition_risk)
-        outcome_code = outcomes[index]
-        if waiting:
-            if outcome_code in (0, 1):
-                pending_shadow.append(
-                    (
-                        timestamp + 60.0,
-                        key,
-                        "win" if outcome_code == 1 else "loss",
-                    )
-                )
-            continue
-        score = scores[index]
-        probability = probabilities[index]
-        if action == "cautious":
-            min_score = policy.get("min_score")
-            if min_score is not None and score < float(min_score):
-                continue
-            min_prob = policy.get("min_probability")
-            if min_prob is not None and probability < float(min_prob):
-                continue
-            min_ev = policy.get("min_expected_value")
-            if min_ev is not None:
-                expected_value = probability * (1.0 + payout) - 1.0
-                if expected_value < float(min_ev):
-                    continue
-        if score < score_floor or probability < pmin:
-            continue
-        if not gate_list[index]:
-            continue
-        if timestamp - last_entry < 60.0:
-            continue
-        key_id = key_ids[index]
-        effective_cooldown = cooldown
-        if action == "cautious":
-            effective_cooldown *= max(
-                0.0, float(policy.get("cooldown_multiplier", 1.0) or 1.0)
-            )
-        previous = last_key.get(key_id)
-        if previous is not None and timestamp - previous < effective_cooldown:
-            continue
-        last_entry = timestamp
-        last_key[key_id] = timestamp
-        trades += 1
-        if outcome_code == 1:
-            wins += 1
-            equity += payout
-            streak = 0
-            outcome_text = "win"
-            profit = payout
-        elif outcome_code == 0:
-            losses += 1
-            equity -= 1.0
-            streak += 1
-            max_streak = max(max_streak, streak)
-            outcome_text = "loss"
-            profit = -1.0
-        else:
-            draws += 1
-            outcome_text = "draw"
-            profit = 0.0
-        peak = max(peak, equity)
-        max_dd = min(max_dd, equity - peak)
-        pending_realized.append(
-            (timestamp + 60.0, key, outcome_text, profit, policy)
+    try:
+        frame = pd.read_parquet(
+            parquet_path, filters=[("split", "==", "discovery")]
         )
-    decided = wins + losses
-    win_rate = wins / decided if decided else None
-    ev = win_rate * payout - (1.0 - win_rate) if win_rate is not None else None
-    low, high = _wilson(wins, decided)
-    ev_lower = (
-        float(low) * payout - (1.0 - float(low)) if low is not None else -9.0
-    )
-    objective = ev_lower - 0.0005 * abs(max_dd) - 0.002 * max_streak
-    return {
-        "trades": trades,
-        "decided": decided,
-        "wins": wins,
-        "losses": losses,
-        "draws": draws,
-        "trades_per_hour": round(trades / span_hours, 4) if span_hours else 0.0,
-        "win_rate": None if win_rate is None else round(win_rate, 6),
-        "ev": None if ev is None else round(ev, 6),
-        "wilson_low": None if low is None else round(float(low), 6),
-        "wilson_high": None if high is None else round(float(high), 6),
-        "max_drawdown": round(float(max_dd), 6),
-        "max_losing_streak": int(max_streak),
-        "ev_lower": round(ev_lower, 6),
-        "objective": round(objective, 6),
-    }
+    except Exception:
+        frame = pd.read_parquet(parquet_path)
+        if "split" in frame.columns:
+            frame = frame[frame["split"] == "discovery"].copy()
+    return frame.to_dict("records")
 
 
-def _condition_risk_payload(
-    metrics: Mapping[str, Mapping[str, Any]],
-    actions: Mapping[str, str],
-    curve: CalibrationCurve,
-    *,
-    pmin: float,
-    payout: float,
-    dd_budget: float,
-    streak_budget: int,
-    allow_threshold: Optional[float] = None,
-    cautious_threshold: Optional[float] = None,
-) -> Dict[str, Any]:
-    cautious_probability = min(
-        0.99, max(CAUTIOUS_PROBABILITY_FLOOR, float(pmin) + 0.005)
+def _metrics_for_tier(metrics: Mapping[str, Any], tier: str) -> bool:
+    rate = float(metrics.get("trades_per_hour") or 0.0)
+    lo, hi = TIER_RATES[tier]
+    return (
+        int(metrics.get("decided") or 0) >= MIN_OOF_DECIDED
+        and lo <= rate <= hi
+        and abs(float(metrics.get("max_drawdown") or 0.0)) <= TIER_DD[tier]
+        and int(metrics.get("max_losing_streak") or 0) <= TIER_STREAK[tier]
     )
-    cautious_score = _score_floor_for_probability(curve, cautious_probability)
-    conditions: Dict[str, Any] = {}
-    for key, metric in sorted(metrics.items()):
-        action = str(actions.get(key) or "wait")
-        policy: Dict[str, Any] = {
-            "action": action,
-            "allow_martingale": action == "allow",
-            "cooldown_multiplier": 2.0 if action == "cautious" else 1.0,
-            "derivation": dict(metric),
-        }
-        if action in ("allow", "cautious"):
-            policy["max_drawdown_usd"] = round(
-                max(
-                    2.0,
-                    min(
-                        float(dd_budget),
-                        float(math.ceil(float(metric["observed_max_drawdown_usd"]))),
-                    ),
-                ),
-                6,
-            )
-            policy["max_losing_streak"] = int(
-                max(
-                    2,
-                    min(
-                        int(streak_budget),
-                        int(metric["observed_max_losing_streak"]),
-                    ),
-                )
-            )
-            if action == "cautious":
-                policy["min_probability"] = round(cautious_probability, 6)
-                policy["min_score"] = round(cautious_score, 6)
-        conditions[key] = policy
-    breakeven = 1.0 / (1.0 + payout)
+
+
+def _candidate_key(metrics: Mapping[str, Any]) -> Tuple[float, float, int, float]:
+    return (
+        -float(metrics.get("ev_lower") or -9.0),
+        abs(float(metrics.get("max_drawdown") or 0.0)),
+        int(metrics.get("max_losing_streak") or 0),
+        -float(metrics.get("trades_per_hour") or 0.0),
+    )
+
+
+def _search_policy_payload(payout: float) -> Dict[str, Any]:
     return {
         "schema_version": "1.0.0",
-        "taxonomy": {
-            "levels": [
-                ["volatility.state"],
-                ["volatility.state", "auction_state.label"],
-                ["volatility.state", "auction_state.label", "walk_relation"],
-            ],
-            "fallback": "deepest_supported_parent",
-        },
-        "default": {
-            "action": "allow",
-            "max_drawdown_usd": round(float(dd_budget), 6),
-            "max_losing_streak": int(streak_budget),
-            "allow_martingale": False,
-        },
-        "conditions": conditions,
-        "state_rules": {
-            "breach_action": "wait",
-            "reset": ["condition_change", "utc_day_rollover"],
-            "shadow_recovery": {
-                "prior_alpha": 1.0,
-                "prior_beta": 1.0,
-                "confidence": 0.8,
-                "min_shadow_trades": 8,
-                "breakeven": round(breakeven, 6),
+        "policy_id": "manual-profile-search-v2",
+        "description": (
+            "Frozen v2 manual profile search policy: neutral shared scorecard, "
+            "profile-local asset calibration, discovery-only day-blocked OOF "
+            "selection, hard tier constraints, holdout/live evaluated once."
+        ),
+        "payout": payout,
+        "breakeven": round(1.0 / (1.0 + payout), 6),
+        "splits": {
+            "discovery": {
+                "asset": "XAUUSD_op",
+                "dates_utc": ["2026-12-07", "2026-12-10"],
+                "selection": "day_blocked_out_of_fold_only",
+            },
+            "holdout": {
+                "dates_utc": ["2026-12-11"],
+                "role": "single_validation_after_freeze_only",
+                "never_read_by_search": True,
+            },
+            "live_validation": {
+                "dates_utc": ["2026-12-14", "2026-12-15"],
+                "role": "report_only_after_freeze",
+                "never_read_by_search": True,
             },
         },
-        "risk_budget": {
-            "max_drawdown_usd": float(dd_budget),
-            "max_losing_streak": int(streak_budget),
-            "shadow_confidence": 0.8,
-            "min_shadow_trades": 8,
+        "active_hour": {
+            "definition": "scheduled-open UTC hour with at least one tick/candidate",
+            "implementation": "distinct UTC hour bucket of loaded split rows",
         },
-        "derivation": {
-            "source_split": "discovery",
-            "source_provenance": "synthetic_5s",
-            "payout": payout,
-            "breakeven": round(breakeven, 6),
-            "allow_threshold": allow_threshold,
-            "cautious_threshold": cautious_threshold,
-            "condition_metrics": dict(metrics),
+        "calibration": {
+            "method": "score_beta_binomial_pava_plus_family_offsets",
+            "table_prior_strength": 20.0,
+            "family_offset_range": [-3, 3],
+            "family_offset_min_support": FAMILY_OFFSET_MIN_SUPPORT,
+            "family_offset_min_days": FAMILY_OFFSET_MIN_DAYS,
+            "family_offset_min_brier_gain": FAMILY_OFFSET_MIN_BRIER_GAIN,
+            "fit_split": "discovery",
+            "day_blocked_oof": True,
+            "note": (
+                "Profile-local calibration; shared v2 scorecard/playbook stay neutral."
+            ),
+        },
+        "bands": {
+            "canonical_ids": [
+                "below_breakeven",
+                "edge_low_1",
+                "edge_low_2",
+                "edge_low_3",
+                "edge_moderate_1",
+                "edge_moderate_2",
+                "edge_high_1",
+                "edge_high_2",
+            ],
+            "thresholds": [0.0, *GLOBAL_ACTION_FLOORS],
+            "edge_low_1_floor": BREAKEVEN,
+            "profile_thresholds_below_breakeven": False,
+        },
+        "tiers": {
+            tier: {
+                "active_trades_per_hour": list(TIER_RATES[tier]),
+                "max_discovery_oof_drawdown_usd": TIER_DD[tier],
+                "max_discovery_oof_losing_streak": TIER_STREAK[tier],
+                "min_discovery_oof_decided": MIN_OOF_DECIDED,
+                "min_holdout_decided": TIER_HOLDOUT_MIN[tier],
+            }
+            for tier in ("conservative", "balanced", "aggressive")
+        },
+        "selection": {
+            "families": "all_ten_fixed",
+            "allowed_families": all_event_families(),
+            "ranking": [
+                "higher_oof_ev_wilson_lower_bound",
+                "lower_oof_max_drawdown",
+                "lower_oof_max_losing_streak",
+                "higher_active_trades_per_hour",
+            ],
+            "weighted_penalty_objective": None,
+            "strict_tier_rate_ordering": True,
+            "relax_on_infeasible": False,
+        },
+        "live_validation": {
+            "report_only": True,
+            "warning_min_decided": 30,
+        },
+        "search_grid": {
+            "cooldowns": list(COOLDOWN_GRID),
+            "gate_indices": list(range(len(GATE_GRID))),
+            "condition_allow_thresholds": list(ALLOW_THRESHOLDS),
+            "condition_cautious_thresholds": list(CAUTIOUS_THRESHOLDS),
+            "risk_budgets": [list(item) for item in RISK_GRID],
         },
     }
 
 
-# Imported after helper functions to keep the public offline module importable
-from tools.manual.offline import GATE_GRID  # noqa: E402
+def write_search_policy(payout: float = PAYOUT) -> Dict[str, Any]:
+    payload = _search_policy_payload(payout)
+    payload["policy_sha256"] = canonical_json_sha(payload)
+    SEARCH_POLICY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    SEARCH_POLICY_PATH.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return payload
 
 
-def _bands_for_profile(
-    prepared_discovery: Sequence[Mapping[str, Any]],
-    curve: CalibrationCurve,
+def _profile_record(
     *,
-    pmin: float,
-    payout: float,
-) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    # Profile admission floor is the data-selected probability floor.
-    bands = [
-        {
-            "id": "below_breakeven",
-            "min_probability": 0.0,
-            "cap": 1.0,
-            "admission": "deny",
-        },
-        {
-            "id": "edge_low",
-            "min_probability": round(float(pmin), 6),
-            "cap": 1.0,
-            "admission": "allow_fixed",
-        },
-        {
-            "id": "edge_moderate",
-            "min_probability": 1.0,
-            "cap": 1.0,
-            "admission": "allow",
-        },
-        {
-            "id": "edge_high",
-            "min_probability": 1.0,
-            "cap": 1.0,
-            "admission": "allow",
-        },
-    ]
-    # Derive higher-band thresholds only from rows admitted by this profile,
-    # using discovery Wilson lower bounds at break-even.
-    breakeven = 1.0 / (1.0 + payout)
-    scored: List[Tuple[float, int]] = []
-    for row in prepared_discovery:
-        if row.get("outcome") not in ("win", "loss"):
-            continue
-        score = row.get("_score")
-        if score is None:
-            continue
-        probability, _ = curve.probability(float(score))
-        if probability < pmin:
-            continue
-        scored.append((probability, 1 if row.get("outcome") == "win" else 0))
-    scored.sort(key=lambda item: item[0], reverse=True)
-
-    def _find(margin: float, support: int) -> Optional[Dict[str, Any]]:
-        candidates = sorted(
-            {round(probability, 4) for probability, _ in scored if probability >= breakeven}
-        )
-        for threshold in candidates:
-            selected = [
-                label for probability, label in scored if probability >= threshold
-            ]
-            if len(selected) < support:
-                continue
-            wins = sum(selected)
-            low, high = _wilson(wins, len(selected))
-            if low is not None and low >= breakeven + margin:
-                return {
-                    "threshold": round(float(threshold), 6),
-                    "n": len(selected),
-                    "wins": wins,
-                    "win_rate": round(wins / len(selected), 6),
-                    "wilson_low": round(float(low), 6),
-                    "wilson_high": round(float(high), 6),
-                }
-        return None
-
-    moderate = _find(0.0, 80)
-    high = _find(0.02, 40)
-    if moderate is not None:
-        bands[2]["min_probability"] = float(moderate["threshold"])
-        bands[2]["cap"] = 1.5
-    if high is not None:
-        bands[3]["min_probability"] = float(high["threshold"])
-        bands[3]["cap"] = 2.0
-    derivation = {
-        "payout": payout,
-        "breakeven": round(breakeven, 6),
-        "source_split": "discovery",
-        "source_provenance": "synthetic_5s",
-        "profile_admission_floor": round(float(pmin), 6),
-        "profile_purpose": "discovery trade-rate target selection; experimental",
-        "edge_low": {
-            "basis": "profile_admission_probability_floor_for_target_trade_rate",
-            "threshold": round(float(pmin), 6),
-        },
-        "edge_moderate": (
-            {"basis": "profile_admitted_discovery_wilson_lower_ge_breakeven", **moderate}
-            if moderate is not None
-            else {
-                "basis": "no_profile_admitted_discovery_bin_cleared",
-                "threshold": 1.0,
-                "cap": 1.0,
-            }
-        ),
-        "edge_high": (
-            {"basis": "profile_admitted_discovery_wilson_lower_ge_breakeven_plus_0.02", **high}
-            if high is not None
-            else {
-                "basis": "no_profile_admitted_discovery_bin_cleared",
-                "threshold": 1.0,
-                "cap": 1.0,
-            }
-        ),
-    }
-    return bands, derivation
-
-
-def _base_candidate_record(
-    *,
-    variant: Mapping[str, Any],
-    policy: Mapping[str, Any],
-    pmin: float,
-    gate_index: int,
-    cooldown: float,
-    metrics: Mapping[str, Any],
-    parameters: Mapping[str, Any],
+    tier: str,
+    candidate: Mapping[str, Any],
+    selected_metrics: Mapping[str, Any],
 ) -> Dict[str, Any]:
     return {
-        "variant": variant["name"],
-        "policy": policy["name"],
-        "allow_threshold": policy["allow_threshold"],
-        "cautious_threshold": policy["cautious_threshold"],
-        "policy_actions": dict(policy["actions"]),
-        "pmin": float(pmin),
-        "gate_index": int(gate_index),
-        "gate": dict(GATE_GRID[gate_index]),
-        "cooldown": float(cooldown),
-        "discovery": dict(metrics),
-        "parameters": dict(parameters),
+        "profile_id": tier,
+        "feasible": True,
+        "policy": candidate["policy"],
+        "allow_threshold": candidate["allow_threshold"],
+        "cautious_threshold": candidate["cautious_threshold"],
+        "gate_index": candidate["gate_index"],
+        "gate": candidate["gate"],
+        "cooldown_seconds": candidate["cooldown_seconds"],
+        "risk_budget": dict(candidate["risk_budget"]),
+        "condition_action_counts": dict(candidate["condition_action_counts"]),
+        "discovery_oof": dict(selected_metrics),
+        "tier_constraints": {
+            "active_trades_per_hour": list(TIER_RATES[tier]),
+            "max_drawdown_usd": TIER_DD[tier],
+            "max_losing_streak": TIER_STREAK[tier],
+            "min_decided": MIN_OOF_DECIDED,
+            "min_holdout_decided": TIER_HOLDOUT_MIN[tier],
+        },
+        "promotion": {
+            "status": "review_required",
+            "note": (
+                "Selection used day-blocked OOF discovery only; holdout/live "
+                "validation is report-only and user manually promotes."
+            ),
+        },
     }
-
-
-def _full_simulation(
-    variant: Mapping[str, Any],
-    split: str,
-    *,
-    pmin: float,
-    gate: Mapping[str, Any],
-    cooldown: float,
-    condition_risk: Mapping[str, Any],
-    bands: Sequence[Mapping[str, Any]],
-    payout: float,
-) -> Dict[str, Any]:
-    prepared = variant["prepared"][split]
-    score_floor = float(
-        _score_floor_for_probability(variant["curve"], pmin)
-    )
-    stats = simulate_profile(
-        prepared,
-        weights=variant["family_weights"],
-        curve=variant["curve"],
-        bands=bands,
-        gate=gate,
-        cooldown_seconds=cooldown,
-        allowed_families=(),
-        score_floor=score_floor,
-        payout=payout,
-        condition_risk=condition_risk,
-    )
-    return {key: value for key, value in stats.items() if key != "trades_detail"}
 
 
 def search_profiles(
@@ -865,443 +283,317 @@ def search_profiles(
     report_write: bool = True,
     write_profiles: bool = False,
 ) -> Dict[str, Any]:
-    """Search three tiered profiles; selection uses discovery only."""
-    import pandas as pd
-
-    frame = pd.read_parquet(parquet_path)
-    records = frame.to_dict("records")
-    discovery = sorted(
-        [row for row in records if row.get("split") == "discovery"],
-        key=lambda row: (float(row.get("timestamp") or 0.0), str(row.get("event_id") or "")),
-    )
-    holdout = sorted(
-        [row for row in records if row.get("split") == "holdout"],
-        key=lambda row: (float(row.get("timestamp") or 0.0), str(row.get("event_id") or "")),
-    )
-    live = sorted(
-        [row for row in records if row.get("split") == "live_validation"],
-        key=lambda row: (float(row.get("timestamp") or 0.0), str(row.get("event_id") or "")),
-    )
-    if not discovery:
+    """Search three tiered v2 profiles; selection uses discovery OOF only."""
+    del top_base_per_tier
+    parquet_path = Path(parquet_path)
+    policy_payload = write_search_policy(payout) if report_write else _search_policy_payload(payout)
+    raw_discovery = _read_discovery(parquet_path)
+    if not raw_discovery:
         raise ValueError("parquet has no discovery rows")
-    span_hours = {
-        "discovery": _span_hours(discovery),
-        "holdout": _span_hours(holdout),
-        "live_validation": _span_hours(live),
-    }
-    condition_metrics = _condition_metrics(discovery, payout=payout)
-    policies = _policy_candidates(condition_metrics)
-    # Precompute condition action arrays once per split/raw rows. Model variants
-    # share row order, so these align after score filtering if computed per
-    # variant length; build them inside variant arrays for exact alignment.
-    variants: List[Dict[str, Any]] = []
-    for spec in MODEL_VARIANTS:
-        started = time.time()
-        variant = _build_variant(spec, discovery, holdout, live)
-        arrays_by_split = {
-            split: _prepared_arrays(
-                variant["prepared"][split],
-                normalize_family_weights(variant["family_weights"]),
-                variant["curve"],
-                known_condition_keys=set(condition_metrics),
-            )
-            for split in ("discovery", "holdout", "live_validation")
-        }
-        # action arrays must align with kept rows from _prepared_arrays
-        for split, arrays in arrays_by_split.items():
-            arrays["action_arrays"] = {
-                policy["name"]: _action_arrays(arrays["rows"], policy["actions"])
-                for policy in policies
+    asset = str(raw_discovery[0].get("asset") or "XAUUSD_op")
+    discovery_active_hours = active_hours(raw_discovery)
+    bundle, matcher_policy = load_v2_bundle_policy()
+    playbooks = sorted(
+        list(bundle.playbook.get("playbooks") or []),
+        key=lambda item: (int(item.get("priority", 999) or 999), str(item.get("id") or "")),
+    )
+    playbook_ids = [str(item["id"]) for item in playbooks]
+    prepared_all = prepare_v2_rows(
+        raw_discovery, bundle=bundle, policy=matcher_policy
+    )
+    if not prepared_all:
+        raise ValueError("no discovery rows matched a v2 playbook")
+    calibration, rows = fit_calibration(
+        prepared_all,
+        asset=asset,
+        playbook_ids=playbook_ids,
+        total_max=int(bundle.scorecard.get("total_max_score") or 15),
+    )
+    metrics = condition_metrics(rows, payout=payout)
+    policies = _policy_candidates(metrics)
+    bands = bands_from_floor(BREAKEVEN)
+    band_derivation = band_derivation_v2(BREAKEVEN, payout=payout)
+    allowed_families = all_event_families()
+
+    # Cap grid to a deterministic, moderately sized set if many unique
+    # condition partitions are generated.
+    if len(policies) > 24:
+        policies = sorted(
+            policies,
+            key=lambda item: (
+                -int(item["counts"].get("allow", 0)),
+                item["name"],
+            ),
+        )[:24]
+
+    tiers = ("conservative", "balanced", "aggressive")
+    feasible_candidates: Dict[str, List[Dict[str, Any]]] = {tier: [] for tier in tiers}
+    evaluated = 0
+    above_floor_rows = sum(
+        1
+        for row in rows
+        if (row.get("_v2_oof_probability") or 0.0) >= BREAKEVEN
+    )
+    # If no discovery OOF probability clears break-even, no profile can trade
+    # under the no-below-break-even band rule.  Still evaluate once so the
+    # report carries the exact zero metrics and remains honest.
+    search_runs: List[Tuple[Dict[str, Any], int, float, Tuple[float, int]]] = []
+    for policy in policies:
+        for gate_index in range(len(GATE_GRID)):
+            for cooldown in COOLDOWN_GRID:
+                for dd_budget, streak_budget in RISK_GRID:
+                    search_runs.append(
+                        (policy, gate_index, float(cooldown), (float(dd_budget), int(streak_budget)))
+                    )
+    # Avoid explosive duplicate work for identical policy signatures.
+    seen_condition_payloads: Dict[str, Dict[str, Any]] = {}
+    for run_index, (policy, gate_index, cooldown, risk_budget) in enumerate(search_runs):
+        if above_floor_rows == 0:
+            break
+        cache_key = canonical_json_sha(
+            {
+                "actions": policy["actions"],
+                "risk_budget": risk_budget,
+                "pmin": BREAKEVEN,
             }
-        variant["arrays"] = arrays_by_split
-        variants.append(variant)
-        print(
-            f"variant {variant['name']} ready in {time.time() - started:.1f}s",
-            flush=True,
         )
-
-    base_candidates: Dict[str, List[Dict[str, Any]]] = {
-        tier: [] for tier in BASE_TIER_RANGES
-    }
-    for variant in variants:
-        arrays = variant["arrays"]["discovery"]
-        for policy in policies:
-            action_codes = arrays["action_arrays"][policy["name"]]
-            for pmin in PMIN_GRID:
-                for gate_index in range(len(GATE_GRID)):
-                    gate_mask = arrays["gate_masks"][gate_index]
-                    for cooldown in COOLDOWN_GRID:
-                        metrics = _fast_static_eval(
-                            arrays,
-                            action_codes,
-                            gate_mask,
-                            pmin=pmin,
-                            cooldown=cooldown,
-                            payout=payout,
-                            span_hours=span_hours["discovery"],
-                        )
-                        if metrics["decided"] < 30:
-                            continue
-                        rate = metrics["trades_per_hour"]
-                        for tier, (lo, hi) in BASE_TIER_RANGES.items():
-                            if not (lo <= rate <= hi):
-                                continue
-                            candidate = _base_candidate_record(
-                                variant=variant,
-                                policy=policy,
-                                pmin=pmin,
-                                gate_index=gate_index,
-                                cooldown=cooldown,
-                                metrics=metrics,
-                                parameters={
-                                    "objective": metrics["objective"],
-                                    "trades_per_hour": rate,
-                                    "win_rate": metrics["win_rate"],
-                                },
-                            )
-                            bucket = base_candidates[tier]
-                            bucket.append(candidate)
-        for tier in BASE_TIER_RANGES:
-            base_candidates[tier].sort(
-                key=lambda item: (
-                    -float(item["discovery"]["objective"]),
-                    -float(item["discovery"]["ev_lower"]),
-                    abs(float(item["discovery"]["max_drawdown"])),
-                    float(item["discovery"]["max_losing_streak"]),
-                    -float(item["discovery"]["trades_per_hour"]),
-                )
-            )
-            # keep a diverse shortlist by variant/policy/pmin/gate/cooldown
-            deduped: List[Dict[str, Any]] = []
-            seen = set()
-            metric_seen = set()
-            for item in base_candidates[tier]:
-                signature = (
-                    item["variant"],
-                    item["policy"],
-                    item["pmin"],
-                    item["gate_index"],
-                    item["cooldown"],
-                )
-                metrics_key = (
-                    item["discovery"]["trades"],
-                    item["discovery"]["decided"],
-                    item["discovery"]["win_rate"],
-                    item["discovery"]["ev"],
-                    item["discovery"]["max_drawdown"],
-                    item["discovery"]["max_losing_streak"],
-                    item["discovery"]["trades_per_hour"],
-                )
-                if signature in seen or metrics_key in metric_seen:
-                    continue
-                seen.add(signature)
-                metric_seen.add(metrics_key)
-                deduped.append(item)
-                if len(deduped) >= top_base_per_tier:
-                    break
-            base_candidates[tier] = deduped
-
-        print("base shortlists ready", flush=True)
-        for tier in BASE_TIER_RANGES:
-            sample = [
-                (
-                    item["variant"],
-                    item["policy"],
-                    item["pmin"],
-                    item["gate_index"],
-                    item["cooldown"],
-                    round(item["discovery"]["trades_per_hour"], 2),
-                    item["discovery"]["win_rate"],
-                    item["discovery"]["objective"],
-                )
-                for item in base_candidates[tier][:3]
-            ]
-            print(f"  base {tier}: {sample}", flush=True)
-
-    selected: Dict[str, Any] = {}
-    for tier, candidates in base_candidates.items():
-        best: Optional[Tuple[Tuple[float, float, float, float, int], Dict[str, Any]]] = None
-        for candidate in candidates:
-            variant = next(v for v in variants if v["name"] == candidate["variant"])
-            policy = next(p for p in policies if p["name"] == candidate["policy"])
-            bands, band_derivation = _bands_for_profile(
-                variant["prepared"]["discovery"],
-                variant["curve"],
-                pmin=float(candidate["pmin"]),
+        condition_risk = seen_condition_payloads.get(cache_key)
+        if condition_risk is None:
+            condition_risk = condition_policy_v2(
+                metrics,
+                policy["actions"],
+                pmin=BREAKEVEN,
                 payout=payout,
+                dd_budget=risk_budget[0],
+                streak_budget=risk_budget[1],
+                allow_threshold=policy["allow_threshold"],
+                cautious_threshold=policy["cautious_threshold"],
             )
-            gate = candidate["gate"]
-            cooldown = float(candidate["cooldown"])
-            arrays_disc = variant["arrays"]["discovery"]
-            gate_mask = arrays_disc["gate_masks"][candidate["gate_index"]]
-            score_floor = _score_floor_for_probability(
-                variant["curve"], float(candidate["pmin"])
-            )
-            for dd_budget, streak_budget in RISK_GRID:
-                condition_risk = _condition_risk_payload(
-                    condition_metrics,
-                    policy["actions"],
-                    variant["curve"],
-                    pmin=float(candidate["pmin"]),
-                    payout=payout,
-                    dd_budget=dd_budget,
-                    streak_budget=streak_budget,
-                    allow_threshold=float(candidate["allow_threshold"]),
-                    cautious_threshold=float(candidate["cautious_threshold"]),
-                )
-                full = _fast_dynamic_eval(
-                    arrays_disc,
-                    gate_mask,
-                    pmin=float(candidate["pmin"]),
-                    cooldown=cooldown,
-                    payout=payout,
-                    span_hours=span_hours["discovery"],
-                    score_floor=score_floor,
-                    condition_risk=condition_risk,
-                )
-                if full["decided"] < 30:
-                    continue
-                rate = full["trades_per_hour"]
-                lo, hi = TIER_RANGES[tier]
-                if not (lo <= rate <= hi):
-                    continue
-                objective = float(full["objective"])
-                key = (
-                    -objective,
-                    -float(full.get("ev") or -9.0),
-                    abs(float(full.get("max_drawdown") or 0.0)),
-                    float(full.get("max_losing_streak") or 0.0),
-                    -int(full.get("trades") or 0),
-                )
-                record = {
-                    **candidate,
-                    "variant_obj": variant,
-                    "policy_obj": policy,
-                    "bands": bands,
-                    "band_derivation": band_derivation,
-                    "condition_risk": condition_risk,
-                    "condition_risk_budget": {
-                        "max_drawdown_usd": dd_budget,
-                        "max_losing_streak": streak_budget,
-                    },
-                    "full_discovery": full,
-                    "objective": round(objective, 6),
-                }
-                if best is None or key < best[0]:
-                    best = (key, record)
-        if best is None:
-            raise ValueError(f"no candidate profile found for tier {tier}")
-        selected[tier] = best[1]
-        print(
-            f"selected {tier}: variant={best[1]['variant']} policy={best[1]['policy']} "
-            f"pmin={best[1]['pmin']} gate={best[1]['gate_index']} cooldown={best[1]['cooldown']} "
-            f"risk={best[1]['condition_risk_budget']} discovery={best[1]['full_discovery']}",
-            flush=True,
+            seen_condition_payloads[cache_key] = condition_risk
+        gate = GATE_GRID[gate_index]
+        stats = simulate_v2(
+            rows,
+            calibration=calibration,
+            bands=bands,
+            gate=gate,
+            cooldown_seconds=cooldown,
+            condition_risk=condition_risk,
+            allowed_families=allowed_families,
+            payout=payout,
+            use_oof=True,
+            hours=discovery_active_hours,
         )
+        evaluated += 1
+        compact = {
+            key: value
+            for key, value in stats.items()
+            if key not in ("trades_detail", "conditions")
+        }
+        candidate = {
+            "policy": policy["name"],
+            "allow_threshold": policy["allow_threshold"],
+            "cautious_threshold": policy["cautious_threshold"],
+            "policy_actions": dict(policy["actions"]),
+            "condition_action_counts": dict(policy["counts"]),
+            "gate_index": gate_index,
+            "gate": dict(gate),
+            "cooldown_seconds": cooldown,
+            "risk_budget": {
+                "max_drawdown_usd": risk_budget[0],
+                "max_losing_streak": risk_budget[1],
+            },
+            "condition_risk": condition_risk,
+            "metrics": compact,
+        }
+        for tier in tiers:
+            if _metrics_for_tier(compact, tier):
+                feasible_candidates[tier].append(candidate)
 
-    # Evaluate selected profiles on holdout and live validation (no tuning).
+    for tier in tiers:
+        feasible_candidates[tier].sort(key=lambda item: _candidate_key(item["metrics"]))
+
+    selected: Dict[str, Optional[Dict[str, Any]]] = {}
+    previous_rate: Optional[float] = None
+    for tier in tiers:
+        chosen: Optional[Dict[str, Any]] = None
+        for candidate in feasible_candidates[tier]:
+            rate = float(candidate["metrics"].get("trades_per_hour") or 0.0)
+            if previous_rate is not None and rate <= previous_rate:
+                continue
+            chosen = candidate
+            previous_rate = rate
+            break
+        selected[tier] = chosen
+
+    calibration_for_profile = dict(calibration)
     report: Dict[str, Any] = {
-        "asset": str(discovery[0].get("asset") or "XAUUSD_op"),
+        "asset": asset,
         "parquet": str(parquet_path),
         "payout": payout,
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "splits": {
-            "discovery": len(discovery),
-            "holdout": len(holdout),
-            "live_validation": len(live),
-            "span_hours": span_hours,
+        "search_policy_path": str(SEARCH_POLICY_PATH),
+        "search_policy_sha256": canonical_json_sha(policy_payload),
+        "discovery": {
+            "raw_rows": len(raw_discovery),
+            "matched_rows": len(rows),
+            "active_hours": discovery_active_hours,
+            "oof_probability_above_breakeven_rows": above_floor_rows,
         },
-        "model_variants": [v["name"] for v in variants],
-        "condition_policy_candidates": len(policies),
-        "tiers": TIER_RANGES,
-        "risk_dd_grid": list(RISK_DD_GRID),
-        "risk_streak_grid": list(RISK_STREAK_GRID),
-        "profiles": {},
-    }
-    profile_payloads: Dict[str, Dict[str, Any]] = {}
-    for tier, chosen in selected.items():
-        variant = chosen["variant_obj"]
-        policy = chosen["policy_obj"]
-        bands = chosen["bands"]
-        condition_risk = chosen["condition_risk"]
-        gate = chosen["gate"]
-        cooldown = float(chosen["cooldown"])
-        split_results: Dict[str, Any] = {}
-        for split in ("discovery", "holdout", "live_validation"):
-            if split == "discovery":
-                stats = chosen["full_discovery"]
-            else:
-                stats = _full_simulation(
-                    variant,
-                    split,
-                    pmin=float(chosen["pmin"]),
-                    gate=gate,
-                    cooldown=cooldown,
-                    condition_risk=condition_risk,
-                    bands=bands,
-                    payout=payout,
-                )
-            stats = dict(stats)
-            stats["trades_per_hour"] = round(
-                float(stats.get("trades") or 0) / span_hours[split]
-                if span_hours[split]
-                else 0.0,
-                4,
-            )
-            split_results[split] = stats
-        hold = split_results["holdout"]
-        live_stats = split_results["live_validation"]
-        profile_record = {
-            "profile_id": tier,
-            "variant": variant["name"],
-            "policy": policy["name"],
-            "allow_threshold": chosen["allow_threshold"],
-            "cautious_threshold": chosen["cautious_threshold"],
-            "pmin": chosen["pmin"],
-            "gate_index": chosen["gate_index"],
-            "gate": gate,
-            "cooldown_seconds": cooldown,
-            "risk_budget": chosen["condition_risk_budget"],
-            "condition_action_counts": dict(
-                defaultdict(int, {
-                    action: sum(
-                        1
-                        for value in (
-                            policy["actions"].values()
-                        )
-                        if value == action
-                    )
-                    for action in ("allow", "cautious", "wait")
-                })
+        "calibration": {
+            "calibration_id": calibration.get("calibration_id"),
+            "calibration_sha256": calibration.get("calibration_sha256"),
+            "family_offsets": dict(calibration.get("family_offsets") or {}),
+            "probabilities_by_total": dict(
+                calibration.get("probabilities_by_total") or {}
             ),
-            "discovery_selection": chosen["full_discovery"],
-            "splits": split_results,
-            "promotion": {
-                "status": "review_required",
-                "note": (
-                    "Selection used discovery only; user manually promotes based on "
-                    "holdout/live validation evidence."
-                ),
+            "day_blocked_oof": {
+                key: value
+                for key, value in (calibration.get("day_blocked_oof") or {}).items()
+                if key not in ("folds", "final_table_fit")
             },
-        }
-        report["profiles"][tier] = profile_record
-        prepared_disc = variant["prepared"]["discovery"]
-        decision_derived = derive_decision_settings(
-            variant["curve"], bands
-        )
-        profile_payload = {
-            "profile_id": tier,
-            "mode": "manual",
-            "payout_floor": round(float(payout), 6),
-            "expiry_seconds": 60,
-            "signal_valid_for_seconds": 8,
-            "min_delta_pips": 0.0,
-            "detector": {"arrival_band_atr": 0.08, "retrigger_band_atr": 0.25},
-            "decision": {
-                "leader_z": 2.0,
-                "min_edge_hold": 0.55,
-                "min_edge_visits": 5,
-                **decision_derived,
-            },
-            "evidence_caps": asdict(variant["caps"]),
-            "weights": variant["weights_nested"],
-            "calibration": {
-                "fitted": variant["curve"].fitted,
-                "slope": variant["curve"].slope,
-                "intercept": variant["curve"].intercept,
-            },
-            "signal_cooldown_seconds": cooldown,
-            "reentry_chain": "none",
-            "context_card": {"gate": gate},
-            "allowed_families": [],
-            "probability_bands": bands,
-            "band_derivation": chosen["band_derivation"],
-            "condition_risk": condition_risk,
-            "fit_metadata": {
-                "asset": report["asset"],
+        },
+        "tiers": {
+            tier: {
+                "active_trades_per_hour": list(TIER_RATES[tier]),
+                "max_discovery_oof_drawdown_usd": TIER_DD[tier],
+                "max_discovery_oof_losing_streak": TIER_STREAK[tier],
+                "min_discovery_oof_decided": MIN_OOF_DECIDED,
+                "min_holdout_decided": TIER_HOLDOUT_MIN[tier],
+            }
+            for tier in tiers
+        },
+        "noise": {
+            "condition_policy_candidates": len(policies),
+            "search_runs": len(search_runs),
+            "evaluated_runs": evaluated,
+        },
+        "profiles": {},
+        "profile_payloads": {},
+        "written_profiles": {},
+    }
+    for tier in tiers:
+        chosen = selected[tier]
+        if chosen is None:
+            report["profiles"][tier] = {
                 "profile_id": tier,
+                "feasible": False,
+                "reason": (
+                    "no discovery OOF candidate met hard constraints, all-family "
+                    "fixed rule, break-even floors, and strict tier rate ordering"
+                ),
+            }
+            continue
+        record = _profile_record(
+            tier=tier,
+            candidate=chosen,
+            selected_metrics=chosen["metrics"],
+        )
+        report["profiles"][tier] = record
+        payload = make_profile_payload(
+            asset=asset,
+            tier=tier,
+            calibration=calibration_for_profile,
+            bands=bands,
+            band_derivation=band_derivation,
+            condition_risk=chosen["condition_risk"],
+            gate=chosen["gate"],
+            cooldown_seconds=chosen["cooldown_seconds"],
+            allowed_families=allowed_families,
+            fit_metadata={
                 "source_parquet": str(parquet_path),
                 "source_split": "discovery",
-                "provenance": "synthetic_5s",
-                "discovery_rows": len(discovery),
-                "holdout_rows": len(holdout),
-                "live_validation_rows": len(live),
+                "source_provenance": "synthetic_5s",
+                "discovery_rows_raw": len(raw_discovery),
+                "discovery_rows_matched": len(rows),
+                "active_hours": discovery_active_hours,
                 "payout": payout,
-                "breakeven": round(1.0 / (1.0 + payout), 6),
-                "model_variant": variant["name"],
-                "condition_policy": policy["name"],
-                "probability_floor": float(chosen["pmin"]),
-                "target_trade_rate_per_hour": list(TIER_RANGES[tier]),
-                "condition_risk_budget": chosen["condition_risk_budget"],
-                "promotion": profile_record["promotion"],
+                "breakeven": BREAKEVEN,
+                "search_policy_sha256": canonical_json_sha(policy_payload),
+                "calibration_id": calibration_for_profile.get("calibration_id"),
+                "calibration_sha256": calibration_for_profile.get(
+                    "calibration_sha256"
+                ),
+                "condition_policy": chosen["policy"],
+                "condition_risk_budget": chosen["risk_budget"],
+                "target_trade_rate_per_hour": list(TIER_RATES[tier]),
+                "target_risk_limits": {
+                    "max_drawdown_usd": TIER_DD[tier],
+                    "max_losing_streak": TIER_STREAK[tier],
+                },
+                "min_holdout_decided": TIER_HOLDOUT_MIN[tier],
+                "discovery_oof": chosen["metrics"],
+                "promotion": record["promotion"],
             },
-        }
-        profile_payloads[tier] = profile_payload
+        )
+        report["profile_payloads"][tier] = payload
 
-    report["profile_payloads"] = profile_payloads
-    if report_write or write_profiles:
-        report_dir = ANALYSIS_ROOT / str(report["asset"])
+    if report_write:
+        report_dir = ANALYSIS_ROOT / asset
         report_dir.mkdir(parents=True, exist_ok=True)
         (report_dir / "profile_search.json").write_text(
             json.dumps(
                 {k: v for k, v in report.items() if k != "profile_payloads"},
                 indent=2,
                 sort_keys=True,
+                default=str,
             )
             + "\n",
             encoding="utf-8",
         )
         lines = [
-            f"# Manual profile search — {report['asset']}",
+            f"# Manual v2 profile search — {asset}",
             "",
-            f"Source: `{report['parquet']}`; payout {payout}.",
-            f"Selection on discovery only ({len(discovery)} rows, {span_hours['discovery']:.2f}h); "
-            f"holdout {len(holdout)} rows ({span_hours['holdout']:.2f}h); live validation "
-            f"{len(live)} rows ({span_hours['live_validation']:.2f}h).",
+            f"Source: `{parquet_path}`; payout {payout}; break-even {BREAKEVEN}.",
+            f"Discovery only: {len(raw_discovery)} raw rows, {len(rows)} matched; "
+            f"{discovery_active_hours:.1f} active hours; "
+            f"{above_floor_rows} OOF rows with probability >= break-even.",
+            f"Calibration `{calibration.get('calibration_id')}`; OOF Brier "
+            f"{report['calibration']['day_blocked_oof'].get('brier')}; "
+            f"family offsets: {report['calibration']['family_offsets']}.",
             "",
-            "| Profile | Trades/h Disc | Holdout | Live | Holdout Win% | Holdout EV | Holdout DD | Holdout Streak | Live Win% | Live EV |",
-            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+            "Selection used day-blocked OOF discovery only. Holdout and live "
+            "are not read by this search and must be evaluated once with "
+            "`tools manual validate-profiles`.",
+            "",
+            "| Tier | Feasible | Trades/h | OOF decided | Win% | EV | EV lower | Max DD | Streak |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|",
         ]
-        for tier in ("conservative", "balanced", "aggressive"):
-            stats = report["profiles"][tier]["splits"]
-            d = stats["discovery"]
-            h = stats["holdout"]
-            l = stats["live_validation"]
-            h_win = "n/a" if h.get("win_rate") is None else f"{h['win_rate']*100:.1f}%"
-            h_ev = "n/a" if h.get("ev") is None else f"{h['ev']:+.4f}"
-            l_win = "n/a" if l.get("win_rate") is None else f"{l['win_rate']*100:.1f}%"
-            l_ev = "n/a" if l.get("ev") is None else f"{l['ev']:+.4f}"
+        for tier in tiers:
+            record = report["profiles"][tier]
+            if not record.get("feasible"):
+                lines.append(f"| {tier} | no | — | — | — | — | — | — | — |")
+                continue
+            m = record["discovery_oof"]
+            win_rate = m.get("win_rate")
+            win_text = "n/a" if win_rate is None else f"{win_rate*100:.1f}%"
             lines.append(
-                f"| {tier} | {d.get('trades_per_hour', 0):.1f} ({d.get('trades', 0)}) | "
-                f"{h.get('trades_per_hour', 0):.1f} ({h.get('trades', 0)}) | "
-                f"{l.get('trades_per_hour', 0):.1f} ({l.get('trades', 0)}) | "
-                f"{h_win} | {h_ev} | "
-                f"{h.get('max_drawdown')} | {h.get('max_losing_streak')} | "
-                f"{l_win} | {l_ev} |"
+                f"| {tier} | yes | {m.get('trades_per_hour')} | {m.get('decided')} | "
+                f"{win_text} | "
+                f"{m.get('ev')} | {m.get('ev_lower')} | {m.get('max_drawdown')} | "
+                f"{m.get('max_losing_streak')} |"
             )
         lines.extend(
             [
                 "",
-                "Promotion is user-reviewed from holdout/live evidence; no profile is auto-promoted.",
-                "Higher probability bands (moderate/high) exist only where profile-admitted discovery bins cleared break-even lower bounds.",
+                "Promotion is user-reviewed from holdout/live validation; no profile is auto-promoted.",
             ]
         )
         (report_dir / "profile_search.md").write_text(
             "\n".join(lines) + "\n", encoding="utf-8"
         )
+
     if write_profiles:
-        for tier, payload in profile_payloads.items():
-            out_path = MANUAL_CONFIG_ROOT / str(report["asset"]) / f"{tier}.json"
+        for tier, payload in report["profile_payloads"].items():
+            out_path = MANUAL_CONFIG_ROOT / asset / f"{tier}.json"
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(
-                json.dumps(payload, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
+                json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
             )
-        report["written_profiles"] = {
-            tier: str(MANUAL_CONFIG_ROOT / str(report["asset"]) / f"{tier}.json")
-            for tier in profile_payloads
-        }
+            report["written_profiles"][tier] = str(out_path)
     return report
+
+
+__all__ = ["search_profiles", "write_search_policy"]
 
 
 if __name__ == "__main__":

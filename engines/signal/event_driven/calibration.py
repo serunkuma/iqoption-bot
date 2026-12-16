@@ -27,6 +27,11 @@ from .contract import EVENT_EXPIRY_SECONDS
 from .event_detector import EventDetectorConfig
 from .feature_schema import EVENT_TYPES, READINGS_BY_EVENT
 from .reentry import CHAIN_NONE, canonical_chain_name
+from .scorecard_v2 import (
+    PROFILE_CALIBRATION_METHOD,
+    validate_profile_band_table,
+    validate_profile_calibration,
+)
 
 DEFAULT_CALIBRATION_PATH = Path(__file__).with_name("calibration.json")
 # The event model serves one contract horizon. This tuple exists so validation
@@ -49,6 +54,8 @@ class EventDrivenCalibration:
         default_factory=dict
     )
     calibration: CalibrationCurve = field(default_factory=CalibrationCurve)
+    #: Profile-local asset calibration block (v2 neutral playbook contract).
+    profile_calibration: Mapping[str, Any] = field(default_factory=dict)
     calibrated: bool = False
     min_tick_sizes: Mapping[str, float] = field(default_factory=dict)
     pip_sizes: Mapping[str, float] = field(default_factory=dict)
@@ -95,9 +102,15 @@ class EventDrivenCalibration:
             raise ValueError(
                 "event calibration signal_valid_for_seconds must be between 1 and expiry"
             )
-        if self.mode == "manual" and not self.weights:
+        if self.profile_calibration:
+            object.__setattr__(
+                self,
+                "profile_calibration",
+                validate_profile_calibration(self.profile_calibration),
+            )
+        if self.mode == "manual" and not self.weights and not self.profile_calibration:
             raise ValueError(
-                "manual event calibration requires non-empty weights"
+                "manual event calibration requires weights or a profile calibration block"
             )
         cleaned_families: list[str] = []
         for raw_family in self.allowed_families or ():
@@ -117,7 +130,17 @@ class EventDrivenCalibration:
                 raise ValueError(f"Unknown event family: {family!r}")
             cleaned_families.append(f"{event_id}:{reading}")
         object.__setattr__(self, "allowed_families", tuple(dict.fromkeys(cleaned_families)))
-        if self.probability_bands:
+        if self.probability_bands and self.profile_calibration:
+            object.__setattr__(
+                self,
+                "probability_bands",
+                tuple(
+                    validate_profile_band_table(
+                        [dict(band) for band in self.probability_bands]
+                    )
+                ),
+            )
+        elif self.probability_bands:
             seen_ids: set[str] = set()
             cleaned_bands: list[Dict[str, Any]] = []
             for raw_band in self.probability_bands:
@@ -247,11 +270,15 @@ class EventDrivenCalibration:
                 }
                 for event_id, readings in self.weights.items()
             },
-            "calibration": {
-                "fitted": self.calibration.fitted,
-                "slope": self.calibration.slope,
-                "intercept": self.calibration.intercept,
-            },
+            "calibration": (
+                dict(self.profile_calibration)
+                if self.profile_calibration
+                else {
+                    "fitted": self.calibration.fitted,
+                    "slope": self.calibration.slope,
+                    "intercept": self.calibration.intercept,
+                }
+            ),
             "min_tick_sizes": dict(self.min_tick_sizes),
             "pip_sizes": dict(self.pip_sizes),
             "payout_floor": self.payout_floor,
@@ -280,6 +307,12 @@ class EventDrivenCalibration:
                 key_text = str(key)
                 if isinstance(value, Mapping):
                     child = node.get(key_text)
+                    if key_text == "calibration" and (
+                        "probabilities_by_total" in value
+                        or value.get("method") == PROFILE_CALIBRATION_METHOD
+                    ):
+                        node[key_text] = dict(value)
+                        continue
                     if not isinstance(child, dict):
                         child = {}
                         node[key_text] = child
@@ -308,10 +341,19 @@ class EventDrivenCalibration:
         default_path: Optional[Path] = None,
     ) -> "EventDrivenCalibration":
         default_path = default_path or DEFAULT_CALIBRATION_PATH
-        base = _read_mapping(default_path) if default_path.is_file() else {}
-        sources = [str(default_path)] if default_path.is_file() else []
+        override: Optional[Dict[str, Any]] = None
         if override_path and Path(override_path).is_file():
             override = _read_mapping(Path(override_path))
+        if override is not None and isinstance(override.get("calibration"), Mapping) and (
+            "probabilities_by_total" in override.get("calibration")
+            or override["calibration"].get("method") == PROFILE_CALIBRATION_METHOD
+        ):
+            # A v2 manual profile is a standalone pinned configuration; do not
+            # merge legacy rubric weights/caps/curve from the engine defaults.
+            return cls.from_mapping(override, sources=(str(override_path),))
+        base = _read_mapping(default_path) if default_path.is_file() else {}
+        sources = [str(default_path)] if default_path.is_file() else []
+        if override is not None:
             base = _merge(base, override)
             sources.append(str(override_path))
         return cls.from_mapping(base, sources=tuple(sources))
@@ -333,6 +375,7 @@ class EventDrivenCalibration:
             "evidence_caps",
             "weights",
             "calibration",
+            "profile_calibration",
             "min_tick_sizes",
             "pip_sizes",
             "payout_floor",
@@ -367,6 +410,18 @@ class EventDrivenCalibration:
         curve_raw = config.get("calibration", {})
         if not isinstance(curve_raw, Mapping):
             raise ValueError("event calibration calibration section must be a mapping")
+        profile_calibration_raw: Mapping[str, Any] = {}
+        if "profile_calibration" in config and config.get("profile_calibration"):
+            explicit = config.get("profile_calibration")
+            if not isinstance(explicit, Mapping):
+                raise ValueError("event profile_calibration must be a mapping")
+            profile_calibration_raw = explicit
+        elif (
+            "probabilities_by_total" in curve_raw
+            or curve_raw.get("method") == PROFILE_CALIBRATION_METHOD
+        ):
+            profile_calibration_raw = curve_raw
+            curve_raw = {}
         context_card_raw = config.get("context_card", {})
         if not isinstance(context_card_raw, Mapping):
             raise ValueError("event calibration context_card section must be a mapping")
@@ -428,6 +483,7 @@ class EventDrivenCalibration:
             evidence_caps=EvidenceCaps(**dict(caps_raw)),
             weights=_normalise_weights(weights_raw),
             calibration=CalibrationCurve(**dict(curve_raw)),
+            profile_calibration=dict(profile_calibration_raw or {}),
             min_tick_sizes=dict(config.get("min_tick_sizes", {})),
             pip_sizes=dict(config.get("pip_sizes", {})),
             payout_floor=float(config.get("payout_floor", 0.86)),
@@ -479,7 +535,14 @@ def _merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> Dict[str, An
     for key, value in override.items():
         if isinstance(value, Mapping) and isinstance(merged.get(key), Mapping):
             child = dict(merged[key])
-            if key in ("min_tick_sizes", "pip_sizes"):
+            if key == "calibration" and (
+                "probabilities_by_total" in value
+                or value.get("method") == PROFILE_CALIBRATION_METHOD
+            ):
+                # Replace legacy curve fields when switching to a profile
+                # calibration block.
+                child = dict(value)
+            elif key in ("min_tick_sizes", "pip_sizes"):
                 child.update(value)
             elif key == "weights":
                 for event_id, readings in value.items():

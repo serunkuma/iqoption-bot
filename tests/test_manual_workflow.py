@@ -244,7 +244,7 @@ class SignalOnlyTest(unittest.IsolatedAsyncioTestCase):
                 "enabled": True,
                 "profiles": {
                     "BTCUSD_otc": str(
-                        ROOT / "config" / "manual" / "XAUUSD_op" / "balanced.json"
+                        ROOT / "tests" / "fixtures" / "v2_manual_profile.json"
                     )
                 },
             },
@@ -258,7 +258,7 @@ class SignalOnlyTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             str(payload["signal_sets"]["manual"]["profiles"]["BTCUSD_otc"])
             .replace("\\", "/")
-            .endswith("config/manual/XAUUSD_op/balanced.json")
+            .endswith("tests/fixtures/v2_manual_profile.json")
         )
 
 

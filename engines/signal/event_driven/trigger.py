@@ -39,7 +39,11 @@ from .playbook_matcher import (
     probability_admission,
     probability_bands_for_settings,
 )
-from .scorecard_v2 import band_score_cutoffs, validate_v2_band_table
+from .scorecard_v2 import (
+    band_score_cutoffs,
+    validate_profile_band_table,
+    validate_v2_band_table,
+)
 from engines.risk.condition import ConditionRiskController
 from .reentry import CHAIN_NONE, ReentryPolicy
 from .trade_classification import (
@@ -208,12 +212,18 @@ class TriggerEngine:
             getattr(calibration, "reentry_chain", CHAIN_NONE)
         )
         self._shadow_position: Optional[dict[str, Any]] = None
-        self.playbook_matcher: Optional[PlaybookMatcher] = (
-            build_playbook_matcher(settings) if settings is not None else None
-        )
         #: Last-resort band table; a manual profile may carry its own data-derived bands.
         self._global_probability_bands = probability_bands_for_settings(settings)
         self._probability_bands = self._bands_for(calibration)
+        self.playbook_matcher: Optional[PlaybookMatcher] = (
+            build_playbook_matcher(
+                settings,
+                profile_calibration=getattr(calibration, "profile_calibration", None),
+                probability_bands=self._probability_bands,
+            )
+            if settings is not None
+            else None
+        )
         self.last_playbook_decision: Optional[dict[str, Any]] = None
         # Static pinned profile metadata; never replaced during a run.
         self._manual_profile_meta: Optional[dict[str, Any]] = (
@@ -531,15 +541,14 @@ class TriggerEngine:
         own = getattr(calibration, "probability_bands", None)
         if own:
             try:
-                return validate_v2_band_table(
-                    [dict(band) for band in own]
-                )
+                if getattr(calibration, "profile_calibration", None):
+                    return validate_profile_band_table(
+                        [dict(band) for band in own]
+                    )
+                return validate_v2_band_table([dict(band) for band in own])
             except ValueError:
-                # Untouched legacy manual profiles carry the old four-band
-                # table; the v2 hard cut never consumes it. New manual
-                # profiles are recreated on the v2 scorecard later.
                 LOGGER.warning(
-                    "Ignoring non-v2 probability_bands on legacy calibration; "
+                    "Ignoring invalid probability_bands on calibration; "
                     "using the canonical v2 global 8-band table"
                 )
         return self._global_probability_bands
@@ -616,6 +625,7 @@ class TriggerEngine:
                     self.playbook_matcher.bundle.scorecard,
                     playbook,
                     self._probability_bands,
+                    getattr(self.calibration, "profile_calibration", None) or None,
                 )
                 decision["scorecard"] = updated_score
 
@@ -719,7 +729,7 @@ class TriggerEngine:
                     card=card,
                     state=state,
                     probability_override=None,
-                    probability_source="scorecard_v2_table",
+                    probability_source=None,
                 )
                 if (
                     self.playbook_matcher.mode == "enforce"
@@ -1159,10 +1169,22 @@ class TriggerEngine:
         )
 
     def _build_decision_engine(self, calibration: Any) -> WeightedDecisionEngine:
+        weights = calibration.weights
+        if not weights and getattr(calibration, "profile_calibration", None):
+            # A v2 scorecard profile carries no legacy rubric weights.  The
+            # weighted engine is still used to enumerate candidate readings
+            # and direction; admission comes from the profile calibration.
+            weights = {
+                int(event_id): {
+                    str(reading): {"location": 1.0}
+                    for reading in READINGS_BY_EVENT[int(event_id)]
+                }
+                for event_id in EVENT_TYPES
+            }
         return WeightedDecisionEngine(
             settings=calibration.decision,
             caps=calibration.evidence_caps,
-            weights=calibration.weights,
+            weights=weights,
             curve=calibration.calibration,
             expiry_seconds=calibration.expiry_seconds,
             allowed_families=getattr(calibration, "allowed_families", ()),

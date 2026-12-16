@@ -350,13 +350,6 @@
         "USOUSD_op": "config/risk/USOUSD_op/risk-v1.json",
         "DXY": "config/risk/DXY/risk-v1.json"
       }
-    },
-    "manual": {
-      "engine": "event_driven",
-      "mode": "manual",
-      "profiles": {
-        "XAUUSD_op": "config/manual/XAUUSD_op/balanced.json"
-      }
     }
   },
   "accounts": {

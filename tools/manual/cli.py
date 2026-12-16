@@ -799,6 +799,16 @@ def _parser() -> argparse.ArgumentParser:
     search.add_argument("--payout", type=float, default=0.86)
     search.add_argument("--no-write", action="store_true")
     search.add_argument("--json", action="store_true")
+
+    validate = sub.add_parser(
+        "validate-profiles",
+        help="Read-only single validation of frozen profiles on holdout/live",
+    )
+    validate.add_argument("--asset", default="XAUUSD_op")
+    validate.add_argument("--parquet", default=None)
+    validate.add_argument("--payout", type=float, default=0.86)
+    validate.add_argument("--no-write", action="store_true")
+    validate.add_argument("--json", action="store_true")
     return parser
 
 
@@ -809,6 +819,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (AttributeError, ValueError):
         pass
     args = _parser().parse_args(list(argv) if argv is not None else None)
+    if args.command == "validate-profiles":
+        from tools.manual.validation import validate_profiles
+
+        parquet = Path(args.parquet) if args.parquet else (
+            ROOT / "data" / "playbooks" / "v1" / "discovery" / "XAUUSD_op.parquet"
+        )
+        if not parquet.is_absolute():
+            parquet = ROOT / parquet
+        report = validate_profiles(
+            parquet,
+            asset=str(args.asset),
+            payout=float(args.payout),
+            write=not bool(args.no_write),
+        )
+        if args.json:
+            print(json.dumps(report, indent=2, sort_keys=True, default=str))
+        else:
+            print(
+                "profile validation written: "
+                f"{ROOT / 'data' / 'analysis' / 'manual' / str(args.asset) / 'profile_validation.json'}"
+            )
+        return 0
     if args.command in ("fit-profiles", "offline-backtest", "fit-trained-risk", "search-profiles"):
         from tools.manual.offline import (
             DEFAULT_PARQUET,
@@ -834,7 +866,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 else:
                     print(
                         "profile search written: "
-                        f"{report['written_profiles'] if report.get('written_profiles') else 'report only'}"
+                        + (
+                            f"{report['written_profiles']}"
+                            if report.get("written_profiles")
+                            else "report only (no feasible profiles written)"
+                        )
                     )
                 return 0
             if args.command == "fit-trained-risk":

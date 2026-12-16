@@ -4,71 +4,64 @@
   ],
   "bands_id": "iq-probability-bands",
   "bands_schema_version": "2.0.0",
-  "bands_sha256": "9f8c85a5c07a9b0ecbdc6f73cc05d74a7a566ec405e57a9b2db72b0d14c7b52e",
+  "bands_sha256": "4f93838ff64f2a2b1fa4e69ddacd052d5c1f2dfd93da7fcfdfe9090eade34cd4",
   "bands_version": "v2",
   "breakeven": 0.537634,
-  "calibration_source": "gold_discovery_day_blocked_oof",
+  "calibration_owner": "pinned_manual_profile",
+  "calibration_source": "neutral_shared_bundle",
   "context_card_schema_version": "1.1.0",
-  "created_at": "2026-12-16T17:49:09Z",
-  "frozen_at": "2026-12-16T17:49:09Z",
+  "created_at": "2026-12-16T19:40:09Z",
+  "family_offset_owner": "pinned_manual_profile",
+  "frozen_at": "2026-12-16T19:40:09Z",
+  "neutral": true,
   "payout_rate": 0.86,
   "playbook_id": "iq-event-playbook-v2",
-  "playbook_sha256": "38657df43086b8571b217d12314a9b1c463915c8d07a41a419fdfd8589bb81f2",
+  "playbook_sha256": "fb2964c4d32aa7e7928aaef357db2583e551038aab677d0dcee6464c3c26b9b4",
   "playbooks": [
     {
       "id": "pb-e1-rotation-responsive-fade",
-      "score_offset": 3,
       "status": "production"
     },
     {
       "id": "pb-e1-continuation-initiative-breakout",
-      "score_offset": 2,
       "status": "production"
     },
     {
       "id": "pb-e2-rotation-failed-breakout-reversal",
-      "score_offset": 3,
       "status": "production"
     },
     {
       "id": "pb-e2-continuation-edge-reentry-bounce",
-      "score_offset": -3,
       "status": "production"
     },
     {
       "id": "pb-e3-rotation-poc-rotation",
-      "score_offset": 3,
       "status": "production"
     },
     {
       "id": "pb-e3-continuation-centre-break",
-      "score_offset": -1,
       "status": "production"
     },
     {
       "id": "pb-e4-rotation-liquidity-sweep-reversal",
-      "score_offset": 3,
       "status": "production"
     },
     {
       "id": "pb-e4-continuation-sweep-continuation",
-      "score_offset": -3,
       "status": "production"
     },
     {
       "id": "pb-e5-rotation-macro-extreme-fade",
-      "score_offset": 3,
       "status": "production"
     },
     {
       "id": "pb-e5-continuation-macro-breakout",
-      "score_offset": -3,
       "status": "production"
     }
   ],
   "schema_version": "2.0.0",
   "scorecard_schema_version": "2.0.0",
-  "scorecard_sha256": "f6a2bed5157c43e17f0513fdcb1658fa7ea39a5db3744cfa845272ea174aeeed",
+  "scorecard_sha256": "b0af4488c1fcc2bcaf05735c2fb703bff81b50b594117c1cbf5ec36302742817",
   "status": "production",
   "status_counts": {
     "production": 10

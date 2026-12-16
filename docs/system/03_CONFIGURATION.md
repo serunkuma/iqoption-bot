@@ -68,7 +68,7 @@ Committed sets:
 
 - `trained_v4`: `mode: trained`, `reentry_chain: chainG`, `signal_cooldown_seconds: 60`, paper-scope `packages` for all five lanes (`data/models/{asset}/v4.json`) plus `risk_profiles` (`config/risk/{asset}/risk-v1.json`).
 - `trained_v4_live`: `mode: trained`, `reentry_chain: chainF`, `signal_cooldown_seconds: 60`, live-scope `packages` (`data/models/{asset}/v4-live.json`) plus the same pinned `risk_profiles`. A live account expects `promotion_scope: live` even under `--paper`; a demo account expects `paper`.
-- `manual`: `mode: manual`, pinned static `profiles: {"XAUUSD_op": "config/manual/XAUUSD_op/balanced.json"}`.
+- `manual`: `mode: manual`, static `profiles: {symbol: profile path}`; no manual signal set is currently pinned because the v2 gold search found no feasible profile after the no-below-break-even floor rule.
 
 Trained risk profiles (`config/risk/{asset}/risk-v1.json`) are pinned per asset in `signal_sets.<trained>.risk_profiles`; every event-driven trained lane requires one and fails closed at startup if missing/invalid. They carry the same `condition_risk` schema used by manual profiles: hierarchical `volatility.state` / `+auction_state.label` / `+walk_relation` conditions with `allow` / `cautious` / `wait`, condition drawdown/streak limits, and shadow recovery. Trained `cautious` policies use probability + expected-value floors (no manual score curve) and force fixed stake / no ladder or dynamic amplification. `tools manual fit-trained-risk` derives these profiles from discovery candidate outcomes (`data/analysis/manual/trained_risk/risk_profiles.{json,md}`); refine them with out-of-sample v5 package decisions at promotion time.
 
@@ -76,25 +76,21 @@ Manual configuration (`config/manual/`):
 
 | File | Contents |
 |---|---|
-| `scoring.json` | shared offline base defaults (detector, base weights/caps, unfitted curve); not a runtime selector |
-| `XAUUSD_op/conservative.json` | pinned candidate: low-risk tier; discovery-selected reserve/condition thresholds, pmin 0.49, gate 1, cooldown 45s, risk budget $12 / streak 6 |
-| `XAUUSD_op/balanced.json` | **currently pinned** candidate: balanced tier; pmin 0.49, gate 1, cooldown 45s, risk budget $20 / streak 6 |
-| `XAUUSD_op/aggressive.json` | candidate: higher-frequency tier; pmin 0.46, gate 0, cooldown 45s, risk budget $12 / streak 6 |
+| `search-policy.json` | Frozen v2 search/validation policy: discovery/holdout/live splits, active-hour definition, tier constraints, calibration/offset rules, search grid, ranking |
+| `scoring.json` | Legacy offline base defaults (detector, old weights/caps, unfitted curve); not consumed by v2 manual profiles |
+| `XAUUSD_op/{conservative,balanced,aggressive}.json` | Feasible v2 profile targets; **not written currently** because no discovery OOF candidate cleared the no-below-break-even floor |
 
-All three are legacy pre-v2 static gold manual profiles produced by `tools manual search-profiles --asset XAUUSD_op`: they retain old weights/caps/curve/floors/cooldown and old four-band tables, which the v2 hard cut ignores. `signal_sets.manual.profiles.XAUUSD_op` still pins `balanced.json`; recreate it on the v2 scorecard/table before manual use. Changing profile is a startup configuration edit, never mid-run switching.
+All pre-v2 gold profile files were deleted. The replacement v2 search (`tools manual search-profiles`) fits a profile-local `calibration` block on discovery day-blocked OOF (Beta-Binomial/PAVA score table plus optional per-family integer offsets), then searches condition actions, risk budgets, gates, cooldowns, and canonical 8-band thresholds under hard tier constraints. It never sets profile thresholds below break-even and reports infeasibility rather than relaxing the rule. `data/analysis/manual/XAUUSD_op/profile_search.{json,md}` records the current honest infeasible result; holdout and live validation run once via `tools manual validate-profiles`.
 
-Manual profiles are **full static trading configurations**, not overlays: each profile owns `weights`, `evidence_caps` (including the three 180s walk terms), the fitted score→probability `calibration` curve, `allowed_families`, `probability_bands` and `band_derivation`, score/probability floors, context gate, cooldown, and a static `condition_risk` envelope. There is **no registry, router, auto-route, hysteresis, or mid-run profile switching**; the pinned profile is loaded once and never swapped. Condition risk may change *runtime risk state* (`allow` / `cautious` / `wait`, drawdown/streak breach, shadow recovery) but never the profile, calibration, or wiring.
+A v2 manual profile owns only the v2 fields: `calibration` (asset-specific `probabilities_by_total` + `family_offsets`), canonical `probability_bands` + `band_derivation`, context gate, `signal_cooldown_seconds`, all ten `allowed_families`, `condition_risk`, and `fit_metadata`. There is **no registry, router, auto-route, hysteresis, or mid-run profile switching**; any pinned profile is loaded once and never swapped. Condition risk may change *runtime risk state* (`allow` / `cautious` / `wait`, drawdown/streak breach, shadow recovery) but never the profile, calibration, or wiring.
 
-`condition_risk` keys are causal hierarchical conditions: `volatility.state`, then `+auction_state.label`, then `+walk_relation` (aligned/against/ranged). `wait` blocks new entries and records hypothetical 60s shadow outcomes; `cautious` raises score/probability floors, forces fixed-only stake (no ladder/dynamic amplification), and extends cooldown; `allow` trades normally. Realized condition drawdown/losing-streak breaches move a condition to wait; recovery requires a shadow posterior confidence threshold. The profiles were fitted and searched on `XAUUSD_op` discovery rows only and evaluated on the untouched holdout (Dec 11) and live validation (Dec 14–15); selection used discovery outcomes only, and promotion is manual by the owner. Because these experimental profiles deliberately target ≥12 trades/hour, their profile admission floor is below the canonical payout break-even; this is recorded in `band_derivation` and is not evidence of edge. Search report: `data/analysis/manual/XAUUSD_op/profile_search.{json,md}`.
-
-Holdout snapshot at creation: conservative 24.9 trades/hour, 54.4% win, EV +0.0127, max DD -$21.88, streak 6; balanced 26.6/h, 53.7% win, EV -0.0007, max DD -$30.58, streak 9; aggressive 32.4/h, 49.9% win, EV -0.0726, max DD -$71.92, streak 9. Live validation is small: conservative 39 trades (46.2% win, EV -0.1415), balanced 44 (45.5%, -0.1545), aggressive 59 (52.5%, -0.0227). No profile is proposed for automatic live promotion.
+`condition_risk` keys are causal hierarchical conditions: `volatility.state`, then `+auction_state.label`, then `+walk_relation` (aligned/against/ranged). `wait` blocks new entries and records hypothetical 60s shadow outcomes; `cautious` raises probability/EV floors, forces fixed-only stake (no ladder/dynamic amplification), and extends cooldown; `allow` trades normally. Realized condition drawdown/losing-streak breaches move a condition to wait; recovery requires a shadow posterior confidence threshold. The v2 search selects profiles on discovery OOF only with tier limits: conservative 10-15 trades/h, DD $12/streak 5; balanced 12-18/h, DD $22/streak 7; aggressive 12-24/h, DD $35/streak 9; minimum 300 OOF decided trades; holdout minimum 220/260/300; live report-only warning below 30 decided trades. Promotion is manual.
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools manual search-profiles --asset XAUUSD_op
-.\.venv\Scripts\python.exe -m tools manual offline-backtest --asset XAUUSD_op
+.\.venv\Scripts\python.exe -m tools manual validate-profiles --asset XAUUSD_op
 ```
 
----
 
 ## `accounts`
 
@@ -157,7 +153,7 @@ Ports are declared per account (`accounts.<name>.bridge_port`). One process bind
 | `scorecard_path` | Optional v2 scorecard override pinned by hash |
 | `allow_statuses` | Default `["production"]`; allowed statuses `production`/`watch`/`excluded` |
 
-The active frozen v2 bundle lives at `config/playbooks/v2/`: `playbook.json` (ten production families with integer `score_offset`), `scorecard.json` (six deterministic point axes, 15 max, shared day-blocked-OOF `probabilities_by_total` lookup table), `bands.json` (canonical 8-band schema and derivation metadata), and `manifest.json` (hashes include `bands.json`). `config/playbooks/matcher-policy.json` carries the global 8-band fallback; manual profiles and future trained risk profiles own per-profile thresholds. Legacy v1 files remain only as historical artifacts and are rejected by the runtime.
+The active frozen v2 bundle lives at `config/playbooks/v2/`: `playbook.json` (ten production family rules; no shared `score_offset` or evidence), `scorecard.json` (six deterministic point axes, 15 max; no probability table), `bands.json` (canonical 8-band schema and neutral break-even fallback derivation), and `manifest.json` (hashes include `bands.json`; neutral provenance). `config/playbooks/matcher-policy.json` carries the neutral global 8-band fallback; pinned manual profiles own their own asset-specific calibration block (day-blocked OOF Beta-Binomial/PAVA table + family offsets) and per-profile thresholds never below break-even. Legacy v1 files remain only as historical artifacts and are rejected by the runtime.
 
 Canonical 8-band admission/cap vocabulary (thresholds shown are the global fallback; the gold v2 table max is below break-even so global fallback denies rubric candidates until profiles pin their own thresholds):
 
@@ -172,7 +168,7 @@ Canonical 8-band admission/cap vocabulary (thresholds shown are the global fallb
 | `edge_high_1` | `0.62` | allow | `1.75` |
 | `edge_high_2` | `0.65` | allow | `2.0` |
 
-Manual mode is hard-gated by its active 8-band table: `below_breakeven` or unknown probability denies; `edge_low_*` bands are fixed-stake only. Manual probability is the deterministic v2 scorecard calculation: component points -> axis points (0-15) -> playbook integer offset -> `probabilities_by_total` lookup; EV/edge are computed after probability and `risk_expectancy` is not a scorecard input. The journal records playbook/scorecard/bands hashes, axis points, total/effective score, probability, bands/cap, and condition state. Trained mode keeps its regression package probability as the primary gate; the v2 scorecard probability is journaled separately as the rubric baseline, and the active 8-band table caps dynamic stake. Shadow playbook mode is order-neutral; only `enforce` uses scorecard ranking and conflict gates.
+Manual mode is hard-gated by its active 8-band table: `below_breakeven` or unknown probability denies; `edge_low_*` bands are fixed-stake only; profile `edge_low_1` can never be below break-even. Manual probability comes from the pinned profile's `calibration` block: component points -> axis points (0-15) -> profile family offset -> profile `probabilities_by_total` lookup; EV/edge are computed after probability and `risk_expectancy` is not a scorecard input. The journal records playbook/scorecard/bands hashes, profile calibration id/hash, axis points, total/effective score, probability, bands/cap, and condition state. Trained mode keeps its regression package probability as the primary gate; a rubric probability is journaled separately when a profile calibration is available, and the active 8-band table caps dynamic stake. Shadow playbook mode is order-neutral; only `enforce` uses scorecard ranking and conflict gates.
 
 ---
 

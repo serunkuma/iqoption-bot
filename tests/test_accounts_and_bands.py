@@ -139,6 +139,12 @@ class AccountResolutionTest(unittest.TestCase):
         raw["accounts"]["demo"]["max_open_trades"] = 1
         raw["lanes"] = [lane for lane in raw["lanes"] if lane["symbol"] == "XAUUSD_op"]
         raw["accounts"].pop("live1")
+        fixture = str((ROOT / "tests" / "fixtures" / "v2_manual_profile.json").resolve())
+        raw["signal_sets"]["manual"] = {
+            "engine": "event_driven",
+            "mode": "manual",
+            "profiles": {"XAUUSD_op": fixture},
+        }
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
             path.write_text(json.dumps(raw), encoding="utf-8")
@@ -146,18 +152,19 @@ class AccountResolutionTest(unittest.TestCase):
         self.assertEqual("manual", settings.signal_set_name)
         self.assertEqual("manual", settings.signal.mode)
         self.assertEqual(
-            "config/manual/XAUUSD_op/balanced.json",
+            fixture,
             raw["signal_sets"]["manual"]["profiles"]["XAUUSD_op"],
         )
         self.assertEqual(
-            (ROOT / "config" / "manual" / "XAUUSD_op" / "balanced.json").resolve(),
+            Path(fixture).resolve(),
             settings.signal.calibration_path.resolve(),
         )
         settings.validate_for_mode()
         lane = build_lane(settings.with_lane("XAUUSD_op"))
         self.assertEqual("manual", lane.calibration.mode)
         self.assertEqual("balanced", lane.calibration.profile_id)
-        self.assertIn("continuation", lane.calibration.weights[2])
+        self.assertTrue(lane.calibration.profile_calibration)
+        self.assertEqual(16, len(lane.calibration.profile_calibration["probabilities_by_total"]))
         self.assertTrue(lane.calibration.condition_risk.get("conditions"))
         self.assertAlmostEqual(0.005, lane.calibration.min_tick_size("XAUUSD_op"))
         self.assertAlmostEqual(0.1, lane.calibration.pip_size("XAUUSD_op"))

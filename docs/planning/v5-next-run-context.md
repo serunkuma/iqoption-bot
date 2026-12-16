@@ -19,12 +19,15 @@ Status: Planning
   `trained_v4`, fixed $1, max 5 open); `live1` (bridge `8766`, pinned live
   balance, `trained_v4_live`, fixed $1, max 5 open, no martingale).
 - **Lanes:** `US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op`, `DXY`.
-- **Manual set:** `signal_sets.manual.profiles.<symbol> -> path`; gold has
-  searched candidates `config/manual/XAUUSD_op/{conservative,balanced,aggressive}.json`
-  and currently pins `balanced.json`, a static full profile with profile
-  probability bands and a `condition_risk` allow/cautious/wait envelope. No
-  router, auto-route, hysteresis, or mid-run profile switching. Select with
-  `accounts.<name>.signal_set = "manual"`.
+- **Manual set:** `signal_sets.manual.profiles.<symbol> -> path` when a
+  feasible static v2 profile exists. The pre-v2 gold profiles were deleted and
+  the v2 search found no feasible profile under the no-below-break-even floor,
+  so no manual profile is currently pinned; feasible profiles would carry
+  profile-local calibration, canonical 8-band thresholds, and a
+  `condition_risk` allow/cautious/wait envelope. No router, auto-route,
+  hysteresis, or mid-run profile switching. Search/validation tools:
+  `tools manual search-profiles --asset XAUUSD_op` then
+  `tools manual validate-profiles --asset XAUUSD_op`.
 - **Trained risk profiles:** `signal_sets.trained_v4`/`trained_v4_live`
   pin `risk_profiles.<symbol> -> config/risk/{asset}/risk-v1.json` (required
   for every lane). These carry the same `condition_risk` schema as manual
@@ -35,10 +38,11 @@ Status: Planning
   `below_breakeven`/unknown deny; `edge_low_1/2/3` fixed stake only;
   `edge_moderate_1`/`edge_moderate_2` caps 1.25/1.5; `edge_high_1`/`edge_high_2`
   caps 1.75/2.0. Requires `playbook.enabled` with `shadow` or `enforce`.
-- **Playbook bundle:** active hard-cut frozen `config/playbooks/v2/`
-  (playbook, deterministic 15-point scorecard + day-blocked-OOF probability
-  table, canonical 8-band table); `verify --version v2` must pass. Legacy v1
-  files are historical only and rejected by runtime. Matcher policy is
+- **Playbook bundle:** active hard-cut neutral `config/playbooks/v2/`
+  (ten-family playbook, deterministic 15-point scorecard, canonical 8-band
+  fallback; no shared probability table/offsets/evidence); `verify --version
+  v2` must pass. Asset calibration belongs to profiles. Legacy v1 files are
+  historical only and rejected by runtime. Matcher policy is
   separate; tuning it never edits the frozen bundle/scorecard/bands.
 - **Decisions/labels:** candidate ledger plus append-only decision journal
   under `data/decisions/{source}/{run_id}/` (probability band, reason codes,

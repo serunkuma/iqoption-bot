@@ -115,15 +115,15 @@ The active frozen **v2** hard-cut bundle lives at `config/playbooks/v2/`:
 
 | File | Contents |
 |---|---|
-| `playbook.json` | Ten production code-labelled playbook families (DNA, match rules, vetoes, required evidence) each with an integer `score_offset` |
-| `scorecard.json` | Six deterministic integer point axes (`location` 3, `context` 3, `trigger` 3, `structure` 2, `volatility_session` 2, `path_180s` 2; max 15) plus the shared `probabilities_by_total` lookup table |
-| `bands.json` | Canonical 8-band vocabulary/admission/caps and the global fallback derivation metadata |
-| `manifest.json` | Version, production timestamp, hashes for playbook/scorecard/bands, splits/provenance |
-| `examples/worked_example.json` | Worked manual calculation (components -> axis points -> offset -> table lookup -> band) |
+| `playbook.json` | Ten production code-labelled playbook families (DNA, match rules, vetoes, required evidence); neutral, no shared `score_offset` or evidence |
+| `scorecard.json` | Six deterministic integer point axes (`location` 3, `context` 3, `trigger` 3, `structure` 2, `volatility_session` 2, `path_180s` 2; max 15); neutral, no probability table |
+| `bands.json` | Canonical 8-band vocabulary/admission/caps and the neutral break-even-anchored global fallback derivation |
+| `manifest.json` | Version, production timestamp, hashes for playbook/scorecard/bands, neutral provenance |
+| `examples/worked_example.json` | Neutral worked calculation; a pinned profile supplies the asset calibration and family offsets |
 
-The shared calibration table is fit on gold discovery Dec 7-10 only, using day-blocked out-of-fold Beta-Binomial smoothing with isotonic (PAVA) monotonicity; scores 0-15 map to calibrated probabilities. Each playbook family adds an integer score offset (clamped 0-15) before lookup. EV and edge are computed after probability; `risk_expectancy` is removed from the scorecard, fixing the v1 circularity. Legacy `config/playbooks/v1/` files remain on disk as historical artifacts only; the runtime rejects non-v2 bundles (no backward compatibility).
+The shared bundle is asset-neutral and contains no probability calibration. Each pinned v2 manual profile owns an asset-specific `calibration` block: a discovery-fitted, day-blocked out-of-fold Beta-Binomial/PAVA score table plus optional per-family integer offsets (`-3..+3`, support 200 rows / 3 days / 0.001 Brier gain). `tools/manual/search.py` fits this on discovery only and searches profile controls; the profile's canonical 8-band thresholds are never below break-even. EV and edge are computed after probability; `risk_expectancy` is removed from the scorecard, fixing the v1 circularity. Legacy `config/playbooks/v1/` files remain on disk as historical artifacts only; the runtime rejects non-v2 bundles (no backward compatibility).
 
-Evaluation on existing gold splits (discovery Dec 7-10, holdout Dec 11, live Dec 14-15): matched production candidates showed holdout 50.24% win / EV -0.0655 and live validation 48.70% win / EV -0.0942. The gold v2 table range is 0.4804-0.5038, below the 0.537634 break-even, so the break-even-anchored global fallback denies rubric candidates; evidence demonstrates no edge and is reported honestly.
+Evaluation on existing gold splits (discovery Dec 7-10, holdout Dec 11, live Dec 14-15) is reported honestly: matched production candidates showed holdout 50.24% win / EV -0.0655 and live validation 48.70% win / EV -0.0942 in the original v2 audit. The current profile-local discovery OOF calibration max is ~0.506, below the 0.537634 break-even, so the v2 search reports all three tiers infeasible and no profile is pinned; evidence demonstrates no edge.
 
 ### Runtime matcher and matcher policy
 
@@ -208,15 +208,18 @@ workflow and gates.
 
 Manual mode remains a decision layer over shared event candidates, not a
 separate engine. It is selected per account by setting `signal_set` to
-`manual` (the manual profile pin for gold is currently the legacy
-`config/manual/XAUUSD_op/balanced.json`, to be recreated on the v2 scorecard).
-Manual probability is the deterministic v2 scorecard table lookup (integer
-component points -> axis points -> playbook offset -> `probabilities_by_total`),
-and is hard-gated by the active 8-band table: `below_breakeven` or unknown
-denies; `edge_low_1..3` are fixed-only; `edge_moderate_1`/`edge_moderate_2`/
-`edge_high_1`/`edge_high_2` allow dynamic caps 1.25/1.5/1.75/2.0. Manual
+`manual` when a feasible v2 profile is pinned; no manual signal set or gold
+profile is currently pinned because the v2 search found no profile at or above
+the no-below-break-even floor. Manual probability comes from the pinned
+profile's asset-specific `calibration` block (integer component points -> axis
+points -> profile family offset -> profile `probabilities_by_total`), and is
+hard-gated by the profile's canonical 8-band table: `below_breakeven` or
+unknown denies; `edge_low_1..3` are fixed-only; `edge_moderate_1`/
+`edge_moderate_2`/`edge_high_1`/`edge_high_2` allow dynamic caps
+1.25/1.5/1.75/2.0. Profile `edge_low_1` is never below break-even. Manual
 accounts need the v2 playbook matcher enabled (`shadow` or `enforce`); legacy
-four-band tables in old manual profile files are ignored by the v2 hard cut.
+four-band tables and pre-v2 manual profiles are not supported by the v2 hard
+cut.
 
 `runner.py <account> --signal-only` suppresses paper/demo/live order placement
 while keeping signal generation, playbook/risk evaluation, journals, and
@@ -245,12 +248,16 @@ inference fails closed when a pinned risk profile is present. No risk/profile
 switching exists mid-run.
 
 Manual profiles are pinned static configurations in `config/manual/`:
-`scoring.json` shared offline base defaults and
-`XAUUSD_op/{conservative,balanced,aggressive}.json`, three full all-family
-profiles (weights/caps/curve, probability bands, score floors, gate, cooldown,
-static `condition_risk`). `balanced.json` is currently pinned; switching tier is
-a startup edit of `signal_sets.manual.profiles.XAUUSD_op`, never a mid-run
-switch. Manual admission/sizing use the pinned profile's bands and condition
+`search-policy.json` is the frozen v2 search/validation policy; `scoring.json`
+remains only legacy offline defaults (not consumed by v2 profiles). No gold
+profile is currently pinned: the pre-v2 files were deleted and the v2 search
+reported all tiers infeasible under the no-below-break-even floor. Feasible
+profiles would live at `XAUUSD_op/{conservative,balanced,aggressive}.json` with
+only v2 fields (`calibration`, canonical `probability_bands`/derivation,
+condition gate, cooldown, all ten `allowed_families`, `condition_risk`,
+`fit_metadata`). Switching tier is a startup edit of
+`signal_sets.manual.profiles.XAUUSD_op`, never a mid-run switch. Manual
+admission/sizing use the pinned profile's calibration, bands, and condition
 policy.
 
 `filters` and `directional` models remain path-feature contracts

@@ -64,7 +64,6 @@ def _temp_bundle(root: Path, *, status: str = "production") -> Path:
                 "status": status,
                 "confidence": "medium" if status == "production" else "low",
                 "priority": 10,
-                "score_offset": 0,
                 "dna": {
                     "event_ids": [4],
                     "readings": ["rotation"],
@@ -79,10 +78,6 @@ def _temp_bundle(root: Path, *, status: str = "production") -> Path:
             }
         ],
     }
-    probabilities = {
-        str(score): round(0.45 + score * 0.014, 6) for score in range(16)
-    }
-    probabilities["15"] = 0.66
     scorecard = {
         "schema_version": "2.0.0",
         "scorecard_id": "test-scorecard",
@@ -111,19 +106,6 @@ def _temp_bundle(root: Path, *, status: str = "production") -> Path:
                 ],
             }
         ],
-        "calibration": {
-            "type": "score_probability_table",
-            "calibration_id": "test-calibration",
-            "payout_rate": 0.86,
-            "breakeven": 0.537634,
-            "score_min": 0,
-            "score_max": 15,
-            "probabilities_by_total": probabilities,
-            "derivation": {
-                "source_split": "discovery",
-                "day_blocked_oof": {"n": 100},
-            },
-        },
     }
     bands = [
         {"id": "below_breakeven", "min_probability": 0.0, "cap": 1.0, "admission": "deny"},
@@ -162,6 +144,28 @@ def _temp_bundle(root: Path, *, status: str = "production") -> Path:
         },
     )
     return bundle_dir
+
+
+def _test_profile_calibration(family_offset: int = 0):
+    probabilities = {
+        str(score): round(0.45 + score * 0.014, 6) for score in range(16)
+    }
+    probabilities["15"] = 0.66
+    return {
+        "method": "score_beta_binomial_pava_plus_family_offsets",
+        "fitted_on_split": "discovery",
+        "fitted_on_asset": "TEST",
+        "prior_strength": 20.0,
+        "prior_mean": 0.5,
+        "probabilities_by_total": probabilities,
+        "family_offsets": {"pb-test": int(family_offset)},
+        "support": {},
+        "day_blocked_oof": {"n": 100, "brier": 0.25},
+        "derivation": {"source_split": "discovery"},
+        "calibration_id": "test-profile-calibration",
+        "payout_rate": 0.86,
+        "breakeven": 0.537634,
+    }
 
 
 def _flat_row(**overrides):
@@ -257,7 +261,7 @@ class MatcherBundleTest(unittest.TestCase):
             frozen_hash = _hash(bundle_dir / "scorecard.json")
             override = root / "scorecard-tuned.json"
             payload = json.loads((bundle_dir / "scorecard.json").read_text(encoding="utf-8"))
-            payload["calibration"]["note"] = "tuned-override"
+            payload["note"] = "tuned-override"
             _write_json(override, payload)
             loaded = load_bundle("t1", repo_root=root, scorecard_path=override)
             self.assertTrue(loaded.scorecard_override)
@@ -268,7 +272,11 @@ class MatcherBundleTest(unittest.TestCase):
 class MatcherDecisionTest(unittest.TestCase):
     def test_maps_dna_and_exposes_setup_trigger_invalidation_and_sizing(self) -> None:
         row = _flat_row()
-        matcher = PlaybookMatcher(load_bundle("v2"), load_matcher_policy())
+        matcher = PlaybookMatcher(
+            load_bundle("v2"),
+            load_matcher_policy(),
+            profile_calibration=_test_profile_calibration(),
+        )
         decision = matcher.evaluate_row(row, payout=0.86)
         self.assertEqual("pb-e4-rotation-liquidity-sweep-reversal", decision["playbook_id"])
         self.assertEqual("rotation", decision["candidate"]["reading"])
@@ -278,7 +286,7 @@ class MatcherDecisionTest(unittest.TestCase):
         self.assertIn("risk_expectancy", decision)
         self.assertIn("sizing", decision)
         self.assertIn("axes", decision["scorecard"])
-        self.assertEqual("scorecard_v2_table", decision["probability_source"])
+        self.assertEqual("profile_calibration_table", decision["probability_source"])
         self.assertIn("effective_score", decision["scorecard"])
         self.assertIn("band_score_cutoffs", decision["scorecard"])
         self.assertTrue(decision["setup"]["reading_appropriate"])
@@ -320,6 +328,7 @@ class MatcherDecisionTest(unittest.TestCase):
             matcher = PlaybookMatcher(
                 load_bundle("t1", repo_root=root),
                 load_matcher_policy(policy_path),
+                profile_calibration=_test_profile_calibration(),
             )
             flagged = matcher.evaluate_row(
                 _flat_row(),
@@ -334,6 +343,7 @@ class MatcherDecisionTest(unittest.TestCase):
             vetoing = PlaybookMatcher(
                 load_bundle("t1", repo_root=root),
                 load_matcher_policy(policy_path),
+                profile_calibration=_test_profile_calibration(),
             )
             vetoed = vetoing.evaluate_row(
                 _flat_row(),
@@ -360,6 +370,7 @@ class MatcherDecisionTest(unittest.TestCase):
                 load_bundle("t1", repo_root=root),
                 load_matcher_policy(policy_path),
                 mode="enforce",
+                profile_calibration=_test_profile_calibration(),
             )
             decision = matcher.evaluate_row(_flat_row(), payout=0.86)
             self.assertTrue(decision["eligible"])
@@ -394,6 +405,7 @@ class MatcherDecisionTest(unittest.TestCase):
                 load_bundle("t1", repo_root=root),
                 load_matcher_policy(policy_path),
                 allow_statuses=("validated",),
+                profile_calibration=_test_profile_calibration(),
             )
             decision = matcher.evaluate_row(_flat_row())
             self.assertEqual("watch_shadow", decision["decision"])

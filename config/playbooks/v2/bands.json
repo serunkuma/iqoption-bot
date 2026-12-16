@@ -61,7 +61,7 @@
     "edge_high_2"
   ],
   "derivation": {
-    "basis": "breakeven_anchored_global_ladder_with_v2_table_quantile_audit",
+    "basis": "breakeven_anchored_neutral_global_fallback",
     "breakeven": 0.537634,
     "canonical_admissions": {
       "below_breakeven": "deny",
@@ -83,84 +83,18 @@
       "edge_moderate_1": 1.25,
       "edge_moderate_2": 1.5
     },
-    "floor_resolution": "gold v2 calibration table max is below break-even; action floors use the canonical break-even-anchored healthy ladder above the table",
+    "note": "Neutral conservative fallback. Manual profiles pin their own asset-specific calibration and canonical 8-band table; profile action floors must stay at or above break-even.",
     "payout_rate": 0.86,
-    "quantile_audit": [
-      {
-        "band": "edge_low_1",
-        "floor": 0.537634,
-        "quantile": 0.2,
-        "raw_table_probability": 0.487474
-      },
-      {
-        "band": "edge_low_2",
-        "floor": 0.555,
-        "quantile": 0.35,
-        "raw_table_probability": 0.487531
-      },
-      {
-        "band": "edge_low_3",
-        "floor": 0.57,
-        "quantile": 0.5,
-        "raw_table_probability": 0.489736
-      },
-      {
-        "band": "edge_moderate_1",
-        "floor": 0.585,
-        "quantile": 0.65,
-        "raw_table_probability": 0.494811
-      },
-      {
-        "band": "edge_moderate_2",
-        "floor": 0.6,
-        "quantile": 0.78,
-        "raw_table_probability": 0.494811
-      },
-      {
-        "band": "edge_high_1",
-        "floor": 0.62,
-        "quantile": 0.88,
-        "raw_table_probability": 0.494818
-      },
-      {
-        "band": "edge_high_2",
-        "floor": 0.65,
-        "quantile": 0.95,
-        "raw_table_probability": 0.494818
-      }
-    ],
-    "quantiles": [
-      0.2,
-      0.35,
-      0.5,
-      0.65,
-      0.78,
-      0.88,
-      0.95
-    ],
-    "source_provenance": "synthetic_5s",
-    "source_split": "discovery",
-    "table_max_probability": 0.503824,
-    "table_min_probability": 0.480398,
-    "table_probabilities_by_total": {
-      "0": 0.480398,
-      "1": 0.480398,
-      "10": 0.494818,
-      "11": 0.494818,
-      "12": 0.503824,
-      "13": 0.503824,
-      "14": 0.503824,
-      "15": 0.503824,
-      "2": 0.485858,
-      "3": 0.487174,
-      "4": 0.487474,
-      "5": 0.487531,
-      "6": 0.489736,
-      "7": 0.491147,
-      "8": 0.494811,
-      "9": 0.494811
-    },
-    "table_reaches_breakeven": false
+    "thresholds": [
+      0.0,
+      0.537634,
+      0.555,
+      0.57,
+      0.585,
+      0.6,
+      0.62,
+      0.65
+    ]
   },
   "schema_version": "2.0.0",
   "version": "v2"

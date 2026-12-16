@@ -1,15 +1,19 @@
-"""v2 scorecard, shared probability table, 8-band schema, and frozen bundle tests."""
+"""Neutral v2 scorecard, profile calibration, canonical 8-band, and runtime tests."""
 
 from __future__ import annotations
 
 import copy
 import json
 import math
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from engines.risk.condition import load_risk_profile
+from engines.signal.event_driven.calibration import EventDrivenCalibration
+from engines.signal.event_driven.context_card import ManualContextGate
 from engines.signal.event_driven.playbook_matcher import (
     PlaybookMatcher,
     load_bundle,
@@ -21,21 +25,37 @@ from engines.signal.event_driven.scorecard_v2 import (
     calibration_probability_v2,
     score_axes_v2,
     score_candidate_v2,
+    validate_profile_band_table,
+    validate_profile_calibration,
     validate_v2_band_table,
 )
-from tests.test_playbook_matcher import _flat_row
-
-from types import SimpleNamespace
-import shutil
-
-from engines.signal.event_driven.calibration import EventDrivenCalibration
-from engines.signal.event_driven.context_card import ManualContextGate
 from engines.signal.event_driven.trigger import TriggerEngine
 from tests.paper_helpers import write_settings
 from tests.test_event_package import snapshot_and_event
+from tests.test_playbook_matcher import _flat_row
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "config" / "playbooks" / "v2"
+
+
+def _profile_calibration(probability: float = 0.66):
+    return {
+        "method": "score_beta_binomial_pava_plus_family_offsets",
+        "fitted_on_split": "discovery",
+        "fitted_on_asset": "XAUUSD_op",
+        "prior_strength": 20.0,
+        "prior_mean": 0.5,
+        "probabilities_by_total": {
+            str(score): round(float(probability), 6) for score in range(16)
+        },
+        "family_offsets": {"pb-e4-rotation-liquidity-sweep-reversal": 1},
+        "support": {},
+        "day_blocked_oof": {"n": 100, "brier": 0.25},
+        "derivation": {"source_split": "discovery"},
+        "calibration_id": "test-calibration",
+        "payout_rate": 0.86,
+        "breakeven": 0.537634,
+    }
 
 
 class ScorecardV2BundleTest(unittest.TestCase):
@@ -43,7 +63,7 @@ class ScorecardV2BundleTest(unittest.TestCase):
         self.bundle = load_bundle("v2")
         self.policy = load_matcher_policy()
 
-    def test_frozen_bundle_has_six_axes_lookup_table_and_eight_bands(self) -> None:
+    def test_frozen_bundle_is_neutral_and_has_eight_bands(self) -> None:
         scorecard = self.bundle.scorecard
         self.assertEqual("2.0.0", scorecard["schema_version"])
         self.assertEqual("v2", scorecard["scorecard_version"])
@@ -61,24 +81,24 @@ class ScorecardV2BundleTest(unittest.TestCase):
             axis_ids,
         )
         self.assertNotIn("risk_expectancy", axis_ids)
+        self.assertNotIn("calibration", scorecard)
+        self.assertNotIn("probabilities_by_total", json.dumps(scorecard))
         for axis in scorecard["axes"]:
             for component in axis["components"]:
                 self.assertIn("when", component)
                 self.assertNotIn("model", component)
-        calibration = scorecard["calibration"]
-        self.assertEqual("score_probability_table", calibration["type"])
-        table = calibration["probabilities_by_total"]
-        self.assertEqual({str(i) for i in range(16)}, set(table))
-        values = [float(table[str(i)]) for i in range(16)]
-        self.assertEqual(sorted(values), values)
-        self.assertIn(
-            "beta_binomial_pava_monotone_day_blocked_oof",
-            calibration["smoothing"]["method"],
+
+        playbook_text = json.dumps(self.bundle.playbook)
+        self.assertNotIn("score_offset", playbook_text)
+        self.assertNotIn("score_offset_derivation", playbook_text)
+        for playbook in self.bundle.playbook["playbooks"]:
+            self.assertNotIn("evidence", playbook)
+            self.assertNotIn("score_offset", playbook)
+        self.assertEqual(
+            "neutral_shared_bundle",
+            self.bundle.manifest["calibration_source"],
         )
-        oof = calibration["derivation"]["day_blocked_oof"]
-        self.assertGreater(oof["n"], 1000)
-        self.assertIsNotNone(oof["brier"])
-        self.assertIn("table_fit", calibration["derivation"])
+        self.assertTrue(self.bundle.manifest["neutral"])
 
         bands = self.bundle.bands["bands"]
         self.assertEqual(list(CANONICAL_BAND_IDS), [b["id"] for b in bands])
@@ -86,7 +106,7 @@ class ScorecardV2BundleTest(unittest.TestCase):
             [0.0, 0.537634, 0.555, 0.57, 0.585, 0.60, 0.62, 0.65],
             [b["min_probability"] for b in bands],
         )
-        self.assertIn("table_max_probability", self.bundle.bands["derivation"])
+        self.assertNotIn("quantile_audit", self.bundle.bands["derivation"])
         self.assertEqual("production", self.bundle.playbook["status"])
         self.assertEqual("2.0.0", self.policy.payload["schema_version"])
         self.assertEqual(8, len(self.policy.payload["probability_bands"]))
@@ -94,37 +114,31 @@ class ScorecardV2BundleTest(unittest.TestCase):
             "risk_expectancy", self.policy.payload["sizing_axis_weights"]
         )
 
-    def test_worked_example_reproduces_by_hand(self) -> None:
-        example = json.loads(
-            (BUNDLE / "examples" / "worked_example.json").read_text(encoding="utf-8")
-        )
+    def test_profile_calibration_reproduces_score_to_probability_by_hand(self) -> None:
+        row = _flat_row()
         playbook = next(
             pb
             for pb in self.bundle.playbook["playbooks"]
-            if pb["id"] == example["playbook_id"]
+            if pb["id"] == "pb-e4-rotation-liquidity-sweep-reversal"
         )
-        row = example["input_fields"]
+        calibration = _profile_calibration(0.64)
         axes = score_axes_v2(row, self.bundle.scorecard)
-        self.assertEqual(example["axis_total"], axes["total_score"])
-        self.assertEqual(example["score_offset"], int(playbook["score_offset"]))
-        effective = axes["total_score"] + int(playbook["score_offset"])
-        self.assertEqual(example["effective_score"], effective)
-        probability = calibration_probability_v2(effective, self.bundle.scorecard)
-        self.assertAlmostEqual(example["probability"], probability, places=6)
-        scored = score_candidate_v2(row, playbook, self.bundle.scorecard)
-        self.assertAlmostEqual(probability, scored["probability"], places=6)
-        self.assertAlmostEqual(
-            probability * (1.0 + 0.86) - 1.0, scored["expected_value"], places=6
+        total = int(axes["total_score"])
+        offset = int(calibration["family_offsets"][playbook["id"]])
+        effective = max(0, min(15, total + offset))
+        probability = calibration_probability_v2(
+            effective, self.bundle.scorecard, calibration
         )
-        self.assertAlmostEqual(
-            probability - 1.0 / (1.0 + 0.86), scored["edge"], places=6
+        self.assertAlmostEqual(0.64, probability, places=6)
+        scored = score_candidate_v2(
+            row, playbook, self.bundle.scorecard, calibration
         )
-        matched_band = next(
-            band
-            for band in reversed(self.bundle.bands["bands"])
-            if probability >= float(band["min_probability"])
-        )
-        self.assertEqual(example["band"]["id"], matched_band["id"])
+        self.assertEqual(offset, scored["score_offset"])
+        self.assertEqual(effective, scored["effective_score"])
+        self.assertAlmostEqual(0.64, scored["probability"], places=6)
+        self.assertEqual("profile_calibration_table", scored["probability_source"])
+        self.assertAlmostEqual(0.64 * 1.86 - 1.0, scored["expected_value"], places=6)
+        self.assertAlmostEqual(0.64 - 1.0 / 1.86, scored["edge"], places=6)
 
     def test_missing_fields_do_not_match_components(self) -> None:
         row = {
@@ -163,9 +177,37 @@ class ScorecardV2BundleTest(unittest.TestCase):
         nonzero_first[0]["min_probability"] = 0.01
         with self.assertRaises(ValueError):
             validate_v2_band_table(nonzero_first)
+        below = copy.deepcopy(valid)
+        below[1]["min_probability"] = 0.50
+        with self.assertRaises(ValueError):
+            validate_profile_band_table(below)
+
+    def test_profile_calibration_validation(self) -> None:
+        valid = validate_profile_calibration(_profile_calibration())
+        self.assertEqual(16, len(valid["probabilities_by_total"]))
+        broken = _profile_calibration()
+        del broken["probabilities_by_total"]["15"]
+        with self.assertRaises(ValueError):
+            validate_profile_calibration(broken)
+        nonmono = _profile_calibration()
+        nonmono["probabilities_by_total"] = {
+            str(score): round(1.0 - score * 0.01, 6) for score in range(16)
+        }
+        with self.assertRaises(ValueError):
+            validate_profile_calibration(nonmono)
+        bad_offset = _profile_calibration()
+        bad_offset["family_offsets"] = {"pb-x": 4}
+        with self.assertRaises(ValueError):
+            validate_profile_calibration(bad_offset)
 
     def test_matcher_decision_exposes_full_reproduction_trail(self) -> None:
-        matcher = PlaybookMatcher(self.bundle, self.policy, mode="shadow")
+        calibration = _profile_calibration(0.66)
+        matcher = PlaybookMatcher(
+            self.bundle,
+            self.policy,
+            mode="shadow",
+            profile_calibration=calibration,
+        )
         decision = matcher.evaluate_row(_flat_row(), payout=0.86)
         self.assertEqual("2.0.0", decision["schema_version"])
         policy = decision["policy"]
@@ -176,9 +218,14 @@ class ScorecardV2BundleTest(unittest.TestCase):
         self.assertEqual(6, len(decision["scorecard"]["axes"]))
         self.assertIn("components", decision["scorecard"]["axes"]["location"])
         self.assertIn("effective_score", decision["scorecard"])
-        self.assertIn("probability", decision["scorecard"])
+        self.assertAlmostEqual(0.66, decision["scorecard"]["probability"], places=6)
+        self.assertEqual(
+            "profile_calibration_table",
+            decision["scorecard"]["probability_source"],
+        )
+        self.assertEqual("profile_calibration_table", decision["probability_source"])
+        self.assertEqual("test-calibration", policy["profile_calibration_id"])
         self.assertIn("band_score_cutoffs", decision["scorecard"])
-        self.assertEqual("scorecard_v2_table", decision["probability_source"])
         self.assertEqual(
             decision["probability_estimate"], decision["rubric_probability"]
         )
@@ -192,10 +239,23 @@ class ScorecardV2BundleTest(unittest.TestCase):
         self.assertEqual("iq-probability-bands", policy["bands_id"])
         self.assertTrue(policy["bands_sha256"])
 
+    def test_neutral_matcher_without_profile_denies_unknown_probability(self) -> None:
+        matcher = PlaybookMatcher(self.bundle, self.policy, mode="shadow")
+        decision = matcher.evaluate_row(_flat_row(), payout=0.86)
+        self.assertEqual("unavailable", decision["probability_source"])
+        self.assertIsNone(decision["probability_estimate"])
+        self.assertEqual("unknown", decision["sizing"]["band_id"])
+        self.assertEqual("deny", decision["sizing"]["admission"])
+
     def test_trained_override_keeps_model_probability_and_scores_rubric_separately(
         self,
     ) -> None:
-        matcher = PlaybookMatcher(self.bundle, self.policy, mode="shadow")
+        matcher = PlaybookMatcher(
+            self.bundle,
+            self.policy,
+            mode="shadow",
+            profile_calibration=_profile_calibration(0.52),
+        )
         decision = matcher.evaluate_row(
             _flat_row(),
             probability_override=0.69,
@@ -203,12 +263,11 @@ class ScorecardV2BundleTest(unittest.TestCase):
         )
         self.assertEqual("trained_model", decision["probability_source"])
         self.assertAlmostEqual(0.69, decision["probability_estimate"], places=6)
-        self.assertNotAlmostEqual(
-            decision["probability_estimate"],
-            decision["rubric_probability"],
-            places=6,
+        self.assertAlmostEqual(0.52, decision["rubric_probability"], places=6)
+        self.assertEqual(
+            "profile_calibration_table",
+            decision["scorecard"]["probability_source"],
         )
-        self.assertEqual("scorecard_v2_table", decision["scorecard"]["probability_source"])
         self.assertEqual("edge_high_2", decision["sizing"]["band_id"])
         self.assertEqual(2.0, decision["sizing"]["band_cap"])
 
@@ -224,7 +283,7 @@ class ScorecardV2BundleTest(unittest.TestCase):
                 }
             },
         }
-        playbook = {"score_offset": 1}
+        playbook = {"id": "pb", "score_offset": 1}
         bands = [
             {"id": "below_breakeven", "min_probability": 0.0},
             {"id": "edge_low_1", "min_probability": 0.50},
@@ -286,7 +345,7 @@ class TrainedRiskProfileBandsTest(unittest.TestCase):
 
 
 class ManualV2RuntimeTest(unittest.TestCase):
-    def test_manual_mode_uses_scorecard_probability_and_journals_full_trail(self) -> None:
+    def test_manual_mode_uses_profile_calibration_and_journals_full_trail(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             shutil.copytree(BUNDLE, root / "config" / "playbooks" / "v2")
@@ -305,18 +364,27 @@ class ManualV2RuntimeTest(unittest.TestCase):
                 },
             )
             bands = copy.deepcopy(load_matcher_policy().payload["probability_bands"])
-            bands[1]["min_probability"] = 0.48
             calibration = EventDrivenCalibration.load(
                 str(ROOT / "config" / "manual" / "scoring.json")
-            ).with_overrides({"probability_bands": bands})
-            calibration = copy.copy(calibration)
-            object.__setattr__(
-                calibration, "context_card_gate", ManualContextGate(enabled=False)
+            ).with_overrides(
+                {
+                    "calibration": _profile_calibration(0.70),
+                    "probability_bands": bands,
+                    "allowed_families": [],
+                    "context_card": {"gate": {"enabled": False}},
+                }
             )
             trigger = TriggerEngine(settings=settings, calibration=calibration)
             self.assertEqual("v2", trigger.playbook_matcher.bundle.version)
             self.assertEqual(8, len(trigger._probability_bands))
-            self.assertAlmostEqual(0.48, trigger._probability_bands[1]["min_probability"])
+            self.assertAlmostEqual(
+                bands[1]["min_probability"],
+                trigger._probability_bands[1]["min_probability"],
+            )
+            self.assertEqual(
+                calibration.profile_calibration.get("calibration_id"),
+                trigger.playbook_matcher.profile_calibration.get("calibration_id"),
+            )
             snapshot, event = snapshot_and_event()
             decisions = []
             state = SimpleNamespace(
@@ -348,7 +416,7 @@ class ManualV2RuntimeTest(unittest.TestCase):
             self.assertEqual(6, len(pb["scorecard"]["axes"]))
             self.assertIn("effective_score", pb["scorecard"])
             self.assertIn("components", pb["scorecard"]["axes"]["location"])
-            self.assertEqual("scorecard_v2_table", pb["probability_source"])
+            self.assertEqual("profile_calibration_table", pb["probability_source"])
             self.assertIn("expected_value", pb["risk_expectancy"])
             self.assertAlmostEqual(
                 signal.probability, pb["probability_estimate"], places=6

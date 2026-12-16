@@ -129,10 +129,9 @@ class ManualToolTest(unittest.TestCase):
                     "profiles": {
                         "EURUSD_otc": str(
                             Path(__file__).resolve().parents[1]
-                            / "config"
-                            / "manual"
-                            / "XAUUSD_op"
-                            / "balanced.json"
+                            / "tests"
+                            / "fixtures"
+                            / "v2_manual_profile.json"
                         )
                     },
                 }

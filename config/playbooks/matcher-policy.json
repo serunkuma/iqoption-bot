@@ -1,7 +1,7 @@
 {
   "bands_ref": {
     "bands_id": "iq-probability-bands",
-    "bands_sha256": "9f8c85a5c07a9b0ecbdc6f73cc05d74a7a566ec405e57a9b2db72b0d14c7b52e",
+    "bands_sha256": "4f93838ff64f2a2b1fa4e69ddacd052d5c1f2dfd93da7fcfdfe9090eade34cd4",
     "bands_version": "v2"
   },
   "conviction_weights": {
@@ -10,7 +10,7 @@
     "score_margin": 0.3,
     "weighted_axis_score": 0.25
   },
-  "description": "Matcher-policy overlay for v2: derived discretionary features, extra vetoes, conviction weights and the canonical 8-band probability fallback. The frozen scorecard/playbook are never edited by this policy.",
+  "description": "Matcher-policy overlay for v2: derived discretionary features, extra vetoes, conviction weights, and the canonical 8-band break-even-anchored global fallback. Asset calibration lives in pinned profiles, never in this policy or the shared bundle.",
   "discretionary": {
     "always_in_net_move_atr3": 0.75,
     "middle_of_range": {

@@ -239,6 +239,25 @@ def load_bundle(
         scorecard_sha = str(manifest.get("scorecard_sha256"))
     if str(scorecard.get("schema_version") or "") != "2.0.0":
         raise ValueError("scorecard.json must be schema 2.0.0")
+    shared_calibration = scorecard.get("calibration") or {}
+    if isinstance(shared_calibration, Mapping) and shared_calibration.get(
+        "probabilities_by_total"
+    ):
+        raise ValueError(
+            "v2 shared scorecard must be neutral: asset-fitted "
+            "calibration.probabilities_by_total belongs in the profile"
+        )
+    for entry in playbook.get("playbooks") or ():
+        if str(entry.get("score_offset") or 0) not in ("0", ""):
+            raise ValueError(
+                "v2 shared playbook must be neutral: asset-fitted score_offset "
+                "belongs in the profile calibration"
+            )
+        if "evidence" in entry or "score_offset_derivation" in entry:
+            raise ValueError(
+                "v2 shared playbook must be neutral: asset evidence belongs in "
+                "research/profile artifacts"
+            )
     return PlaybookBundle(
         version=version,
         playbook=playbook,
@@ -593,6 +612,8 @@ class PlaybookMatcher:
         allow_statuses: Sequence[str] = ("production",),
         default_payout: float = DEFAULT_PAYOUT,
         mode: str = "shadow",
+        profile_calibration: Optional[Mapping[str, Any]] = None,
+        probability_bands: Optional[Sequence[Mapping[str, Any]]] = None,
     ) -> None:
         self.bundle = bundle
         self.policy = policy
@@ -605,9 +626,15 @@ class PlaybookMatcher:
         )
         self.global_vetoes = list(bundle.playbook.get("global_vetoes") or [])
         self.policy_vetoes = list(policy.payload.get("vetoes") or [])
-        self.bands = validate_v2_band_table(
-            policy.payload.get("probability_bands") or ()
+        self.profile_calibration: Dict[str, Any] = (
+            dict(profile_calibration) if isinstance(profile_calibration, Mapping) else {}
         )
+        if probability_bands:
+            self.bands = validate_v2_band_table(probability_bands)
+        else:
+            self.bands = validate_v2_band_table(
+                policy.payload.get("probability_bands") or ()
+            )
         self.policy_meta = {
             "policy_id": policy.policy_id,
             "policy_version": policy.policy_version,
@@ -626,10 +653,23 @@ class PlaybookMatcher:
             "bands_version": str(bundle.bands.get("version") or "v2"),
             "bands_sha256": bundle.bands_sha256,
             "bundle_id": str(bundle.playbook.get("playbook_id") or ""),
+            "profile_calibration_id": self.profile_calibration.get("calibration_id"),
+            "profile_calibration_sha256": self.profile_calibration.get(
+                "calibration_sha256"
+            ),
+            "profile_calibration_asset": self.profile_calibration.get(
+                "fitted_on_asset"
+            ),
         }
 
     @classmethod
-    def from_settings(cls, settings: Any) -> Optional["PlaybookMatcher"]:
+    def from_settings(
+        cls,
+        settings: Any,
+        *,
+        profile_calibration: Optional[Mapping[str, Any]] = None,
+        probability_bands: Optional[Sequence[Mapping[str, Any]]] = None,
+    ) -> Optional["PlaybookMatcher"]:
         playbook_settings = getattr(settings, "playbook", None)
         if playbook_settings is None or not getattr(playbook_settings, "enabled", False):
             return None
@@ -651,6 +691,8 @@ class PlaybookMatcher:
                 or DEFAULT_PAYOUT
             ),
             mode=str(getattr(playbook_settings, "mode", "shadow")),
+            profile_calibration=profile_calibration,
+            probability_bands=probability_bands,
         )
 
     def _select_playbook(
@@ -669,6 +711,16 @@ class PlaybookMatcher:
         return primary, matched_ids, []
 
     def _probability_band(self, probability: Any) -> Tuple[Dict[str, Any], float]:
+        if probability is None:
+            return (
+                {
+                    "id": "unknown",
+                    "min_probability": 0.0,
+                    "cap": 1.0,
+                    "admission": "deny",
+                },
+                1.0,
+            )
         band = classify_probability_band(probability, self.bands)
         if band is None:
             selected: Dict[str, Any] = (
@@ -778,15 +830,26 @@ class PlaybookMatcher:
             return base_decision
 
         playbook_id = str(playbook.get("id"))
-        score = score_candidate_v2(row, playbook, self.bundle.scorecard)
-        rubric_probability = float(score.get("probability", 0.0) or 0.0)
+        score = score_candidate_v2(
+            row, playbook, self.bundle.scorecard, self.profile_calibration or None
+        )
+        rubric_raw = score.get("probability")
+        rubric_probability: Optional[float] = (
+            None if rubric_raw is None else float(rubric_raw)
+        )
         override_probability = _num(probability_override)
         if override_probability is not None:
-            used_probability = max(0.0, min(1.0, float(override_probability)))
+            used_probability: Optional[float] = max(
+                0.0, min(1.0, float(override_probability))
+            )
             source = probability_source or "override"
         else:
             used_probability = rubric_probability
-            source = probability_source or "scorecard_v2_table"
+            source = (
+                probability_source
+                or str(score.get("probability_source") or "unavailable")
+            )
+        score_probability_source = str(score.get("probability_source") or "unavailable")
 
         disagreement_threshold = float(
             self.policy.payload.get("model_manual_disagreement_threshold", 0.15)
@@ -799,6 +862,7 @@ class PlaybookMatcher:
         )
         disagreement = bool(
             model_prob is not None
+            and rubric_probability is not None
             and abs(float(model_prob) - float(rubric_probability))
             > disagreement_threshold
         )
@@ -862,7 +926,12 @@ class PlaybookMatcher:
         edge_target = float(self.policy.payload.get("probability_edge_target", 0.65))
         edge_denom = max(1e-6, edge_target - breakeven)
         probability_edge = max(
-            0.0, min(1.0, (used_probability - breakeven) / edge_denom)
+            0.0,
+            min(
+                1.0,
+                ((float(used_probability) if used_probability is not None else 0.0) - breakeven)
+                / edge_denom,
+            ),
         )
         alignment = float(derived.get("derived.tide_wave_ripple_alignment", 0.0) or 0.0)
         conv_weights = {
@@ -891,9 +960,23 @@ class PlaybookMatcher:
         conviction = max(0.0, min(1.0, raw_conviction * confidence_weight))
         if band_admission == "deny":
             conviction = 0.0
-        cutoffs = band_score_cutoffs(self.bundle.scorecard, playbook, self.bands)
-        calibration = self.bundle.scorecard.get("calibration") or {}
-        calibration_derivation = calibration.get("derivation") or {}
+        cutoffs = band_score_cutoffs(
+            self.bundle.scorecard,
+            playbook,
+            self.bands,
+            self.profile_calibration or None,
+        )
+        profile_calibration_meta = self.profile_calibration or {}
+        calibration_derivation = profile_calibration_meta.get("derivation") or {}
+        calibrated_on = (
+            profile_calibration_meta.get("fitted_on_split")
+            or calibration_derivation.get("source_split")
+        )
+        oof_meta = (
+            profile_calibration_meta.get("day_blocked_oof")
+            or calibration_derivation.get("day_blocked_oof")
+            or {}
+        )
 
         result = dict(base_decision)
         result.update(
@@ -923,25 +1006,40 @@ class PlaybookMatcher:
                     "total_max": total_max,
                     "score_offset": int(score.get("score_offset", 0) or 0),
                     "effective_score": int(score.get("effective_score", total) or 0),
-                    "probability": round(rubric_probability, 6),
-                    "probability_source": "scorecard_v2_table",
-                    "edge": round(rubric_probability - breakeven, 6),
-                    "expected_value": round(
-                        rubric_probability * (1.0 + payout_value) - 1.0, 6
+                    "probability": (
+                        None
+                        if rubric_probability is None
+                        else round(rubric_probability, 6)
+                    ),
+                    "probability_source": score_probability_source,
+                    "edge": (
+                        None
+                        if rubric_probability is None
+                        else round(rubric_probability - breakeven, 6)
+                    ),
+                    "expected_value": (
+                        None
+                        if rubric_probability is None
+                        else round(rubric_probability * (1.0 + payout_value) - 1.0, 6)
                     ),
                     "min_total": None,
                     "failed_axis_minimums": [],
                     "passed": bool(score_passed),
-                    "profile_calibrated_on": calibration_derivation.get(
-                        "source_split"
+                    "profile_calibrated_on": calibrated_on,
+                    "calibration_n": oof_meta.get("n"),
+                    "profile_calibration_asset": profile_calibration_meta.get(
+                        "fitted_on_asset"
                     ),
-                    "calibration_n": (
-                        calibration_derivation.get("day_blocked_oof") or {}
-                    ).get("n"),
                     "band_score_cutoffs": cutoffs,
                 },
-                "probability_estimate": round(used_probability, 6),
-                "rubric_probability": round(rubric_probability, 6),
+                "probability_estimate": (
+                    None if used_probability is None else round(used_probability, 6)
+                ),
+                "rubric_probability": (
+                    None
+                    if rubric_probability is None
+                    else round(rubric_probability, 6)
+                ),
                 "probability_source": source,
                 "investigate": bool(disagreement and disagreement_action == "flag"),
                 "discretionary": derived,
@@ -976,14 +1074,27 @@ class PlaybookMatcher:
                 "risk_expectancy": {
                     "payout": payout_value,
                     "breakeven": round(breakeven, 6),
-                    "probability_estimate": round(used_probability, 6),
-                    "rubric_probability": round(rubric_probability, 6),
-                    "probability_used": round(used_probability, 6),
+                    "probability_estimate": (
+                        None if used_probability is None else round(used_probability, 6)
+                    ),
+                    "rubric_probability": (
+                        None
+                        if rubric_probability is None
+                        else round(rubric_probability, 6)
+                    ),
+                    "probability_used": (
+                        None if used_probability is None else round(used_probability, 6)
+                    ),
                     "probability_source": source,
-                    "edge": round(used_probability - breakeven, 6),
-                    "expected_value": round(
-                        used_probability * (1.0 + payout_value) - 1.0,
-                        6,
+                    "edge": (
+                        None
+                        if used_probability is None
+                        else round(used_probability - breakeven, 6)
+                    ),
+                    "expected_value": (
+                        None
+                        if used_probability is None
+                        else round(used_probability * (1.0 + payout_value) - 1.0, 6)
                     ),
                     "probability_band": band.get("id"),
                     "admission": band_admission,
@@ -997,9 +1108,17 @@ class PlaybookMatcher:
                     "admission": band_admission,
                     "band_cap": effective_band_cap,
                     "raw_band_cap": band_cap,
-                    "probability_used": round(used_probability, 6),
-                    "probability_estimate": round(used_probability, 6),
-                    "rubric_probability": round(rubric_probability, 6),
+                    "probability_used": (
+                        None if used_probability is None else round(used_probability, 6)
+                    ),
+                    "probability_estimate": (
+                        None if used_probability is None else round(used_probability, 6)
+                    ),
+                    "rubric_probability": (
+                        None
+                        if rubric_probability is None
+                        else round(rubric_probability, 6)
+                    ),
                     "probability_source": source,
                     "components": components,
                     "weights": {k: round(v / conv_sum, 6) for k, v in conv_weights.items()},
@@ -1012,9 +1131,18 @@ class PlaybookMatcher:
         return result
 
 
-def build_playbook_matcher(settings: Any) -> Optional[PlaybookMatcher]:
+def build_playbook_matcher(
+    settings: Any,
+    *,
+    profile_calibration: Optional[Mapping[str, Any]] = None,
+    probability_bands: Optional[Sequence[Mapping[str, Any]]] = None,
+) -> Optional[PlaybookMatcher]:
     """Build the matcher if configured and enabled; fails closed on bad inputs."""
-    return PlaybookMatcher.from_settings(settings)
+    return PlaybookMatcher.from_settings(
+        settings,
+        profile_calibration=profile_calibration,
+        probability_bands=probability_bands,
+    )
 
 
 __all__ = [

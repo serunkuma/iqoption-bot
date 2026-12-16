@@ -47,18 +47,19 @@ Probability-band admission (manual mode) is a hard gate from
 | `edge_high_1` | 0.62 | allow | 1.75 |
 | `edge_high_2` | 0.65 | allow | 2.0 |
 
-Manual probability is the deterministic v2 scorecard calculation (integer
-component points -> axis points 0-15 -> playbook integer offset -> shared
-`probabilities_by_total` table). Admission requires clearing the active profile
-table's `edge_low_1` or higher; `below_breakeven` or unknown probability denies.
-`edge_low_*` bands are fixed-stake only; higher bands allow dynamic caps
-1.25/1.5/1.75/2.0. Manual accounts need `playbook.enabled` with `shadow` or
-`enforce` (`off` or no probability denies every manual candidate). Trained mode
-keeps its package filter threshold as the primary gate and journals the v2
-rubric probability separately; the active 8-band table is journaled as
+Manual probability comes from the pinned profile's asset-specific `calibration`
+block (integer component points -> axis points 0-15 -> profile family offset ->
+profile `probabilities_by_total` table). Admission requires clearing the active
+profile table's `edge_low_1` or higher; profile thresholds are never below
+break-even and `below_breakeven` or unknown probability denies. `edge_low_*`
+bands are fixed-stake only; higher bands allow dynamic caps 1.25/1.5/1.75/2.0.
+Manual accounts need `playbook.enabled` with `shadow` or `enforce` (`off` or no
+probability denies every manual candidate). Trained mode keeps its package
+filter threshold as the primary gate and journals the rubric probability
+separately when available; the active 8-band table is journaled as
 `probability_band` and caps dynamic stake. Existing trained risk profiles are
-untouched and use the global 8-band fallback; legacy manual profile files carry
-old four-band tables that the v2 runtime ignores until recreated.
+untouched and use the global 8-band fallback; pre-v2 gold manual profile files
+were deleted and no profile is currently pinned.
 
 Coexistence contracts:
 
@@ -111,17 +112,19 @@ Coexistence contracts:
 
 Manual mode can be automated without mutating files during a run:
 
-- The manual signal set pins exactly one static profile per asset symbol
-  (`signal_sets.manual.profiles.<symbol> -> path`; gold points at the legacy
-  `config/manual/XAUUSD_op/balanced.json`, not yet recreated on v2). It is
-  resolved once at startup, validated, and hashed; there is **no registry,
-  router, auto-route, hysteresis, or mid-run profile switching**.
-- Legacy profile files retain the v0 fitting shape (weights, caps, fitted
-  curve, score floors, context gate, cooldown, `condition_risk`), but the v2
-  hard cut takes manual probability from the v2 scorecard table and validates
-  active probability bands against the canonical 8-band schema. Non-v2
-  four-band tables on old profiles are ignored; new profiles are to be
-  recreated on the v2 scorecard/table.
+- The manual signal set pins exactly one static v2 profile per asset symbol
+  (`signal_sets.manual.profiles.<symbol> -> path`) when a feasible profile
+  exists; it is resolved once at startup, validated, and hashed. There is
+  **no registry, router, auto-route, hysteresis, or mid-run profile switching**.
+  No manual profile is currently pinned because the v2 gold search reported all
+  tiers infeasible under the no-below-break-even floor.
+- New v2 profile files contain only v2 fields: asset-specific `calibration`
+  (`probabilities_by_total` + `family_offsets`), canonical `probability_bands`
+  and `band_derivation`, `condition_risk`, context gate, cooldown, all ten
+  `allowed_families`, and `fit_metadata`. Legacy weights/caps/fitted curves and
+  old four-band tables are not accepted for manual probability; `tools manual
+  search-profiles` selects on day-blocked discovery OOF only and `tools manual
+  validate-profiles` reports holdout/live once without mutation.
 - The 180s tick walk contributes three scored evidence terms
   (`walk_alignment`, `walk_persistence`, `walk_footprint`) alongside the
   hour-control `leader`/`spell` terms (copied into event features as optional
@@ -135,11 +138,13 @@ Manual mode can be automated without mutating files during a run:
   drawdown/losing-streak breaches move that condition to wait; recovery uses
   the static shadow posterior-confidence rule. Only runtime condition-risk
   state changes; profile/calibration/wiring stay static.
-- Offline profile search and split backtests (`tools manual search-profiles`,
-  `tools manual offline-backtest`) fit on discovery only (model variants,
-  condition actions, probability floors, gates, cooldowns, risk budgets),
-  select conservative/balanced/aggressive candidates, evaluate holdout/live
-  without tuning, and leave promotion manual.
+- Offline v2 profile search and validation (`tools manual search-profiles`,
+  `tools manual validate-profiles`) fit/select on discovery day-blocked OOF
+  only under hard tier constraints, freeze the profile before a single
+  report-only holdout/live evaluation, and leave promotion manual. Search
+  reports `profile_search.{json,md}`; validation reports
+  `profile_validation.{json,md}` and never mutates profiles. The current run
+  found all tiers infeasible under the no-below-break-even floor.
 - Every decision row records the static profile identity/hash plus
   `condition` (key, action, policy, condition drawdown/streak/shadow state).
 - No settings or calibration files are edited mid-run; a new profile requires

@@ -25,10 +25,13 @@ state below.
     max 5 open trades, one per asset.
 - `settings.test.json` is a local gitignored full-copy sandbox selected by
   runner commands with `--test`; tools always read `settings.json`.
-- `config/manual/` contains `scoring.json` (shared offline base defaults) and
-  `XAUUSD_op/{conservative,balanced,aggressive}.json`, three searched
-  all-family static gold manual profiles with `condition_risk`; `balanced.json`
-  is currently pinned. There is no registry, router, auto-route, hysteresis, or
+- `config/manual/` contains `search-policy.json` (frozen v2 search policy) and
+  `scoring.json` (legacy offline defaults, not consumed by v2 manual profiles).
+  The pre-v2 gold profiles were deleted; the v2 search found no feasible profile
+  under the no-below-break-even floor, so no gold profile is pinned. Feasible
+  profiles would live at `XAUUSD_op/{conservative,balanced,aggressive}.json`
+  with profile-local calibration, canonical 8-band table, `condition_risk`, and
+  all ten families. There is no registry, router, auto-route, hysteresis, or
   mid-run profile switching.
 - `config/risk/{asset}/risk-v1.json` holds pinned trained risk profiles
   (`condition_risk`); `signal_sets.trained_v4` / `trained_v4_live` require
@@ -36,15 +39,14 @@ state below.
   `ConditionRiskController`; v5 promotion should derive trained profiles from
   package out-of-sample decisions (`tools manual fit-trained-risk` currently
   derives discovery candidate profiles).
-- `config/playbooks/v2/` is the active hard-cut frozen playbook/scorecard/bands
-  bundle (10 production families, deterministic 15-point scorecard, shared
-  day-blocked-OOF probability table, canonical 8-band schema);
+- `config/playbooks/v2/` is the active hard-cut neutral bundle (10 production
+  families, deterministic 15-point scorecard, canonical 8-band schema; no
+  shared probability table, score offsets, or asset evidence);
   `config/playbooks/matcher-policy.json` holds the global 8-band fallback,
-  derived matcher features, vetoes, and sizing weights. Legacy v1 files remain
-  historical only. Existing manual profile files and trained risk profiles were
-  left untouched: old manual four-band tables are ignored (recreate manual
-  profiles on the v2 scorecard later); current trained risk profiles carry no
-  band table and use the global 8-band fallback.
+  derived matcher features, vetoes, and sizing weights. Asset calibration
+  (day-blocked OOF Beta-Binomial/PAVA table + family offsets) lives in pinned
+  manual profiles. Legacy v1 files remain historical only. Current trained risk
+  profiles carry no band table and use the global 8-band fallback.
 - Decision journals live at `data/decisions/{source}/{run_id}/`; replay uses
   `data/decisions/replay/{run_id}/`. They contain the probability band,
   reason codes, profile/policy hashes, and 60s labels for learning-loop work.

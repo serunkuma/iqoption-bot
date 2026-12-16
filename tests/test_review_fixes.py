@@ -151,15 +151,16 @@ class CandidateFamilyCoexistenceTest(unittest.TestCase):
             )
 
     def test_manual_profile_calibrates_event2_continuation(self) -> None:
-        from tools.manual.offline import load_saved_profiles
+        from engines.signal.event_driven.calibration import EventDrivenCalibration
 
-        scoring = EventDrivenCalibration.load("config/manual/scoring.json")
-        self.assertIn("continuation", scoring.weights[2])
-        profiles = load_saved_profiles()
-        self.assertEqual({"XAUUSD_op"}, set(profiles))
-        profile = profiles["XAUUSD_op"]
+        fixture = ROOT / "tests" / "fixtures" / "v2_manual_profile.json"
+        payload = json.loads(fixture.read_text(encoding="utf-8"))
+        self.assertIn("2:continuation", payload["allowed_families"])
+        self.assertEqual(10, len(payload["allowed_families"]))
+        profile = EventDrivenCalibration.load(str(fixture))
         self.assertEqual("balanced", profile.profile_id)
-        self.assertIn("continuation", profile.weights[2])
+        self.assertTrue(profile.profile_calibration)
+        self.assertEqual(16, len(profile.profile_calibration["probabilities_by_total"]))
         self.assertTrue(profile.condition_risk.get("conditions"))
 
 

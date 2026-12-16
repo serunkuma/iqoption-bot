@@ -1816,29 +1816,61 @@ def backtest_saved_profiles(
         }
         score_floor = float(calibration.decision.min_score_for(1))
         gate = calibration.context_card_gate.to_dict()
-        for split, prepared in prepared_by_split.items():
-            stats = simulate_profile(
-                prepared,
-                weights=calibration.weights,
-                curve=calibration.calibration,
-                bands=calibration.probability_bands,
-                gate=gate,
-                cooldown_seconds=calibration.signal_cooldown_seconds,
-                allowed_families=calibration.allowed_families,
-                score_floor=score_floor,
-                payout=payout,
-                condition_risk=calibration.condition_risk,
+        v2_mode = bool(getattr(calibration, "profile_calibration", None))
+        if v2_mode:
+            from tools.manual.v2_profiles import (
+                active_hours,
+                load_v2_bundle_policy,
+                prepare_v2_rows,
+                simulate_v2,
             )
+
+            bundle, policy = load_v2_bundle_policy()
+        for split, prepared in prepared_by_split.items():
+            if v2_mode:
+                raw_rows = splits[split]
+                prepared_rows = prepare_v2_rows(
+                    raw_rows, bundle=bundle, policy=policy
+                )
+                stats = simulate_v2(
+                    prepared_rows,
+                    calibration=calibration.profile_calibration,
+                    bands=calibration.probability_bands,
+                    gate=gate,
+                    cooldown_seconds=calibration.signal_cooldown_seconds,
+                    condition_risk=calibration.condition_risk,
+                    allowed_families=calibration.allowed_families,
+                    payout=payout,
+                    use_oof=False,
+                    hours=active_hours(raw_rows),
+                )
+            else:
+                stats = simulate_profile(
+                    prepared,
+                    weights=calibration.weights,
+                    curve=calibration.calibration,
+                    bands=calibration.probability_bands,
+                    gate=gate,
+                    cooldown_seconds=calibration.signal_cooldown_seconds,
+                    allowed_families=calibration.allowed_families,
+                    score_floor=score_floor,
+                    payout=payout,
+                    condition_risk=calibration.condition_risk,
+                )
             profile_report["splits"][split] = {
                 key: value for key, value in stats.items() if key != "trades_detail"
             }
-        profile_report["reliability"] = {
-            "holdout": reliability_table(
-                prepared_by_split["holdout"],
-                weights=calibration.weights,
-                curve=calibration.calibration,
-            )
-        }
+        profile_report["reliability"] = (
+            {}
+            if v2_mode
+            else {
+                "holdout": reliability_table(
+                    prepared_by_split["holdout"],
+                    weights=calibration.weights,
+                    curve=calibration.calibration,
+                )
+            }
+        )
         report["profiles"][profile_id] = profile_report
     report_dir = ANALYSIS_ROOT / str(report["asset"])
     report_dir.mkdir(parents=True, exist_ok=True)

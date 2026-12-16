@@ -1342,12 +1342,26 @@ def _matcher_from_args(args: argparse.Namespace) -> PlaybookMatcher:
         scorecard_path=getattr(args, "scorecard", None),
     )
     statuses = tuple(getattr(args, "allow_statuses", None) or ("validated",))
+    profile_calibration = None
+    profile_bands = None
+    profile_path = getattr(args, "profile", None)
+    if profile_path:
+        resolved_profile = Path(profile_path)
+        if not resolved_profile.is_absolute():
+            resolved_profile = ROOT / resolved_profile
+        from engines.signal.event_driven.calibration import EventDrivenCalibration
+
+        profile = EventDrivenCalibration.load(str(resolved_profile))
+        profile_calibration = profile.profile_calibration
+        profile_bands = profile.probability_bands or None
     return PlaybookMatcher(
         bundle,
         policy,
         allow_statuses=statuses,
         default_payout=float(getattr(args, "payout", DEFAULT_PAYOUT) or DEFAULT_PAYOUT),
         mode=str(getattr(args, "mode", "shadow") or "shadow"),
+        profile_calibration=profile_calibration,
+        probability_bands=profile_bands,
     )
 
 
@@ -1745,10 +1759,24 @@ def cmd_explain(args: argparse.Namespace) -> int:
         row = dict(payload["input_fields"])
     else:
         row = payload
+    profile_path = getattr(args, "profile", None)
+    profile_calibration = None
+    profile_bands = None
+    if profile_path:
+        resolved_profile = Path(profile_path)
+        if not resolved_profile.is_absolute():
+            resolved_profile = ROOT / resolved_profile
+        from engines.signal.event_driven.calibration import EventDrivenCalibration
+
+        calibration = EventDrivenCalibration.load(str(resolved_profile))
+        profile_calibration = calibration.profile_calibration
+        profile_bands = calibration.probability_bands
     matcher = PlaybookMatcher(
         load_bundle(args.version),
         load_matcher_policy(args.policy),
         mode="shadow",
+        profile_calibration=profile_calibration,
+        probability_bands=profile_bands,
     )
     decision = matcher.evaluate_row(row, payout=float(args.payout))
     if args.json:
@@ -1778,14 +1806,20 @@ def cmd_explain(args: argparse.Namespace) -> int:
         )
     print("")
     print(
-        f"Total score S = {scorecard.get('total_score')}/{scorecard.get('total_max')}; "
-        f"playbook offset = {scorecard.get('score_offset'):+d}; "
-        f"effective score = {scorecard.get('effective_score')}"
+        f"Effective score = {scorecard.get('effective_score')} "
+        f"(profile family offset = {scorecard.get('score_offset'):+d})"
     )
-    print(
-        f"Probability lookup: probabilities_by_total[{scorecard.get('effective_score')}] "
-        f"= {risk.get('probability_used')} (source {risk.get('probability_source')})"
-    )
+    if risk.get("probability_used") is None:
+        print(
+            "Probability: unavailable in the neutral shared bundle; "
+            "pass --profile to load a profile-local calibration block"
+        )
+    else:
+        print(
+            f"Profile calibration lookup: probabilities_by_total"
+            f"[{scorecard.get('effective_score')}] = {risk.get('probability_used')} "
+            f"(source {risk.get('probability_source')})"
+        )
     print(
         f"Break-even = {risk.get('breakeven')}; edge = {risk.get('edge')}; "
         f"expected value = {risk.get('expected_value')}"
@@ -1952,9 +1986,7 @@ def cmd_show(args: argparse.Namespace) -> int:
         hold = hold_raw.get("scorecard_selected") or hold_raw
         print(
             f"- {item.get('id')}: {item.get('name')} [{item.get('status')}/{item.get('confidence')}] "
-            f"offset={item.get('score_offset')} "
-            f"disc n={disc.get('n')} wr={_fmt_pct(disc.get('win_rate'))} ev={_fmt_num(disc.get('ev'))} | "
-            f"hold n={hold.get('n')} wr={_fmt_pct(hold.get('win_rate'))} ev={_fmt_num(hold.get('ev'))}"
+            "neutral_v2_shared_rule"
         )
         missed = item.get("missed_gates") or []
         if missed:
@@ -2012,6 +2044,7 @@ def _parser() -> argparse.ArgumentParser:
     match.add_argument("--version", default=PLAYBOOK_VERSION_DEFAULT)
     match.add_argument("--policy", default=None)
     match.add_argument("--scorecard", default=None)
+    match.add_argument("--profile", default=None)
     match.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
     match.add_argument(
         "--allow-statuses",
@@ -2032,6 +2065,7 @@ def _parser() -> argparse.ArgumentParser:
     evaluate_matcher.add_argument("--splits", nargs="*", default=None)
     evaluate_matcher.add_argument("--policy", default=None)
     evaluate_matcher.add_argument("--scorecard", default=None)
+    evaluate_matcher.add_argument("--profile", default=None)
     evaluate_matcher.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
     evaluate_matcher.add_argument("--allow-statuses", nargs="*", default=["validated"])
     evaluate_matcher.add_argument("--mode", choices=("shadow", "enforce"), default="shadow")
@@ -2046,6 +2080,9 @@ def _parser() -> argparse.ArgumentParser:
     explain.add_argument("--input", required=True)
     explain.add_argument("--version", default=PLAYBOOK_VERSION_DEFAULT)
     explain.add_argument("--policy", default=None)
+    explain.add_argument(
+        "--profile", default=None, help="optional pinned manual profile calibration"
+    )
     explain.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
     explain.add_argument("--json", action="store_true")
 

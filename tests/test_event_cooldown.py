@@ -48,7 +48,7 @@ class SignalCooldownTest(unittest.TestCase):
         )
         self.assertEqual(60.0, manual_scoring.get("signal_cooldown_seconds"))
         profile_payload = json.loads(
-            Path("config", "manual", "XAUUSD_op", "balanced.json").read_text(
+            Path("tests", "fixtures", "v2_manual_profile.json").read_text(
                 encoding="utf-8"
             )
         )
