@@ -599,6 +599,7 @@ def _session_section(
         "entry_allowed": None,
         "minutes_since_open": None,
         "minutes_to_close": None,
+        "news_window": False,
     }
     if schedule is None:
         local = datetime.fromtimestamp(timestamp, tz=timezone.utc)

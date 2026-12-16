@@ -119,10 +119,10 @@ class ManualProfileRouter:
         if not default_profile:
             raise ValueError("manual profile registry requires a default profile")
         rules = tuple(router_raw.get("rules") or ())
-        hysteresis = float(
-            getattr(manual, "hysteresis_seconds", 300.0)
-            or router_raw.get("hysteresis_seconds", 300.0)
-        )
+        raw_hysteresis = getattr(manual, "hysteresis_seconds", None)
+        if raw_hysteresis is None:
+            raw_hysteresis = router_raw.get("hysteresis_seconds", 300.0)
+        hysteresis = float(raw_hysteresis)
         return cls(
             profiles,
             default_profile=default_profile,

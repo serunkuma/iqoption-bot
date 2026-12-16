@@ -32,6 +32,13 @@ class SignalOnlyExecution:
         self._active: Optional[Any] = None
         self.signal_count = 0
         self.last_risk_decision: Optional[dict[str, Any]] = None
+        self._pending: list[dict[str, Any]] = []
+        self.hypothetical_trades = 0
+        self.hypothetical_wins = 0
+        self.hypothetical_losses = 0
+        self.hypothetical_draws = 0
+        self.hypothetical_net = 0.0
+        self.last_hypothetical_settlement: Optional[dict[str, Any]] = None
 
     @property
     def active_trade(self) -> Optional[Any]:
@@ -43,7 +50,8 @@ class SignalOnlyExecution:
 
     @property
     def balance_amount(self) -> Optional[float]:
-        return None
+        value = float(getattr(self.state, "session_balance", 0.0) or 0.0)
+        return value if value > 0 else None
 
     async def start(self) -> None:
         return None
@@ -63,14 +71,80 @@ class SignalOnlyExecution:
                     "playbook_decision"
                 ),
             )
+        if not getattr(risk_decision, "allowed", True):
+            return None
         self.signal_count += 1
         self.last_risk_decision = risk_decision.to_dict()
+        direction = str(signal.direction or "").upper()
+        if direction not in ("CALL", "PUT"):
+            return None
+        duration = max(1, int(signal.duration_seconds or 60))
+        self._pending.append(
+            {
+                "entry_price": float(price),
+                "direction": direction,
+                "expiry": float(tick_time) + duration,
+                "stake": float(risk_decision.stake),
+                "payout": float(
+                    getattr(signal, "payout", 0.0)
+                    or getattr(self.settings.execution, "payout", 0.0)
+                    or 0.86
+                ),
+                "signal_timestamp": float(signal.timestamp),
+                "expires_at": float(signal.signal_expires_at or 0.0),
+            }
+        )
         return None
 
     async def on_tick(self, tick_time: float, price: float) -> Optional[Any]:
+        if not self._pending:
+            return None
+        remaining = []
+        last: Optional[dict[str, Any]] = None
+        for item in self._pending:
+            if float(tick_time) < float(item["expiry"]):
+                remaining.append(item)
+                continue
+            entry = float(item["entry_price"])
+            delta = float(price) - entry
+            if delta == 0:
+                outcome, profit = "draw", 0.0
+            else:
+                won = (
+                    delta > 0
+                    if item["direction"] == "CALL"
+                    else delta < 0
+                )
+                outcome = "win" if won else "loss"
+                profit = (
+                    float(item["stake"]) * float(item["payout"])
+                    if won
+                    else -float(item["stake"])
+                )
+            self.hypothetical_trades += 1
+            if outcome == "win":
+                self.hypothetical_wins += 1
+            elif outcome == "loss":
+                self.hypothetical_losses += 1
+            else:
+                self.hypothetical_draws += 1
+            self.hypothetical_net += profit
+            last = {
+                "outcome": outcome,
+                "profit": round(profit, 6),
+                "entry_price": entry,
+                "exit_price": float(price),
+                "stake": float(item["stake"]),
+                "expiry": float(item["expiry"]),
+            }
+            self.risk_engine.on_settlement(outcome)
+        self._pending = remaining
+        if last is not None:
+            self.last_hypothetical_settlement = last
         return None
 
     async def close(self, tick_time: Optional[float] = None) -> Optional[Any]:
+        self._pending.clear()
         return None
 
     def status(self) -> dict[str, Any]:
@@ -83,6 +157,12 @@ class SignalOnlyExecution:
             "active_trade": None,
             "trade": None,
             "signals_recorded": int(self.signal_count),
+            "hypothetical_trades": int(self.hypothetical_trades),
+            "hypothetical_wins": int(self.hypothetical_wins),
+            "hypothetical_losses": int(self.hypothetical_losses),
+            "hypothetical_draws": int(self.hypothetical_draws),
+            "hypothetical_net": round(self.hypothetical_net, 6),
+            "last_hypothetical_settlement": self.last_hypothetical_settlement,
             "last_risk_decision": self.last_risk_decision,
             "guard": self.guard.to_dict(),
             "portfolio": self.portfolio.status(),

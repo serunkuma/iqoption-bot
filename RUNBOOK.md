@@ -151,6 +151,46 @@ On macOS/Linux use `.venv/bin/python` in place of `.\.venv\Scripts\python.exe`.
 
 ---
 
+## Manual Mode and Signal-Only (Paper)
+
+`settings.manual.json` is the ready-to-run manual configuration: every lane
+uses `config/event_driven.manual.json`, `execution.signal_only` is `true` by
+default (no paper/demo/live order is sent), the manual profile registry is
+active (`balanced`), and playbook `v1` runs in `shadow` mode.  Manual mode
+still evaluates the shared candidate set and journals `risk_decision` rows,
+but orders are suppressed.  You can copy the file and switch lanes to manual
+calibration if you want paper/demo orders after reviewing signal-only output.
+
+```powershell
+# Validate manual calibrations, profiles, playbook bundle, and signal-only policy
+.\.venv\Scripts\python.exe runner.py check --settings settings.manual.json
+
+# Run all manual lanes signal-only; inspect decisions/cards offline
+.\.venv\Scripts\python.exe runner.py paper --settings settings.manual.json
+.\.venv\Scripts\python.exe -m tools manual journal --run latest --format md
+.\.venv\Scripts\python.exe -m tools manual walk --run latest --asset US2000_N --reveal
+.\.venv\Scripts\python.exe -m tools manual compare --run latest --model v4 --threshold 0.5376
+
+# Explicit signal-only override works for trained settings too
+.\.venv\Scripts\python.exe runner.py paper --signal-only
+```
+
+Important operational rules:
+
+- `playbook.mode: shadow` only logs the matcher decision; it must not change
+  order selection. `enforce` is the only mode allowed to rank candidates by
+  the playbook scorecard or apply signal-conflict abstention.
+- `watch` playbooks never amplify dynamic stake. In `shadow` mode they still
+  do not block the underlying engine's own admission; use `enforce` to make
+  watch/veto decisions block orders.
+- `manual.auto_route` switches only among preloaded profiles; zero hysteresis
+  is valid and was previously ignored. The active profile and registry hashes
+  are journaled on every decision row.
+- Signal-only execution records hypothetical settlements at the 60s horizon so
+  martingale/dynamic stake sequences progress without sending orders.
+
+---
+
 ## Data Collection (Active)
 
 History is collected on demand: open the chart, scroll, run one command, press Ctrl+C.

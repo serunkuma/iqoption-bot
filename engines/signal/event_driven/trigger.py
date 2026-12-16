@@ -68,9 +68,11 @@ def _rank_from_card(
     card: Optional[Mapping[str, Any]],
     score: Any = None,
     probability: Any = None,
+    *,
+    use_scorecard: bool = True,
 ) -> tuple[float, str, Optional[Mapping[str, Any]]]:
     decision = (card or {}).get("playbook_decision") if isinstance(card, Mapping) else None
-    if isinstance(decision, Mapping):
+    if use_scorecard and isinstance(decision, Mapping):
         scorecard = decision.get("scorecard") or {}
         if scorecard.get("total_score") is not None and decision.get("playbook_id"):
             return float(scorecard.get("total_score")), "playbook_scorecard", scorecard
@@ -528,7 +530,10 @@ class TriggerEngine:
             )
             gate_failures: list[str] = []
             if gate is not None and getattr(gate, "enabled", False) and evaluation.decision is not None:
-                gate_failures = list(gate.evaluate(card or {}))
+                if card is None:
+                    gate_failures = ["context_veto:context_card_unavailable"]
+                else:
+                    gate_failures = list(gate.evaluate(card))
             matcher_failures: list[str] = []
             playbook_decision = None
             if card is not None and self.playbook_matcher is not None:
@@ -557,6 +562,45 @@ class TriggerEngine:
                         f"playbook_{playbook_decision.get('decision')}"
                     )
             failures = gate_failures + matcher_failures
+            # Execution/availability gates shared with the trained path:
+            # cooldown, open-trade occupancy, and re-entry chain/probation.
+            if not failures and evaluation.decision is not None:
+                event = evaluation.event
+                now = float(getattr(event, "timestamp", 0.0) or 0.0)
+                cooldown_seconds = float(
+                    getattr(self.calibration, "signal_cooldown_seconds", 60.0)
+                )
+                recent_key = (int(event.event_id), str(event.trigger_level))
+                last = self._recent.get(recent_key)
+                cooling = (
+                    last is not None and (now - float(last)) < cooldown_seconds
+                )
+                if cooling:
+                    failures.append("cooldown")
+                elif bool(getattr(state, "active_trade", None)):
+                    failures.append("open_trade")
+                elif self._reentry_policy.enabled:
+                    policy = self._reentry_policy
+                    if self._shadow_position is not None or policy.shadow_active:
+                        failures.append("shadow_probation")
+                    else:
+                        probability = evaluation.probability
+                        if probability is None and playbook_decision is not None:
+                            probability = (
+                                (playbook_decision.get("sizing") or {}).get(
+                                    "probability_used"
+                                )
+                                or playbook_decision.get("probability_estimate")
+                            )
+                        chain_failure = policy.check_candidate(
+                            side=int(evaluation.direction),
+                            event_id=int(event.event_id),
+                            trigger_level=str(event.trigger_level),
+                            probability=float(probability or 0.0),
+                            raw_score=float(probability or 0.0),
+                        )
+                        if chain_failure is not None:
+                            failures.append(f"reentry_chain_{chain_failure}")
             if failures:
                 reason = ";".join(failures)
                 if card is not None:
@@ -574,15 +618,23 @@ class TriggerEngine:
                     decision=None,
                     context_card=card,
                 )
-                self._bump(
-                    state,
-                    "abstain:context_card" if gate_failures else "abstain:playbook",
-                )
+                if gate_failures:
+                    self._bump(state, "abstain:context_card")
+                elif matcher_failures:
+                    self._bump(state, "abstain:playbook")
+                elif "cooldown" in failures:
+                    self._bump(state, "abstain:cooldown")
+                elif "open_trade" in failures:
+                    self._bump(state, "abstain:open_trade")
+                elif any(item.startswith("reentry_chain") for item in failures):
+                    self._bump(state, "abstain:reentry_chain")
+                else:
+                    self._bump(state, "abstain:shadow_probation")
             else:
                 evaluation = replace(evaluation, context_card=card)
             gated.append(evaluation)
         evaluations = gated
-        self._emit_candidates(state, evaluations)
+        candidate_ids = self._emit_candidates(state, evaluations)
         for evaluation in evaluations:
             if not evaluation.admitted:
                 self._bump(state, f"abstain:{evaluation.reason}")
@@ -602,12 +654,20 @@ class TriggerEngine:
                 if isinstance(evaluation.context_card, Mapping)
                 else {}
             )
+            use_scorecard_rank = (
+                self.playbook_matcher is not None
+                and self.playbook_matcher.mode == "enforce"
+            )
             rank_score, rank_source, _ = _rank_from_card(
-                card, evaluation.score, evaluation.probability
+                card,
+                evaluation.score,
+                evaluation.probability,
+                use_scorecard=use_scorecard_rank,
             )
             manual_items.append(
                 {
                     "key": index,
+                    "candidate_id": candidate_ids.get(id(evaluation)),
                     "event": evaluation.event,
                     "reading": evaluation.reading,
                     "direction": evaluation.direction_label,
@@ -622,9 +682,16 @@ class TriggerEngine:
                     "rank_source": rank_source,
                 }
             )
+        ranked_manual_items = sorted(
+            manual_items,
+            key=lambda item: (-float(item.get("rank_score", 0.0)), str(item.get("key"))),
+        )
         admitted_items = [item for item in manual_items if item["admitted"]]
-        competition_enabled = (
-            self.playbook_matcher is not None
+        # Shadow/off playbook modes must not change order selection: they
+        # keep the same probability/score ranking the engine would use without
+        # the playbook. Only enforce mode lets the scorecard rank candidates.
+        competition_enabled = bool(admitted_items) and (
+            (self.playbook_matcher is not None and self.playbook_matcher.mode == "enforce")
             or getattr(state, "decision_sink", None) is not None
         )
         if competition_enabled:
@@ -646,14 +713,33 @@ class TriggerEngine:
             competition = {
                 "clear": winner_item is not None,
                 "winner": winner_item,
-                "ranked": manual_items,
+                "ranked": ranked_manual_items,
                 "gate": None,
                 "gap": None,
             }
         if not admitted_items:
+            reasons = [str(item.get("reason") or "") for item in manual_items]
+            if any("cooldown" in reason for reason in reasons):
+                rejection_gate = "cooldown"
+                rejection_reason = "Candidate suppressed by the signal cooldown"
+            elif any("open_trade" in reason for reason in reasons):
+                rejection_gate = "open_trade"
+                rejection_reason = "A trade is already open"
+            elif any("reentry_chain" in reason for reason in reasons):
+                rejection_gate = "reentry_chain"
+                rejection_reason = "Candidates skipped by the re-entry chain"
+            elif any("playbook_" in reason for reason in reasons):
+                rejection_gate = "playbook"
+                rejection_reason = "Candidates rejected by the playbook matcher gate"
+            elif any("context_veto" in reason for reason in reasons):
+                rejection_gate = "context_card"
+                rejection_reason = "Candidates rejected by the context card gate"
+            else:
+                rejection_gate = "manual_abstain"
+                rejection_reason = "No candidate passed the calibrated gates"
             self.last_rejection = {
-                "gate": "manual_abstain",
-                "reason": "No candidate passed the calibrated gates",
+                "gate": rejection_gate,
+                "reason": rejection_reason,
             }
             self._record_decisions(
                 state, manual_items, selected_key=None, competition=competition
@@ -703,6 +789,9 @@ class TriggerEngine:
             selected_key=winner["key"],
             competition=competition,
         )
+        self._recent[
+            (int(decision.event.event_id), str(decision.event.trigger_level))
+        ] = float(decision.event.timestamp)
         self._bump(state, f"selected:{decision.event_id}")
         self._bump(state, "selected")
         self.last_rejection = None
@@ -751,6 +840,11 @@ class TriggerEngine:
             raise ValueError(f"unknown manual profile: {profile_id!r}")
         self.calibration = profile.calibration
         self.decision_engine = self._build_decision_engine(profile.calibration)
+        # Keep calibration-derived state aligned when a profile changes.
+        self.detector = EventDetector(profile.calibration.detector)
+        new_chain = getattr(profile.calibration, "reentry_chain", CHAIN_NONE)
+        if self._reentry_policy.chain != new_chain:
+            self._reentry_policy = ReentryPolicy(new_chain)
         self._manual_profile_meta = {
             "profile_id": profile.profile_id,
             "description": profile.description,
@@ -929,6 +1023,7 @@ class TriggerEngine:
                     timestamp=float(getattr(event, "timestamp", 0.0) or 0.0),
                     asset=str(getattr(event, "asset", "") or ""),
                     entry_price=float(getattr(event, "price", 0.0) or 0.0),
+                    candidate_id=item.get("candidate_id"),
                     event_id=int(getattr(event, "event_id", 0) or 0),
                     reading=item.get("reading"),
                     direction=item.get("direction"),
@@ -964,6 +1059,7 @@ class TriggerEngine:
                     candidate_rank=rank_by_key.get(str(key)),
                     clear_winner=bool(competition.get("clear")) if admitted else None,
                     signal_conflict=bool(gate == "signal_conflict") if admitted else None,
+                    context_card=card or None,
                 )
             except Exception:
                 LOGGER.exception("Decision journal write failed; continuing")
@@ -1023,11 +1119,16 @@ class TriggerEngine:
             card["playbook_decision"] = decision
         return decision
 
-    def _emit_candidates(self, state: RuntimeState, evaluations) -> None:
-        """Stream every evaluated candidate to the ledger, rejections included."""
+    def _emit_candidates(self, state: RuntimeState, evaluations) -> dict[int, str]:
+        """Stream every evaluated candidate to the ledger, rejections included.
+
+        Returns a mapping keyed by ``id(evaluation)`` to the ledger candidate id
+        so decision-journal rows can link back to the exact candidate row.
+        """
         sink = getattr(state, "candidate_sink", None)
         if sink is None:
-            return
+            return {}
+        candidate_ids: dict[int, str] = {}
         sequence = self._reentry_policy.snapshot()
         for evaluation in evaluations:
             event = evaluation.event
@@ -1037,7 +1138,7 @@ class TriggerEngine:
                 pip_size = 0.0
             evidence = dict(getattr(evaluation, "evidence", None) or {})
             try:
-                sink(
+                candidate_id = sink(
                     timestamp=event.timestamp,
                     asset=event.asset,
                     entry_price=event.price,
@@ -1075,9 +1176,12 @@ class TriggerEngine:
                         else None
                     ),
                 )
+                if candidate_id:
+                    candidate_ids[id(evaluation)] = str(candidate_id)
             except Exception:
                 # Ledger failures must never affect trading.
                 continue
+        return candidate_ids
 
     def _generate_package_signal(
         self,
@@ -1135,7 +1239,13 @@ class TriggerEngine:
                 float(event.timestamp),
                 levels=event.levels,
             )
-            for reading in candidate_readings(event.event_id, candidate_policy):
+            for reading in candidate_readings(
+                event.event_id,
+                candidate_policy,
+                include_event2_continuation=bool(
+                    getattr(engine, "supports_event2_continuation", False)
+                ),
+            ):
                 direction = candidate_direction(
                     reading,
                     event.event_direction,
@@ -1307,6 +1417,28 @@ class TriggerEngine:
                 },
             )
             card_by_item[id(item)] = card
+            context_gate = getattr(self.calibration, "context_card_gate", None)
+            if (
+                context_gate is not None
+                and getattr(context_gate, "enabled", False)
+                and item["action"] == "place"
+            ):
+                gate_failures = (
+                    ["context_veto:context_card_unavailable"]
+                    if card is None
+                    else list(context_gate.evaluate(card))
+                )
+                if gate_failures:
+                    item["action"] = "skip_context"
+                    reason = ";".join(gate_failures)
+                    decision = None
+                    self._bump(state, "abstain:context_card")
+                    if isinstance(card, dict):
+                        card["context_gate_failures"] = gate_failures
+                        trained_opinion = (card.get("model_opinion") or {}).get("trained")
+                        if isinstance(trained_opinion, dict):
+                            trained_opinion["admitted"] = False
+                            trained_opinion["reason"] = reason
             playbook_decision = None
             if card is not None and self.playbook_matcher is not None:
                 playbook_decision = self._evaluate_playbook(
@@ -1359,18 +1491,34 @@ class TriggerEngine:
                     context_card=card,
                 )
             )
-        self._emit_candidates(state, evaluations)
+        candidate_ids = self._emit_candidates(state, evaluations)
+        for item, evaluation in zip(candidates, evaluations):
+            item["candidate_id"] = candidate_ids.get(id(evaluation))
 
         competition_items: list[dict] = []
+        use_scorecard_rank = (
+            self.playbook_matcher is not None
+            and self.playbook_matcher.mode == "enforce"
+        )
         for item in candidates:
             card = card_by_item.get(id(item)) or {}
             rank_score, rank_source, _ = _rank_from_card(
-                card, item["probability"], item["probability"]
+                card,
+                item["probability"],
+                item["probability"],
+                use_scorecard=use_scorecard_rank,
             )
             direction = "CALL" if int(item["direction"]) > 0 else "PUT"
+            event = item["event"]
+            stable_key = (
+                f"{event.asset}|{float(event.timestamp):.6f}|"
+                f"{int(event.event_id)}|{item['reading']}|{direction}|"
+                f"{event.trigger_level}"
+            )
             competition_items.append(
                 {
-                    "key": id(item),
+                    "key": stable_key,
+                    "candidate_id": item.get("candidate_id"),
                     "item": item,
                     "event": item["event"],
                     "reading": item["reading"],
@@ -1388,6 +1536,8 @@ class TriggerEngine:
                         if item["action"] == "skip_open"
                         else "cooldown"
                         if item.get("cooling")
+                        else item.get("reason")
+                        if item["action"] == "skip_context"
                         else "below_threshold"
                     ),
                     "context_card": card,
@@ -1395,9 +1545,16 @@ class TriggerEngine:
                     "rank_source": rank_source,
                 }
             )
+        ranked_competition_items = sorted(
+            competition_items,
+            key=lambda item: (-float(item.get("rank_score", 0.0)), str(item.get("key"))),
+        )
         admitted_items = [item for item in competition_items if item["admitted"]]
-        competition_enabled = (
-            self.playbook_matcher is not None
+        # Shadow/off playbook modes must not change order selection: they
+        # keep the same probability ranking the engine would use without the
+        # playbook. Only enforce mode lets the scorecard rank candidates.
+        competition_enabled = bool(admitted_items) and (
+            (self.playbook_matcher is not None and self.playbook_matcher.mode == "enforce")
             or getattr(state, "decision_sink", None) is not None
         )
         if competition_enabled:
@@ -1415,10 +1572,18 @@ class TriggerEngine:
                 ),
                 default=None,
             )
+            winner_entry = next(
+                (
+                    entry
+                    for entry in competition_items
+                    if entry["item"] is legacy_best
+                ),
+                None,
+            ) if legacy_best is not None else None
             competition = {
-                "clear": legacy_best is not None,
-                "winner": {"item": legacy_best} if legacy_best is not None else None,
-                "ranked": competition_items,
+                "clear": winner_entry is not None,
+                "winner": winner_entry,
+                "ranked": ranked_competition_items,
                 "gate": None,
                 "gap": None,
             }
@@ -1485,6 +1650,12 @@ class TriggerEngine:
                     "gate": "shadow_probation",
                     "reason": "Shadow confirmation trade is still open",
                 }
+            elif any(item["action"] == "skip_context" for item in candidates):
+                self._bump(state, "abstain:context_card")
+                self.last_rejection = {
+                    "gate": "context_card",
+                    "reason": "Candidates rejected by the context card gate",
+                }
             elif any(item["action"] == "skip_playbook" for item in candidates):
                 self._bump(state, "abstain:playbook")
                 self.last_rejection = {
@@ -1520,7 +1691,7 @@ class TriggerEngine:
         self._record_decisions(
             state,
             competition_items,
-            selected_key=id(best),
+            selected_key=competition["winner"].get("key"),
             competition=competition,
         )
         self._recent[best["key"]] = float(best["event"].timestamp)

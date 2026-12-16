@@ -178,6 +178,11 @@ scorecard.
 discovery parquet, or a run directory. `evaluate-matcher` reads the discovery
 parquets split by `discovery`, `holdout`, and `live_validation`, applies the
 matcher policy, and writes `data/playbooks/{version}/matcher_evaluation.{json,md}`.
+Both `validate` and `evaluate-matcher` apply same-tick duplicate/conflict
+handling and the 60-second per-asset cooldown before reporting placed trades
+and sizing simulation, so candidate rows are not counted as multiple orders.
+New frozen manifests store repo-relative paths; `v1` remains the historical
+frozen bundle with its original hashes.
 
 Matcher-policy owns:
 

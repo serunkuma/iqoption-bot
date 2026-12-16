@@ -94,138 +94,31 @@ def _flatten_card(
     split: str,
     source_session: str,
 ) -> Dict[str, Any]:
-    row: Dict[str, Any] = {
+    """Flatten a context card using the same field map as runtime serving."""
+    from .playbook_matcher import flatten_candidate
+
+    candidate = {
         "asset": asset,
         "timestamp": float(event.timestamp),
-        "day": _day_utc(float(event.timestamp)),
-        "split": split,
-        "provenance": provenance,
-        "source_session": source_session,
         "event_id": int(event.event_id),
         "reading": reading,
         "direction": str(direction).upper(),
         "trigger_level": str(event.trigger_level),
         "entry_price": float(event.price),
-        "pip_size": float(pip_size),
-        "context_card_schema_version": card.get("schema_version"),
-        "policy_version": card.get("policy_version"),
-        "card_missing_sections": ",".join(card.get("missing_sections") or []),
-        "structure.poc_migration_3v7": _q(
-            (event.features or {}).get("poc_migration_3v7")
-        ),
-        "structure.va_overlap_3v7": _q((event.features or {}).get("va_overlap_3v7")),
+        "features": dict(event.features or {}),
+        "levels": dict(event.levels or {}),
     }
-    # Event features are retained for audit and for future v5 feature work.
-    for key, value in (event.features or {}).items():
-        number = _q(value)
-        if number is not None:
-            row[f"event_feature.{key}"] = number
-    for key, value in (event.levels or {}).items():
-        number = _q(value)
-        if number is not None:
-            row[f"event_level.{key}"] = number
-    location = card.get("location") or {}
-    row["location.available"] = bool(location.get("available"))
-    row["location.position_vs_value"] = location.get("position_vs_value")
-    row["location.zone_3"] = _q(location.get("zone_3"))
-    row["location.outside_value_atr"] = _q(location.get("outside_value_atr"))
-    row["location.range_pos_8"] = _q(location.get("range_pos_8"))
-    row["location.trigger_level"] = location.get("trigger_level")
-    row["location.at_level_json"] = _json(location.get("at_level") or [])
-    for key, value in (location.get("distances_atr") or {}).items():
-        row[f"location.distances_atr.{key}"] = _q(value)
-    for key, value in (location.get("distances") or {}).items():
-        row[f"location.distances.{key}"] = _q(value)
-    for key in ("poc_3", "vah_3", "val_3", "high_3", "low_3", "high_7", "low_7", "atr_7"):
-        number = _q((location.get("levels") or {}).get(key))
-        if number is not None:
-            row[f"location.level.{key}"] = number
-    auction = card.get("auction_state") or {}
-    row["auction_state.available"] = bool(auction.get("available"))
-    row["auction_state.label"] = auction.get("label")
-    row["auction_state.rule_id"] = auction.get("rule_id")
-    row["auction_state.explanation"] = auction.get("explanation")
-    for key, value in (auction.get("evidence") or {}).items():
-        number = _q(value)
-        if number is not None:
-            row[f"auction_state.evidence.{key}"] = number
-    structure = card.get("structure") or {}
-    row["structure.available"] = bool(structure.get("available"))
-    row["structure.short_term"] = structure.get("short_term")
-    row["structure.breakout_state"] = structure.get("breakout_state")
-    row["structure.failed_breakout"] = bool(structure.get("failed_breakout"))
-    row["structure.rule_id"] = structure.get("rule_id")
-    row["structure.breakout_rule_id"] = structure.get("breakout_rule_id")
-    one_hour = structure.get("one_hour") or {}
-    row["structure.one_hour.ready"] = bool(one_hour.get("ready"))
-    row["structure.one_hour.break_state"] = one_hour.get("break_state")
-    row["structure.one_hour.break_direction"] = one_hour.get("break_direction")
-    row["structure.one_hour.source"] = one_hour.get("source")
-    volatility = card.get("volatility") or {}
-    row["volatility.available"] = bool(volatility.get("available"))
-    row["volatility.state"] = volatility.get("state")
-    row["volatility.rule_id"] = volatility.get("rule_id")
-    for key in (
-        "atr_7",
-        "atr_7_pct_price",
-        "range_3_atr",
-        "recent_range_ratio",
-        "recent_tr_avg",
-        "prior_tr_avg",
-    ):
-        row[f"volatility.{key}"] = _q(volatility.get(key))
-    path = card.get("path") or {}
-    row["path.available"] = bool(path.get("available"))
-    row["path.schema_version"] = path.get("schema_version")
-    row["path.path_ticks_used"] = path.get("path_ticks_used")
-    for key, value in (path.get("features") or {}).items():
-        number = _q(value)
-        if number is not None:
-            row[f"path_feature.{key}"] = number
-    walk = card.get("tick_walk_180s") or {}
-    row["tick_walk_180s.available"] = bool(walk.get("available"))
-    row["tick_walk_180s.window_seconds"] = walk.get("window_seconds")
-    for key in (
-        "tick_count",
-        "tick_density_per_second",
-        "start_price",
-        "end_price",
-        "net_move_points",
-        "net_move_atr3",
-        "high",
-        "low",
-        "range",
-        "range_position",
-        "trend_persistence",
-        "trend_label",
-        "final_30s_impulse_points",
-        "final_30s_impulse_atr3",
-        "max_favorable_excursion_points",
-        "max_adverse_excursion_points",
-        "max_favorable_excursion_atr3",
-        "max_adverse_excursion_atr3",
-        "coverage_seconds",
-    ):
-        value = walk.get(key)
-        if isinstance(value, bool) or value is None or isinstance(value, str):
-            row[f"tick_walk_180s.{key}"] = value
-        else:
-            row[f"tick_walk_180s.{key}"] = _q(value)
-    row["tick_walk_180s.aligned_with_side"] = walk.get("aligned_with_side")
-    row["tick_walk_180s.against_side"] = walk.get("against_side")
-    net_atr = _q(walk.get("net_move_atr3"))
-    row["tick_walk_180s.abs_net_move_atr3"] = abs(net_atr) if net_atr is not None else None
-    session = card.get("session") or {}
-    row["session.available"] = bool(session.get("available"))
-    row["session.phase"] = session.get("phase")
-    row["session.rule_id"] = session.get("rule_id")
-    row["session.schedule_available"] = bool(session.get("schedule_available"))
-    row["session.is_open"] = session.get("is_open")
-    row["session.entry_allowed"] = session.get("entry_allowed")
-    row["session.minutes_since_open"] = _q(session.get("minutes_since_open"))
-    row["session.minutes_to_close"] = _q(session.get("minutes_to_close"))
-    row["session.weekday"] = session.get("weekday")
-    row["session.local"] = session.get("local")
+    row = flatten_candidate(candidate, card)
+    row.update(
+        {
+            "day": _day_utc(float(event.timestamp)),
+            "split": split,
+            "provenance": provenance,
+            "source_session": source_session,
+            "pip_size": float(pip_size),
+            "card_missing_sections": ",".join(card.get("missing_sections") or []),
+        }
+    )
     return row
 
 

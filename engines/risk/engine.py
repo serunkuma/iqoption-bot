@@ -333,6 +333,10 @@ class RiskEngine:
             if balance_cap < cap - 1e-9:
                 cap = balance_cap
                 cap_applied = "max_stake_pct_balance"
+        if balance is not None and float(balance) < cap - 1e-9:
+            # Never let conviction sizing exceed the available balance.
+            cap = float(balance)
+            cap_applied = "balance"
         if broker_max_stake is not None and float(broker_max_stake) < cap - 1e-9:
             cap = float(broker_max_stake)
             cap_applied = "broker_max_stake"

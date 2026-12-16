@@ -26,7 +26,33 @@ It works for both manual and trained engine modes.
 
 The paper `settings.json` keeps `signal_only: false`; the flag/field is the
 safe override for first manual runs, matcher-policy experiments, v5 package
-testing, and label collection.
+testing, and label collection. `settings.manual.json` is the ready-to-run
+manual paper configuration (all lanes pointed at the manual profile
+calibration, `signal_only: true`, playbook `v1` in shadow mode, `balanced`
+profile active). Signal-only execution tracks hypothetical 60s settlements so
+fixed/martingale/dynamic risk sequences advance without sending orders.
+
+Coexistence contracts:
+
+- **Shadow playbook mode is order-neutral.** It logs `playbook_decision` on
+  candidate cards/decisions but does not rank by scorecard total and does not
+  apply playbook/veto rejection. Only `enforce` may change selection or block
+  orders.
+- **Manual/trained engine parity:** manual and trained paths share cooldown
+  (`signal_cooldown_seconds` keyed by event/trigger), open-trade occupancy,
+  context-card gate, and re-entry-chain gates. Manual mode additionally applies
+  the preloaded profile registry; trained mode keeps its package scoring.
+- **Candidate family compatibility:** existing v4 trained packages keep their
+  legacy six-family universe (no event-2 continuation) unless their metadata
+  explicitly declares `event2_continuation: true`. Manual profiles, the
+  playbook scanner, and newly trained ten-family packages use all ten families.
+  Manual default weights now include event-2 continuation.
+- **Journal linkage:** runtime decision rows and labels carry the ledger
+  `candidate_id`; replay writes through the same `DecisionJournal` schema under
+  `data/decisions/replay/{run_id}` and analytics merge replay and auto rows.
+- **Validation/backtest realism:** playbook validation and matcher evaluation
+  collapse same-timestamp duplicates, skip opposite-direction conflicts, and
+  apply the 60-second per-asset cooldown before computing placed-trade stats.
 
 ---
 
@@ -175,13 +201,19 @@ need no separate reconstruction path.
 
 ## Safety rules
 
-- Signal-only never sends orders and does not require broker balance checks.
+- Signal-only never sends orders and does not require broker balance checks;
+  its hypothetical settlements update the risk sequence for journaling only.
 - Paper/demo/live execution still goes through guard, payout floor, kill switch,
-  balance, exposure, and risk caps.
-- Watch playbooks and `watch` decisions never auto-amplify stake.
+  balance, exposure, and risk caps. Dynamic stake is validated to require an
+  enabled playbook and never exceeds available balance when balance is supplied.
+- Watch playbooks and `watch` decisions never auto-amplify stake. In `shadow`
+  mode an underlying engine admission is unchanged by the matcher; use
+  `enforce` to make watch/veto block orders.
 - Settings, matcher policy, scorecard override, profiles, and frozen bundle are
   static for the run.
 - Replay never uses future labels or future ticks in features/scores.
+- A flat 180s tick walk is neither aligned nor against the trade; it does not
+  trigger against-trend vetoes or countertrend penalties.
 
 ---
 

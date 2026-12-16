@@ -982,6 +982,7 @@ async def _consume(
                     ),
                     balance=balance,
                     payout=payout,
+                    broker_max_stake=max_stake_limit(settings),
                 )
                 if not risk_decision.allowed:
                     status.event(

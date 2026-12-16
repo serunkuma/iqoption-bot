@@ -144,6 +144,14 @@ def _paths(version: str) -> Dict[str, Path]:
     }
 
 
+def _display_path(path: Path) -> str:
+    """Repo-relative POSIX path for portable frozen artifacts."""
+    try:
+        return Path(path).resolve().relative_to(ROOT.resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
 def _settings():
     return load_settings("settings.json", repo_root=ROOT)
 
@@ -729,7 +737,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
             "validation_synthetic": ["synthetic_5s"],
             "validation_live": ["live"],
             "splits": date_ranges(),
-            "corpus_manifest": str(paths["inventory"]),
+            "corpus_manifest": _display_path(paths["inventory"]),
         },
         "global_vetoes": GLOBAL_VETOES,
         "gates": GATE_CONFIG,
@@ -940,31 +948,57 @@ def _matched_split(rows: Sequence[Mapping[str, Any]], playbook: Mapping[str, Any
     return matched
 
 
-def _score_selected(
-    rows: Sequence[Mapping[str, Any]],
-    playbook: Mapping[str, Any],
-    scorecard: Mapping[str, Any],
+def _place_selected_rows(
+    candidates: Sequence[Mapping[str, Any]],
+    *,
+    cooldown_seconds: float = 60.0,
 ) -> List[Dict[str, Any]]:
-    selected = []
-    for row in rows:
-        result = score_row(
-            row,
-            str(playbook["id"]),
-            scorecard,
-            global_vetoes=GLOBAL_VETOES,
-            playbook_vetoes=playbook.get("vetoes") or (),
+    """Apply same-tick conflict/dedupe and per-asset cooldown to selections."""
+    grouped: Dict[tuple[str, float], List[Mapping[str, Any]]] = defaultdict(list)
+    for item in candidates:
+        asset = str(item.get("asset") or "")
+        stamp = round(float(item.get("timestamp") or 0.0), 6)
+        grouped[(asset, stamp)].append(item)
+    chosen: List[Mapping[str, Any]] = []
+    for key, items in grouped.items():
+        directions = {
+            str(item.get("direction") or "").upper() for item in items
+        }
+        if len(directions) > 1:
+            continue  # opposite-direction candidates conflict within the tick
+        best = max(
+            items,
+            key=lambda item: (
+                float(item.get("rank_score", 0.0) or 0.0),
+                str(item.get("candidate_id") or item.get("decision_id") or ""),
+            ),
         )
-        if result["passed"]:
-            selected.append(row)
-    return selected
+        chosen.append(best)
+    chosen.sort(
+        key=lambda item: (
+            str(item.get("asset") or ""),
+            float(item.get("timestamp") or 0.0),
+        )
+    )
+    placed: List[Dict[str, Any]] = []
+    last_entry: Dict[str, float] = {}
+    for item in chosen:
+        asset = str(item.get("asset") or "")
+        stamp = float(item.get("timestamp") or 0.0)
+        previous = last_entry.get(asset)
+        if previous is not None and stamp - previous < cooldown_seconds:
+            continue
+        last_entry[asset] = stamp
+        placed.append(dict(item))
+    return placed
 
 
-def _simulate_holdout(
+def _score_selected_with_details(
     rows: Sequence[Mapping[str, Any]],
     playbook: Mapping[str, Any],
     scorecard: Mapping[str, Any],
-) -> Dict[str, Any]:
-    by_asset: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+) -> List[tuple[Dict[str, Any], Dict[str, Any]]]:
+    selected: List[tuple[Dict[str, Any], Dict[str, Any]]] = []
     for row in rows:
         if not match_playbook_dna(row, playbook):
             continue
@@ -979,16 +1013,34 @@ def _simulate_holdout(
             playbook_vetoes=playbook.get("vetoes") or (),
         )
         if result["passed"]:
-            by_asset[str(row.get("asset"))].append(row)
-    placed: List[Dict[str, Any]] = []
-    for asset, asset_rows in by_asset.items():
-        last_entry: Optional[float] = None
-        for row in sorted(asset_rows, key=lambda item: float(item.get("timestamp") or 0.0)):
-            stamp = float(row.get("timestamp") or 0.0)
-            if last_entry is not None and stamp - last_entry < 60.0:
-                continue
-            last_entry = stamp
-            placed.append(row)
+            selected.append((dict(row), result))
+    return selected
+
+
+def _score_selected(
+    rows: Sequence[Mapping[str, Any]],
+    playbook: Mapping[str, Any],
+    scorecard: Mapping[str, Any],
+) -> List[Dict[str, Any]]:
+    return [row for row, _ in _score_selected_with_details(rows, playbook, scorecard)]
+
+
+def _simulate_holdout(
+    rows: Sequence[Mapping[str, Any]],
+    playbook: Mapping[str, Any],
+    scorecard: Mapping[str, Any],
+) -> Dict[str, Any]:
+    selected = _score_selected_with_details(rows, playbook, scorecard)
+    candidates = []
+    for row, result in selected:
+        candidates.append(
+            {
+                **row,
+                "direction": row.get("direction"),
+                "rank_score": float(result.get("total_score", 0) or 0),
+            }
+        )
+    placed = _place_selected_rows(candidates)
     return _labelled_stats(placed)
 
 
@@ -1080,11 +1132,10 @@ def cmd_validate(args: argparse.Namespace) -> int:
             matched = _matched_split(rows, playbook)
             raw_matched_by_split[split] = matched
             stats = _labelled_stats(matched)
-            selected = _score_selected(matched, playbook, scorecard)
-            selected_stats = _labelled_stats(selected)
+            selected_stats = _simulate_holdout(rows, playbook, scorecard)
             stats["scorecard_selected"] = selected_stats
             if split == "holdout":
-                stats["simulated_scorecard"] = _simulate_holdout(rows, playbook, scorecard)
+                stats["simulated_scorecard"] = selected_stats
             study[split] = stats
             scorecard_study[split] = selected_stats
         # The tradeable unit is the playbook + scorecard selection.  Gates are
@@ -1494,8 +1545,7 @@ def cmd_evaluate_matcher(args: argparse.Namespace) -> int:
         family_selected: Dict[str, int] = Counter()
         per_playbook: Dict[str, Dict[str, Any]] = {}
         band_counts: Dict[str, int] = Counter()
-        eligible_rows: List[Dict[str, Any]] = []
-        sizing_rows: List[Dict[str, Any]] = []
+        eligible_records: List[Dict[str, Any]] = []
         for row in rows:
             decision = matcher.evaluate_row(row, payout=payout)
             key = str(decision.get("decision") or "unknown")
@@ -1507,41 +1557,62 @@ def cmd_evaluate_matcher(args: argparse.Namespace) -> int:
                 family_coverage[family] += 1
             sizing = decision.get("sizing") or {}
             if decision.get("eligible"):
-                eligible_rows.append(row)
-                family_selected[family] += 1
-                band_counts[str(sizing.get("band_id"))] += 1
-                sizing_rows.append(
+                eligible_records.append(
                     {
+                        "row": row,
+                        "decision": decision,
                         "asset": row.get("asset"),
                         "timestamp": row.get("timestamp"),
+                        "direction": row.get("direction"),
                         "outcome": row.get("outcome"),
-                        "band_id": sizing.get("band_id"),
-                        "band_cap": sizing.get("band_cap"),
-                        "conviction": sizing.get("conviction"),
+                        "family": family,
+                        "rank_score": (decision.get("scorecard") or {}).get("total_score", 0),
+                        "candidate_id": row.get("candidate_id"),
                     }
                 )
-                pb_id = str(decision.get("playbook_id"))
-                bucket = per_playbook.setdefault(
-                    pb_id,
-                    {
-                        "playbook_id": pb_id,
-                        "status": decision.get("status"),
-                        "n": 0,
-                        "wins": 0,
-                        "losses": 0,
-                        "ev": None,
-                        "win_rate": None,
-                        "avg_conviction": 0.0,
-                        "avg_band_cap": 0.0,
-                    },
-                )
-                outcome = str(row.get("outcome") or "").lower()
-                if outcome in ("win", "loss"):
-                    bucket["n"] += 1
-                    bucket["wins"] += 1 if outcome == "win" else 0
-                    bucket["losses"] += 1 if outcome == "loss" else 0
-                    bucket["avg_conviction"] += float(sizing.get("conviction") or 0.0)
-                    bucket["avg_band_cap"] += float(sizing.get("band_cap") or 1.0)
+        raw_eligible_n = len(eligible_records)
+        placed_records = _place_selected_rows(eligible_records)
+        eligible_rows: List[Dict[str, Any]] = []
+        sizing_rows: List[Dict[str, Any]] = []
+        for record in placed_records:
+            row = record["row"]
+            decision = record["decision"]
+            sizing = decision.get("sizing") or {}
+            eligible_rows.append(row)
+            family_selected[str(record.get("family"))] += 1
+            band_counts[str(sizing.get("band_id"))] += 1
+            sizing_rows.append(
+                {
+                    "asset": row.get("asset"),
+                    "timestamp": row.get("timestamp"),
+                    "outcome": row.get("outcome"),
+                    "band_id": sizing.get("band_id"),
+                    "band_cap": sizing.get("band_cap"),
+                    "conviction": sizing.get("conviction"),
+                }
+            )
+            pb_id = str(decision.get("playbook_id"))
+            bucket = per_playbook.setdefault(
+                pb_id,
+                {
+                    "playbook_id": pb_id,
+                    "status": decision.get("status"),
+                    "n": 0,
+                    "wins": 0,
+                    "losses": 0,
+                    "ev": None,
+                    "win_rate": None,
+                    "avg_conviction": 0.0,
+                    "avg_band_cap": 0.0,
+                },
+            )
+            outcome = str(row.get("outcome") or "").lower()
+            if outcome in ("win", "loss"):
+                bucket["n"] += 1
+                bucket["wins"] += 1 if outcome == "win" else 0
+                bucket["losses"] += 1 if outcome == "loss" else 0
+                bucket["avg_conviction"] += float(sizing.get("conviction") or 0.0)
+                bucket["avg_band_cap"] += float(sizing.get("band_cap") or 1.0)
         for bucket in per_playbook.values():
             n = int(bucket["n"])
             if n:
@@ -1553,6 +1624,7 @@ def cmd_evaluate_matcher(args: argparse.Namespace) -> int:
         total_rows = len(rows)
         selected_stats: Dict[str, Any] = {
             "n": len(eligible_rows),
+            "eligible_raw": raw_eligible_n,
             "coverage": round(len(eligible_rows) / total_rows, 6) if total_rows else 0.0,
         }
         decided = [
@@ -1671,14 +1743,14 @@ def cmd_freeze(args: argparse.Namespace) -> int:
         "provenance": playbook.get("provenance", {}),
         "gates": playbook.get("gates", GATE_CONFIG),
         "splits": date_ranges(),
-        "corpus_inventory": str(paths["inventory"]),
-        "scan_manifest": str(paths["scan_manifest"]),
+        "corpus_inventory": _display_path(paths["inventory"]),
+        "scan_manifest": _display_path(paths["scan_manifest"]),
         "reports": {
-            "validation_json": str(paths["validation_json"]),
-            "validation_md": str(paths["validation_md"]),
-            "profile_md": str(paths["profile_md"]),
-            "profile_json": str(paths["profile_json"]),
-            "review_packets": str(paths["walk"]),
+            "validation_json": _display_path(paths["validation_json"]),
+            "validation_md": _display_path(paths["validation_md"]),
+            "profile_md": _display_path(paths["profile_md"]),
+            "profile_json": _display_path(paths["profile_json"]),
+            "review_packets": _display_path(paths["walk"]),
         },
         "status_counts": dict(
             Counter(str(item.get("status")) for item in playbook.get("playbooks") or [])

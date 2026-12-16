@@ -60,6 +60,12 @@ class TrainedPackageEngine:
         self.candidate_policy = str(
             metadata.get("candidate_policy") or CANDIDATE_POLICY_FULL
         )
+        # v4 packages predate event-2 continuation and must keep the legacy
+        # six-family universe; packages trained on the ten-family schema set
+        # this flag explicitly.
+        self.supports_event2_continuation = bool(
+            metadata.get("event2_continuation", False)
+        )
         self.assets = list(metadata.get("assets") or [metadata.get("asset", asset)])
         self.filter_threshold = float(metadata["filter"]["threshold"])
         self.payout_rate = float(metadata["filter"].get("payout_rate", 0.86))

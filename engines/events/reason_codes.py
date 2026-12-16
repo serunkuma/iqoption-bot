@@ -118,6 +118,16 @@ def reason_codes_from_text(reason: str, decision: str = "", vetoes: Sequence[str
         codes.append("signal_expired")
     if "playbook_" in text or "context_card" in text:
         codes.append("rule_violation")
+        if "below_score" in text or "below_threshold" in text:
+            codes.append("playbook_below_score")
+        elif "no_playbook" in text or "no_matching_playbook" in text or "no match" in text:
+            codes.append("playbook_no_match")
+        elif "excluded" in text:
+            codes.append("playbook_excluded")
+        elif "watch" in text:
+            codes.append("watch_status")
+        else:
+            codes.append("playbook_veto")
     if "below_threshold" in text or "below_score" in text or "below" in text:
         codes.append("score_below_cutoff")
     if "shadow_probation" in text or "watch" in text:

@@ -411,6 +411,7 @@ def train_two_model_package(
     metadata = {
         "artifact_schema_version": TRAINED_PACKAGE_SCHEMA_VERSION,
         "candidate_policy": candidate_policy,
+        "event2_continuation": True,
         "package_kind": "asset_specific" if len(asset_columns) == 1 else "pooled",
         "feature_schema_version": FEATURE_SCHEMA_VERSION,
         "event_feature_names": list(FEATURE_NAMES),

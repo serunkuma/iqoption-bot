@@ -71,6 +71,7 @@ class _PendingDecision:
     timestamp: float
     entry_price: float
     direction_code: int
+    candidate_id: Optional[str] = None
     expiry: int = DECISION_LABEL_SECONDS
     resolved: bool = False
     missing: bool = False
@@ -101,6 +102,7 @@ class DecisionJournal:
         self.directory = self.root / source / run_id
         self._sequence = 0
         self._pending: Dict[str, _PendingDecision] = {}
+        self._candidate_ids: Dict[str, Optional[str]] = {}
         self._decisions: Optional[TextIO] = None
         self._labels: Optional[TextIO] = None
         if self.enabled:
@@ -159,6 +161,7 @@ class DecisionJournal:
         clear_winner: Optional[bool] = None,
         signal_conflict: Optional[bool] = None,
         context_card: Optional[Mapping[str, Any]] = None,
+        schedule_label: bool = True,
     ) -> Optional[str]:
         """Append one decision row and schedule its forward label."""
         if not self.enabled or self._decisions is None:
@@ -227,13 +230,50 @@ class DecisionJournal:
         }
         self._decisions.write(json.dumps(row, separators=(",", ":"), default=str) + "\n")
         self._decisions.flush()
-        if direction_code is not None and float(entry_price) > 0:
+        self._candidate_ids[decision_id] = candidate_id
+        if schedule_label and direction_code is not None and float(entry_price) > 0:
             self._pending[decision_id] = _PendingDecision(
                 timestamp=float(timestamp),
                 entry_price=float(entry_price),
                 direction_code=direction_code,
+                candidate_id=candidate_id,
             )
         return decision_id
+
+    def write_known_label(
+        self,
+        decision_id: str,
+        *,
+        outcome: str,
+        win: Optional[bool],
+        label_timestamp: Optional[float] = None,
+        label_expiry: Optional[float] = None,
+        price: Optional[float] = None,
+        delta_price: Optional[float] = None,
+        expiry_seconds: int = DECISION_LABEL_SECONDS,
+        missing: bool = False,
+    ) -> None:
+        """Append a label resolved from an external ledger (e.g. replay)."""
+        if not self.enabled or self._labels is None:
+            return
+        row = {
+            "decision_id": decision_id,
+            "candidate_id": self._candidate_ids.get(decision_id),
+            "expiry_seconds": int(expiry_seconds),
+            "label_timestamp": None if label_timestamp is None else float(label_timestamp),
+            "label_expiry": None if label_expiry is None else float(label_expiry),
+            "price": None if price is None else float(price),
+            "delta_price": None if delta_price is None else float(delta_price),
+            "win": win,
+            "outcome": outcome,
+            "missing": bool(missing),
+        }
+        self._labels.write(json.dumps(row, separators=(",", ":")) + "\n")
+        self._labels.flush()
+        pending = self._pending.pop(decision_id, None)
+        if pending is not None:
+            pending.resolved = not missing
+            pending.missing = bool(missing)
 
     def on_tick(self, timestamp: float, price: float) -> None:
         if not self.enabled or self._labels is None or not self._pending:
@@ -286,7 +326,8 @@ class DecisionJournal:
             outcome = "win" if win else "loss"
         row = {
             "decision_id": decision_id,
-            "candidate_id": None,
+            "candidate_id": pending.candidate_id
+            or self._candidate_ids.get(decision_id),
             "expiry_seconds": pending.expiry,
             "label_timestamp": float(timestamp),
             "label_expiry": expiry,
@@ -304,6 +345,7 @@ class DecisionJournal:
             return
         row = {
             "decision_id": decision_id,
+            "candidate_id": self._candidate_ids.get(decision_id),
             "expiry_seconds": DECISION_LABEL_SECONDS,
             "label_expiry": expiry,
             "price": None,

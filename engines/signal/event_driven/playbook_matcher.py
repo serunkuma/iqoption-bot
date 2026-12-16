@@ -230,6 +230,7 @@ def flatten_candidate(
             merged_candidate.get("news_window")
             or card.get("news_window")
             or (merged_candidate.get("session") or {}).get("news_window")
+            or (card.get("session") or {}).get("news_window")
         ),
     }
     for key in ("event_id", "reading", "direction", "trigger_level"):
@@ -659,7 +660,8 @@ class PlaybookMatcher:
         )
         selection = profile.get("calibration_selection") or {}
         selection_win_rate = _num(selection.get("win_rate"))
-        profile_probability = _num(profile.get("probability_estimate"), 0.5) or 0.5
+        raw_profile_probability = _num(profile.get("probability_estimate"), 0.5) or 0.5
+        profile_probability = raw_profile_probability
         if selection_win_rate is not None:
             profile_probability = float(selection_win_rate)
             default_source = "scorecard_selection"
@@ -795,6 +797,7 @@ class PlaybookMatcher:
                     "calibration_n": profile.get("calibration_n"),
                 },
                 "probability_estimate": round(profile_probability, 6),
+                "profile_probability_estimate": round(raw_profile_probability, 6),
                 "probability_source": source,
                 "investigate": bool(disagreement and disagreement_action == "flag"),
                 "discretionary": derived,
@@ -832,6 +835,7 @@ class PlaybookMatcher:
                     ),
                     "breakeven": round(BREAKEVEN, 6),
                     "probability_estimate": round(profile_probability, 6),
+                    "profile_probability_estimate": round(raw_profile_probability, 6),
                     "probability_used": round(used_probability, 6),
                     "probability_source": source,
                     "edge": round(used_probability - BREAKEVEN, 6),
@@ -851,6 +855,8 @@ class PlaybookMatcher:
                     "band_cap": effective_band_cap,
                     "raw_band_cap": band_cap,
                     "probability_used": round(used_probability, 6),
+                    "probability_estimate": round(profile_probability, 6),
+                    "profile_probability_estimate": round(raw_profile_probability, 6),
                     "probability_source": source,
                     "components": components,
                     "weights": {k: round(v / conv_sum, 6) for k, v in conv_weights.items()},

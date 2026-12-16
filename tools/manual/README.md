@@ -43,10 +43,13 @@ reported as a legacy row rather than failing the tool.
 
 Runtime runs write `data/decisions/{mode}/{run_id}/decisions.jsonl` and
 `labels.jsonl`. Replay decisions written with `--write` go to
-`data/decisions/replay/{run_id}/decisions.jsonl`. Each row includes action,
-canonical reason codes, primary reason, scores, manual probability bucket,
-playbook/model opinions, active profile, policy hashes, candidate rank,
-`clear_winner`, and `signal_conflict`.
+`data/decisions/replay/{run_id}/decisions.jsonl` using the same
+`DecisionJournal` schema, including `candidate_id` and a matching `labels.jsonl`;
+journal/compare/backtest/dataset merge replay rows with the run's auto rows.
+Each row includes action, canonical reason codes, primary reason, scores,
+manual probability bucket, playbook/model opinions, active profile, policy
+hashes, candidate rank, `clear_winner`, and `signal_conflict`. Decision rows
+from runtime now carry the ledger `candidate_id`, and labels carry it too.
 
 Reason codes live in `engines/events/reason_codes.py`; see
 [`docs/system/23_MANUAL_MODE_AND_DECISION_JOURNAL.md`](../../docs/system/23_MANUAL_MODE_AND_DECISION_JOURNAL.md).

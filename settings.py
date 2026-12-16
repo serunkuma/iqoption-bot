@@ -404,6 +404,13 @@ class Settings:
                     f"signal.calibration_path is missing for {lane.asset.symbol}: "
                     f"{calibration}"
                 )
+        if self.execution.dynamic_stake.enabled and not (
+            self.playbook.enabled and self.playbook.mode in ("shadow", "enforce")
+        ):
+            raise SettingsError(
+                "execution.dynamic_stake requires playbook.enabled with "
+                "playbook.mode 'shadow' or 'enforce'"
+            )
         if self.mode == "paper":
             missing_payout = [
                 lane.symbol

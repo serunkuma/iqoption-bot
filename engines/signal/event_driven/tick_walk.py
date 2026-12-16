@@ -169,11 +169,18 @@ def summarize_tick_walk(
     max_favorable = None
     max_adverse = None
     aligned = None
+    against = None
     if side_code is not None:
         moves = [side_code * (price - start_price) for price in prices[1:]]
         max_favorable = max([0.0, *moves])
         max_adverse = min([0.0, *moves])
-        aligned = (side_code > 0 and net > 0) or (side_code < 0 and net < 0)
+        if abs(net) <= 1e-12:
+            # A flat walk is neither aligned with nor against either side.
+            aligned = False
+            against = False
+        else:
+            aligned = (side_code > 0 and net > 0) or (side_code < 0 and net < 0)
+            against = not aligned
 
     first_timestamp = window[0][0]
     last_timestamp = window[-1][0]
@@ -218,7 +225,7 @@ def summarize_tick_walk(
             else None
         ),
         "aligned_with_side": aligned,
-        "against_side": (not aligned) if aligned is not None else None,
+        "against_side": against,
     }
 
 

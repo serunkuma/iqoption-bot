@@ -15,10 +15,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
+from engines.events.reason_codes import (
+    DECISION_REASON_CODES,
+    normalize_reason_codes,
+)
 from engines.signal.event_driven.context_card import (
     render_context_card_markdown,
     render_context_card_text,
 )
+from engines.storage.decisions import DecisionJournal
 from settings import SettingsError, load_settings
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -289,6 +294,15 @@ def _load_journal(settings: Any, run: dict) -> tuple[List[dict], Dict[str, dict]
         for row in _read_jsonl(labels_path)
         if row.get("decision_id")
     }
+    # Replay decisions live under data/decisions/replay/{run_id}; include them
+    # in journal analytics so the learning loop sees both auto and replay rows.
+    replay_base = Path(settings.storage.decision_root) / "replay" / str(run["run_id"])
+    replay_decisions = _read_jsonl(replay_base / "decisions.jsonl")
+    if replay_decisions:
+        decisions.extend(replay_decisions)
+    for row in _read_jsonl(replay_base / "labels.jsonl"):
+        if row.get("decision_id"):
+            labels[str(row.get("decision_id"))] = row
     return decisions, labels
 
 
@@ -430,8 +444,14 @@ def _compare_manual_model(
     *,
     threshold: float,
     payout: float,
+    model: str = "v4",
 ) -> dict:
     by_key = {_candidate_key(row): row for row in data["rows"]}
+    by_id = {
+        str(row.get("candidate_id")): row
+        for row in data["rows"]
+        if row.get("candidate_id")
+    }
     quadrants = {
         "both_take": {"n": 0, "wins": 0, "losses": 0},
         "manual_only": {"n": 0, "wins": 0, "losses": 0},
@@ -439,8 +459,11 @@ def _compare_manual_model(
         "both_skip": {"n": 0, "wins": 0, "losses": 0},
     }
     unmatched = 0
+    unavailable_model_rows = 0
     for decision in decisions:
-        candidate = by_key.get(_candidate_key(decision))
+        candidate = by_id.get(str(decision.get("candidate_id"))) or by_key.get(
+            _candidate_key(decision)
+        )
         if candidate is None:
             unmatched += 1
             continue
@@ -454,6 +477,7 @@ def _compare_manual_model(
         if prob is None and candidate.get("calibrated"):
             prob = candidate.get("probability")
         if prob is None:
+            unavailable_model_rows += 1
             continue
         manual_take = str(decision.get("action")) == "take"
         model_take = float(prob) >= float(threshold)
@@ -483,9 +507,11 @@ def _compare_manual_model(
             else None
         )
     return {
+        "model": str(model),
         "threshold": threshold,
         "payout": payout,
         "unmatched_decisions": unmatched,
+        "unavailable_model_rows": unavailable_model_rows,
         "quadrants": quadrants,
     }
 
@@ -617,9 +643,16 @@ def _dataset_rows(
     labels: Mapping[str, dict],
 ) -> List[dict]:
     by_key = {_candidate_key(row): row for row in rows}
+    by_id = {
+        str(row.get("candidate_id")): row
+        for row in rows
+        if row.get("candidate_id")
+    }
     output = []
     for decision in decisions:
-        candidate = by_key.get(_candidate_key(decision))
+        candidate = by_id.get(str(decision.get("candidate_id"))) or by_key.get(
+            _candidate_key(decision)
+        )
         label = (
             labels.get(str(candidate.get("candidate_id")))
             if candidate is not None
@@ -838,12 +871,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             data,
             threshold=float(args.threshold),
             payout=payout,
+            model=str(args.model),
         )
         if args.json:
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0
         print(f"# Manual vs {args.model} comparison - {run['run_id']}")
-        print(f"threshold={result['threshold']} payout={result['payout']} unmatched={result['unmatched_decisions']}")
+        print(
+            f"model={result.get('model')} threshold={result['threshold']} "
+            f"payout={result['payout']} unmatched={result['unmatched_decisions']} "
+            f"unavailable_model_rows={result.get('unavailable_model_rows', 0)}"
+        )
         for label, bucket in result["quadrants"].items():
             wr = bucket.get("win_rate")
             ev = bucket.get("ev")
@@ -862,90 +900,141 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             date_value=args.date,
             limit=args.limit,
         )
-        write_path = (
-            Path(settings.storage.decision_root) / "replay" / str(run["run_id"]) / "decisions.jsonl"
+        replay_journal = (
+            DecisionJournal(
+                source="replay",
+                run_id=str(run["run_id"]),
+                root=Path(settings.storage.decision_root),
+                assets=settings.symbols,
+            )
+            if args.write
+            else None
         )
         print(f"# Manual replay - run {run['run_id']} ({args.mode or run['mode']})")
         print("Commands: take|skip|watch [reason_code ...] [score=N] [prob=P]  (q to quit)")
-        for index, row, offset in filtered:
-            print()
-            print(f"## {index + 1}. {row.get('candidate_id')}")
-            print(_candidate_header(row, offset))
-            card = row.get("context_card")
-            if card is not None:
-                print(render_context_card_text(card))
-            try:
-                line = input("decision> ").strip()
-            except (EOFError, KeyboardInterrupt):
-                break
-            if line.lower() in ("q", "quit", "exit"):
-                break
-            tokens = line.split()
-            action = tokens[0].lower() if tokens else "skip"
-            if action not in ("take", "skip", "watch"):
-                print("invalid action; recording skip")
-                action = "skip"
-            reason_tokens = []
-            manual_score = None
-            manual_prob = None
-            for token in tokens[1:]:
-                if token.lower().startswith("score="):
-                    try:
-                        manual_score = float(token.split("=", 1)[1])
-                    except ValueError:
-                        pass
-                elif token.lower().startswith("prob="):
-                    try:
-                        manual_prob = float(token.split("=", 1)[1])
-                    except ValueError:
-                        pass
-                elif token.lower() in (
-                    "location",
-                    "context_mismatch",
-                    "no_trigger",
-                    "invalidation_unclear",
-                    "against_trend",
-                    "model_disagreement",
-                    "volatility_unsuitable",
-                    "news",
-                    "rule_violation",
-                    "manual_take",
-                    "manual_skip",
-                    "manual_watch",
-                ):
-                    reason_tokens.append(token.lower())
-            reason = reason_tokens or [f"manual_{action}"]
-            outcome = _outcome_for(row, data)
-            print(f"Revealed outcome: {outcome}")
-            if args.write:
-                write_path.parent.mkdir(parents=True, exist_ok=True)
-                row_payload = {
-                    "schema_version": "1.0.0",
-                    "workflow": "replay",
-                    "execution_policy": "signal_only",
-                    "engine_mode": "manual",
-                    "timestamp": row.get("timestamp"),
-                    "asset": row.get("asset"),
-                    "candidate_id": row.get("candidate_id"),
-                    "event_id": row.get("event_id"),
-                    "reading": row.get("reading"),
-                    "direction": row.get("direction"),
-                    "trigger_level": row.get("trigger_level"),
-                    "entry_price": row.get("entry_price"),
-                    "action": action,
-                    "reason_codes": reason,
-                    "primary_reason": reason[0],
-                    "manual_score": manual_score,
-                    "manual_probability": manual_prob,
-                    "manual_probability_bucket": None,
-                    "outcome": outcome,
-                    "label": data["labels"].get(str(row.get("candidate_id"))),
-                    "revealed_at": datetime.now(timezone.utc).isoformat(),
-                }
-                with write_path.open("a", encoding="utf-8") as handle:
-                    handle.write(json.dumps(row_payload, sort_keys=True) + "\n")
-        if args.write:
-            print(f"\nReplay decisions written: {write_path}")
+        try:
+            for index, row, offset in filtered:
+                print()
+                print(f"## {index + 1}. {row.get('candidate_id')}")
+                print(_candidate_header(row, offset))
+                card = row.get("context_card")
+                if card is not None:
+                    print(render_context_card_text(card))
+                try:
+                    line = input("decision> ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    break
+                if line.lower() in ("q", "quit", "exit"):
+                    break
+                tokens = line.split()
+                action = tokens[0].lower() if tokens else "skip"
+                if action not in ("take", "skip", "watch"):
+                    print("invalid action; recording skip")
+                    action = "skip"
+                reason_tokens = []
+                manual_score = None
+                manual_prob = None
+                for token in tokens[1:]:
+                    lowered = token.lower()
+                    if lowered.startswith("score="):
+                        try:
+                            manual_score = float(token.split("=", 1)[1])
+                        except ValueError:
+                            pass
+                    elif lowered.startswith("prob="):
+                        try:
+                            manual_prob = float(token.split("=", 1)[1])
+                        except ValueError:
+                            pass
+                    else:
+                        if lowered == "news":
+                            lowered = "news_window"
+                        if lowered in DECISION_REASON_CODES or lowered in (
+                            "location",
+                            "context_mismatch",
+                            "no_trigger",
+                            "invalidation_unclear",
+                            "against_trend",
+                            "model_disagreement",
+                            "volatility_unsuitable",
+                        ):
+                            reason_tokens.append(lowered)
+                action_reason = f"manual_{action}"
+                reason_codes = normalize_reason_codes(
+                    [*reason_tokens, action_reason], action_reason
+                )
+                outcome = _outcome_for(row, data)
+                print(f"Revealed outcome: {outcome}")
+                if replay_journal is not None:
+                    decision_id = replay_journal.record(
+                        timestamp=float(row.get("timestamp") or 0.0),
+                        asset=str(row.get("asset") or ""),
+                        entry_price=float(row.get("entry_price") or 0.0),
+                        candidate_id=row.get("candidate_id"),
+                        event_id=row.get("event_id"),
+                        reading=row.get("reading"),
+                        direction=row.get("direction"),
+                        trigger_level=row.get("trigger_level"),
+                        workflow="replay",
+                        execution_policy="signal_only",
+                        engine_mode="manual",
+                        action=action,
+                        reason_codes=reason_codes,
+                        primary_reason=action_reason,
+                        scores=(
+                            {"manual_score": manual_score}
+                            if manual_score is not None
+                            else {}
+                        ),
+                        manual_probability=manual_prob,
+                        manual_probability_bucket=None,
+                        decision_source="manual_replay",
+                        operator_note="",
+                        context_card=card,
+                        schedule_label=False,
+                    )
+                    label = data["labels"].get(str(row.get("candidate_id"))) or {}
+                    if label and not label.get("missing"):
+                        win = label.get("win")
+                        delta_value = label.get("delta_price")
+                        if win is True:
+                            label_outcome = "win"
+                        elif win is False:
+                            label_outcome = "loss"
+                        elif delta_value is not None and abs(float(delta_value)) <= 1e-12:
+                            label_outcome = "draw"
+                        else:
+                            label_outcome = "unknown"
+                        replay_journal.write_known_label(
+                            str(decision_id),
+                            outcome=label_outcome,
+                            win=win,
+                            label_timestamp=label.get("label_timestamp"),
+                            label_expiry=(
+                                None
+                                if label.get("label_timestamp") is None
+                                else float(row.get("timestamp") or 0.0) + 60.0
+                            ),
+                            price=label.get("price"),
+                            delta_price=delta_value,
+                            missing=False,
+                        )
+                    else:
+                        replay_journal.write_known_label(
+                            str(decision_id),
+                            outcome="missing",
+                            win=None,
+                            label_expiry=float(row.get("timestamp") or 0.0) + 60.0,
+                            missing=True,
+                        )
+        finally:
+            if replay_journal is not None:
+                replay_journal.close()
+        if replay_journal is not None:
+            print(
+                "\nReplay decisions written: "
+                f"{replay_journal.directory / 'decisions.jsonl'}"
+            )
         return 0
 
     if args.command == "backtest":
