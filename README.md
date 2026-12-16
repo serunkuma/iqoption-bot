@@ -49,7 +49,7 @@ IQ trains **its own models on its own data**. No Pocket-trained artifact is impo
 - `live1`: live kind, bridge port `8766`, signal set `trained_v4_live` (live-scope v4 packages for US2000, gold, SPX, oil, DXY), fixed $1, `max_open_trades=5`, no martingale. Gold, SPX, oil, and DXY live manifests were owner-authorized without live-tick validation.
 - `--paper` and `--signal-only` are mutually exclusive. `--test` selects the gitignored full-copy `settings.test.json` sandbox on runner commands.
 - No `--settings` flag and no live confirmation flag. Bare `runner.py` lists known accounts and exits 2.
-- Signal sets: `trained_v4`, `trained_v4_live`, `manual` (`config/manual/`). Manual mode is selected per account (`accounts.<name>.signal_set = "manual"`) and hard-gated by the four probability bands in `config/playbooks/matcher-policy.json`: `below_breakeven`/unknown deny, `edge_low` fixed only, `edge_moderate`/`edge_high` allow with dynamic caps 1.5/2.0. Manual accounts require `playbook.enabled` with `shadow` or `enforce`.
+- Signal sets: `trained_v4`, `trained_v4_live`, `manual` (`config/manual/`). The active playbook is the **v2 hard cut** (`playbook.version: v2`, production statuses): deterministic integer scorecard points (15 max) -> shared day-blocked-OOF probability lookup table -> per-family integer score offset -> canonical **8-band** table (`below_breakeven`, `edge_low_1..3`, `edge_moderate_1..2`, `edge_high_1..2`; caps 1.0/1.0/1.0/1.0/1.25/1.5/1.75/2.0). `below_breakeven`/unknown deny, the three `edge_low_*` bands are fixed-only, the higher bands allow dynamic stake up to their caps. Manual accounts require `playbook.enabled` with `shadow` or `enforce`; manual probability is the v2 scorecard table lookup. Legacy manual profile files (currently pinned for gold) are untouched and their old four-band tables are ignored until profiles are recreated on v2.
 - Playbook `shadow` is order-neutral; only `enforce` uses scorecard ranking/conflict gates.
 
 ## Data Collection
@@ -150,7 +150,7 @@ iqoption-bot/
 ├── settings.json           # single tracked document; balance ids pinned
 ├── settings.test.json      # local gitignored sandbox (--test)
 ├── config/manual/          # profiles, shared scoring, gate/cooldown overlays
-├── config/playbooks/       # frozen v1 bundle + matcher policy (4 bands)
+├── config/playbooks/       # active frozen v2 bundle + matcher policy (8 bands); v1 historical
 ├── iqoption_api/           # Bridge, tick subscriptions, protocol shapes, Blitz orders
 ├── engines/                # Contracts, data, events, market, signal, risk, execution, storage, telemetry
 ├── chrome-extension/       # MV3 capture extension (explicit bridge port per Chrome profile)
@@ -163,7 +163,7 @@ iqoption-bot/
 ## What It Does Not Do Yet
 
 - No complete risk manager beyond fixed stake or optional explicit martingale/dynamic sizing, one position per asset, account max-open, payout floor, kill switch, and per-account day ledgers; the owner disabled daily-loss and session caps.
-- Manual mode is hard-gated by probability bands (`below_breakeven`/unknown deny, `edge_low` fixed only) and needs the playbook matcher enabled; the committed accounts use trained sets, so selecting manual is a `signal_set` config edit.
+- Manual mode is hard-gated by the canonical 8-band v2 table (`below_breakeven`/unknown deny, `edge_low_1..3` fixed only, graduated dynamic caps 1.25/1.5/1.75/2.0) and needs the playbook matcher enabled; the committed accounts use trained sets, so selecting manual is a `signal_set` config edit. The checked-in gold manual profile files predate v2 and must be recreated on the v2 scorecard/table before they are used.
 - `live1` runs five lanes with five concurrent fixed-$1 positions; four promoted live packages have no live-tick validation and five simultaneous positions have not been observed live.
 - Every traded asset needs its own open chart; `-op`/`:N` instruments stream only during exchange hours.
 - No evidence of positive expected value after payout. `settings.test.json` is a local sandbox; `--test` on a live account can place real orders.

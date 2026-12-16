@@ -84,6 +84,15 @@ def _resolve_event(settings: Settings) -> EventDrivenCalibration:
         condition_risk = dict(risk_payload["condition_risk"])
         condition_risk.setdefault("profile_id", risk_payload["profile_id"])
         calibration = replace(calibration, condition_risk=condition_risk)
+        if risk_payload.get("probability_bands"):
+            calibration = replace(
+                calibration,
+                probability_bands=tuple(
+                    dict(band)
+                    for band in risk_payload["probability_bands"]
+                ),
+                band_derivation=dict(risk_payload.get("band_derivation") or {}),
+            )
     calibration = _apply_lane_tick_sizes(calibration, settings)
     asset = settings.asset.symbol
     try:

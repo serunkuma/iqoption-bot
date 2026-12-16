@@ -81,7 +81,7 @@ Manual configuration (`config/manual/`):
 | `XAUUSD_op/balanced.json` | **currently pinned** candidate: balanced tier; pmin 0.49, gate 1, cooldown 45s, risk budget $20 / streak 6 |
 | `XAUUSD_op/aggressive.json` | candidate: higher-frequency tier; pmin 0.46, gate 0, cooldown 45s, risk budget $12 / streak 6 |
 
-All three are full static all-family gold manual profiles produced by `tools manual search-profiles --asset XAUUSD_op`: each owns fitted weights/caps/curve, profile probability bands (admission floor `edge_low` from the discovery search), score/probability floors, context gate, cooldown, `condition_risk`, and derivation metadata. `signal_sets.manual.profiles.XAUUSD_op` pins one at a time (`balanced.json` currently); changing profile is a startup configuration edit, never mid-run switching.
+All three are legacy pre-v2 static gold manual profiles produced by `tools manual search-profiles --asset XAUUSD_op`: they retain old weights/caps/curve/floors/cooldown and old four-band tables, which the v2 hard cut ignores. `signal_sets.manual.profiles.XAUUSD_op` still pins `balanced.json`; recreate it on the v2 scorecard/table before manual use. Changing profile is a startup configuration edit, never mid-run switching.
 
 Manual profiles are **full static trading configurations**, not overlays: each profile owns `weights`, `evidence_caps` (including the three 180s walk terms), the fitted score→probability `calibration` curve, `allowed_families`, `probability_bands` and `band_derivation`, score/probability floors, context gate, cooldown, and a static `condition_risk` envelope. There is **no registry, router, auto-route, hysteresis, or mid-run profile switching**; the pinned profile is loaded once and never swapped. Condition risk may change *runtime risk state* (`allow` / `cautious` / `wait`, drawdown/streak breach, shadow recovery) but never the profile, calibration, or wiring.
 
@@ -152,21 +152,27 @@ Ports are declared per account (`accounts.<name>.bridge_port`). One process bind
 
 | Key | Meaning |
 |---|---|
-| `enabled`, `mode`, `version` | Static matcher config; mode `off`/`shadow`/`enforce`; bundle `v1` |
-| `policy_path` | Default `config/playbooks/matcher-policy.json` (probability bands, derived features, vetoes, conviction weights) |
-| `scorecard_path` | Optional scorecard override pinned by hash |
-| `allow_statuses` | Default `["validated"]` |
+| `enabled`, `mode`, `version` | Static matcher config; mode `off`/`shadow`/`enforce`; bundle `v2` only (hard cut) |
+| `policy_path` | Default `config/playbooks/matcher-policy.json` (v2 canonical 8 probability bands, derived features, vetoes, conviction weights) |
+| `scorecard_path` | Optional v2 scorecard override pinned by hash |
+| `allow_statuses` | Default `["production"]`; allowed statuses `production`/`watch`/`excluded` |
 
-Probability bands in `matcher-policy.json` are the centralized admission vocabulary:
+The active frozen v2 bundle lives at `config/playbooks/v2/`: `playbook.json` (ten production families with integer `score_offset`), `scorecard.json` (six deterministic point axes, 15 max, shared day-blocked-OOF `probabilities_by_total` lookup table), `bands.json` (canonical 8-band schema and derivation metadata), and `manifest.json` (hashes include `bands.json`). `config/playbooks/matcher-policy.json` carries the global 8-band fallback; manual profiles and future trained risk profiles own per-profile thresholds. Legacy v1 files remain only as historical artifacts and are rejected by the runtime.
+
+Canonical 8-band admission/cap vocabulary (thresholds shown are the global fallback; the gold v2 table max is below break-even so global fallback denies rubric candidates until profiles pin their own thresholds):
 
 | Band | Min probability | Admission | Dynamic cap |
 |---|---:|---|---:|
 | `below_breakeven` | `0.0` | deny | `1.0` |
-| `edge_low` | `0.5376` | allow_fixed | `1.0` |
-| `edge_moderate` | `0.58` | allow | `1.5` |
-| `edge_high` | `0.62` | allow | `2.0` |
+| `edge_low_1` | `0.537634` | allow_fixed | `1.0` |
+| `edge_low_2` | `0.555` | allow_fixed | `1.0` |
+| `edge_low_3` | `0.57` | allow_fixed | `1.0` |
+| `edge_moderate_1` | `0.585` | allow | `1.25` |
+| `edge_moderate_2` | `0.60` | allow | `1.5` |
+| `edge_high_1` | `0.62` | allow | `1.75` |
+| `edge_high_2` | `0.65` | allow | `2.0` |
 
-Manual admission is hard-gated: a candidate is admitted only if its probability falls in `edge_low` or higher; below breakeven or unknown probability denies. Manual probability is the fitted manual calibration curve when fitted, otherwise the matcher's `probability_estimate`; therefore a manual account needs `playbook.enabled` with `shadow` or `enforce` (`off` or missing probability denies every manual candidate). Trained mode keeps its package threshold as the primary gate; the band is journaled as `probability_band` and caps dynamic stake. `edge_low` is fixed-stake only. Shadow playbook mode is order-neutral; only `enforce` uses scorecard ranking and conflict gates.
+Manual mode is hard-gated by its active 8-band table: `below_breakeven` or unknown probability denies; `edge_low_*` bands are fixed-stake only. Manual probability is the deterministic v2 scorecard calculation: component points -> axis points (0-15) -> playbook integer offset -> `probabilities_by_total` lookup; EV/edge are computed after probability and `risk_expectancy` is not a scorecard input. The journal records playbook/scorecard/bands hashes, axis points, total/effective score, probability, bands/cap, and condition state. Trained mode keeps its regression package probability as the primary gate; the v2 scorecard probability is journaled separately as the rubric baseline, and the active 8-band table caps dynamic stake. Shadow playbook mode is order-neutral; only `enforce` uses scorecard ranking and conflict gates.
 
 ---
 

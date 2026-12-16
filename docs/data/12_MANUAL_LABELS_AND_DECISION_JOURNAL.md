@@ -48,10 +48,13 @@ Decision fields:
 - `primary_reason`: one canonical code
 - `scores`: playbook axis score map, `total`, `max`, `min_total`,
   `rank_score`, `rank_source`, or raw manual score fields for legacy/no-playbook
-- `manual_probability`, `probability_band` (`below_breakeven`, `edge_low`,
-  `edge_moderate`, `edge_high`, or `unknown`) — canonical bands from
-  `config/playbooks/matcher-policy.json`; the old 5-point bucket is removed
-- `playbook`: id, status, confidence, decision, eligible, conviction, band
+- `manual_probability`, `probability_band` (one of the canonical v2 ids:
+  `below_breakeven`, `edge_low_1`, `edge_low_2`, `edge_low_3`,
+  `edge_moderate_1`, `edge_moderate_2`, `edge_high_1`, `edge_high_2`, or
+  `unknown`) - canonical 8-band vocabulary; the old 5-point bucket is removed
+- `playbook`: id, status, confidence, decision, eligible, conviction, band,
+  admission, cap, probability estimate/source, risk_expectancy, scorecard
+  (axis components/total/effective score/offset), policy hashes
 - `model_opinion`: card model opinions plus playbook probability/source
 - `process_compliance`: reason/context/playbook/clear-winner checks
 - `candidate_rank`, `clear_winner`, `signal_conflict`
@@ -87,9 +90,10 @@ Outcome fields are `null` at decision time. Labels add:
 - Joining decisions to candidate cards uses `(asset, rounded timestamp, event_id,
   reading, direction)` and must not join labels into features.
 - Probability bands carry the admission meaning too: `below_breakeven`/`unknown`
-  deny manual candidates, `edge_low` is fixed stake only, `edge_moderate` and
-  `edge_high` allow dynamic caps 1.5/2.0. Do not reinterpret a band as an
-  amplified stake without checking the band cap.
+  deny manual candidates, `edge_low_1..3` are fixed stake only, and
+  `edge_moderate_1`/`edge_moderate_2`/`edge_high_1`/`edge_high_2` allow dynamic
+  caps 1.25/1.5/1.75/2.0. Do not reinterpret a band as an amplified stake
+  without checking the band cap.
 
 ---
 

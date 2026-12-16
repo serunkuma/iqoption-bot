@@ -39,7 +39,7 @@ runner.py                       <account> | check | asset-discover | replay
 settings.json                   lanes, signal_sets, accounts, execution, playbook, storage
 settings.test.json              local gitignored sandbox (--test)
 config/manual/                  scoring base + pinned static profiles
-config/playbooks/               frozen v1 bundle + matcher policy (4 bands)
+config/playbooks/               active frozen v2 bundle + matcher policy (8 bands); v1 historical
 ```
 
 No runtime import of the donor's `core` or `engines` packages. See [Donor Absorption Record](../reference/DONOR_ABSORPTION.md).
@@ -193,7 +193,7 @@ Required:
   stake/stake_mode, max-open caps, per-account journal/day-ledger, optional kill
   path and martingale/dynamic blocks.
 - `execution` — shared payout/min-payout floor, timings, global kill switch.
-- `playbook` — global matcher mode/bundle/policy including the four bands.
+- `playbook` — global matcher mode/bundle/policy including the canonical 8 bands.
 - `bridge.host`, storage roots, telemetry, reporting.
 
 The primary lane (first lane) and the selected account's signal set are what

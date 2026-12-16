@@ -39,6 +39,7 @@ from .playbook_matcher import (
     probability_admission,
     probability_bands_for_settings,
 )
+from .scorecard_v2 import band_score_cutoffs, validate_v2_band_table
 from engines.risk.condition import ConditionRiskController
 from .reentry import CHAIN_NONE, ReentryPolicy
 from .trade_classification import (
@@ -529,7 +530,18 @@ class TriggerEngine:
     def _bands_for(self, calibration: Any) -> list[dict[str, Any]]:
         own = getattr(calibration, "probability_bands", None)
         if own:
-            return [dict(band) for band in own]
+            try:
+                return validate_v2_band_table(
+                    [dict(band) for band in own]
+                )
+            except ValueError:
+                # Untouched legacy manual profiles carry the old four-band
+                # table; the v2 hard cut never consumes it. New manual
+                # profiles are recreated on the v2 scorecard later.
+                LOGGER.warning(
+                    "Ignoring non-v2 probability_bands on legacy calibration; "
+                    "using the canonical v2 global 8-band table"
+                )
         return self._global_probability_bands
 
     def _override_playbook_band(
@@ -537,8 +549,9 @@ class TriggerEngine:
         decision: Optional[dict[str, Any]],
         band_id: str,
         admission: str,
+        probability: Optional[float] = None,
     ) -> None:
-        """Make manual sizing follow the active profile's derived bands."""
+        """Make playbook sizing follow the active profile's v2 8-band table."""
         if not isinstance(decision, dict):
             return
         sizing_raw = decision.get("sizing")
@@ -565,7 +578,46 @@ class TriggerEngine:
                 "raw_band_cap": cap,
             }
         )
+        if probability is not None:
+            sizing["probability_used"] = round(float(probability), 6)
+            sizing["probability_estimate"] = round(float(probability), 6)
+        if admission == "deny":
+            sizing["conviction"] = 0.0
         decision["sizing"] = sizing
+        risk = decision.get("risk_expectancy")
+        if isinstance(risk, Mapping):
+            updated = dict(risk)
+            updated.update(
+                {
+                    "probability_band": band_id,
+                    "admission": admission,
+                    "band_cap": cap,
+                    "conviction": sizing.get("conviction"),
+                }
+            )
+            if probability is not None:
+                updated["probability_used"] = round(float(probability), 6)
+                updated["probability_estimate"] = round(float(probability), 6)
+            decision["risk_expectancy"] = updated
+        scorecard_block = decision.get("scorecard")
+        if isinstance(scorecard_block, Mapping) and self.playbook_matcher is not None:
+            playbook_id = decision.get("playbook_id")
+            playbook = next(
+                (
+                    item
+                    for item in self.playbook_matcher.playbooks
+                    if str(item.get("id")) == str(playbook_id)
+                ),
+                None,
+            )
+            if playbook is not None:
+                updated_score = dict(scorecard_block)
+                updated_score["band_score_cutoffs"] = band_score_cutoffs(
+                    self.playbook_matcher.bundle.scorecard,
+                    playbook,
+                    self._probability_bands,
+                )
+                decision["scorecard"] = updated_score
 
     def _generate_manual_signal(
         self,
@@ -643,18 +695,65 @@ class TriggerEngine:
                 },
             )
             gate_failures: list[str] = []
-            if gate is not None and getattr(gate, "enabled", False) and evaluation.decision is not None:
+            v2_candidate = bool(
+                self.playbook_matcher is not None
+                and evaluation.direction in (-1, 1)
+                and evaluation.direction_label is not None
+            )
+            if (
+                gate is not None
+                and getattr(gate, "enabled", False)
+                and (evaluation.decision is not None or v2_candidate)
+            ):
                 if card is None:
                     gate_failures = ["context_veto:context_card_unavailable"]
                 else:
                     gate_failures = list(gate.evaluate(card))
+            matcher_failures: list[str] = []
+            playbook_decision = None
+            if card is not None and self.playbook_matcher is not None:
+                playbook_decision = self._evaluate_playbook(
+                    event=evaluation.event,
+                    reading=evaluation.reading,
+                    direction=evaluation.direction_label,
+                    card=card,
+                    state=state,
+                    probability_override=None,
+                    probability_source="scorecard_v2_table",
+                )
+                if (
+                    self.playbook_matcher.mode == "enforce"
+                    and (evaluation.decision is not None or v2_candidate)
+                    and playbook_decision is not None
+                    and not playbook_decision.get("eligible")
+                ):
+                    matcher_failures.append(
+                        f"playbook_{playbook_decision.get('decision')}"
+                    )
+            # v2 hard cut: manual probability is the deterministic scorecard
+            # table lookup (after the family integer offset). Legacy fitted
+            # manual curves are not consumed when the v2 matcher is active.
+            manual_probability: Optional[float] = (
+                evaluation.probability if evaluation.calibrated else None
+            )
+            if v2_candidate:
+                manual_probability = None
+                if isinstance(playbook_decision, Mapping):
+                    raw_probability = playbook_decision.get("probability_estimate")
+                    if raw_probability is not None:
+                        manual_probability = float(raw_probability)
+            condition_score = evaluation.score
+            if v2_candidate and isinstance(playbook_decision, Mapping):
+                scorecard_block = playbook_decision.get("scorecard")
+                if isinstance(scorecard_block, Mapping) and scorecard_block.get(
+                    "effective_score"
+                ) is not None:
+                    condition_score = float(scorecard_block["effective_score"])
             # Shared static condition-risk envelope on the causal card.
             condition_result = self._condition_controller.evaluate(
                 card or {},
-                probability=(
-                    evaluation.probability if evaluation.calibrated else None
-                ),
-                score=evaluation.score,
+                probability=manual_probability,
+                score=condition_score,
             )
             condition_action = str(condition_result.get("action") or "allow")
             condition_policy = (
@@ -676,65 +775,16 @@ class TriggerEngine:
             condition_failures: list[str] = list(
                 condition_result.get("failures") or []
             )
-            matcher_failures: list[str] = []
-            playbook_decision = None
-            if card is not None and self.playbook_matcher is not None:
-                playbook_decision = self._evaluate_playbook(
-                    event=evaluation.event,
-                    reading=evaluation.reading,
-                    direction=evaluation.direction_label,
-                    card=card,
-                    state=state,
-                    probability_override=(
-                        evaluation.probability if evaluation.calibrated else None
-                    ),
-                    probability_source=(
-                        "manual_scorecard"
-                        if evaluation.calibrated
-                        else "scorecard_profile"
-                    ),
-                )
-                if (
-                    self.playbook_matcher.mode == "enforce"
-                    and evaluation.decision is not None
-                    and playbook_decision is not None
-                    and not playbook_decision.get("eligible")
-                ):
-                    matcher_failures.append(
-                        f"playbook_{playbook_decision.get('decision')}"
-                    )
-            # Manual admission uses the matcher policy's probability bands: a
-            # candidate below breakeven, or one with no probability at all, is
-            # denied. Probability is the fitted manual calibration if present,
-            # otherwise the matcher's probability estimate.
             band_failures: list[str] = []
-            if evaluation.decision is not None:
-                manual_probability: Optional[float] = None
-                if evaluation.calibrated and evaluation.probability is not None:
-                    manual_probability = evaluation.probability
-                elif isinstance(playbook_decision, Mapping):
-                    raw_probability = playbook_decision.get("probability_estimate")
-                    if raw_probability is not None:
-                        manual_probability = float(raw_probability)
-                if not condition_waiting and condition_action == "cautious":
-                    condition_result = self._condition_controller.evaluate(
-                        card or {},
-                        probability=manual_probability,
-                        score=evaluation.score,
-                    )
-                    condition_failures = list(
-                        condition_result.get("failures") or []
-                    )
-                    if (
-                        isinstance(card, dict)
-                        and condition_result.get("record") is not None
-                    ):
-                        card["condition_risk"] = condition_result["record"]
+            if evaluation.decision is not None or v2_candidate:
                 band_id, admission = probability_admission(
                     manual_probability, self._probability_bands
                 )
                 self._override_playbook_band(
-                    playbook_decision, band_id, admission
+                    playbook_decision,
+                    band_id,
+                    admission,
+                    probability=manual_probability,
                 )
                 if admission == "deny":
                     band_failures.append(
@@ -750,7 +800,7 @@ class TriggerEngine:
             )
             # Execution/availability gates shared with the trained path:
             # cooldown, open-trade occupancy, and re-entry chain/probation.
-            if not failures and evaluation.decision is not None:
+            if not failures and (evaluation.decision is not None or v2_candidate):
                 event = evaluation.event
                 now = float(getattr(event, "timestamp", 0.0) or 0.0)
                 cooldown_seconds = float(
@@ -807,6 +857,21 @@ class TriggerEngine:
                     admitted=False,
                     reason=reason,
                     decision=None,
+                    probability=(
+                        manual_probability
+                        if v2_candidate and manual_probability is not None
+                        else evaluation.probability
+                    ),
+                    calibrated=(
+                        True
+                        if v2_candidate and manual_probability is not None
+                        else evaluation.calibrated
+                    ),
+                    score=(
+                        condition_score
+                        if v2_candidate and condition_score is not None
+                        else evaluation.score
+                    ),
                     context_card=card,
                 )
                 if gate_failures:
@@ -835,7 +900,60 @@ class TriggerEngine:
                 else:
                     self._bump(state, "abstain:shadow_probation")
             else:
-                evaluation = replace(evaluation, context_card=card)
+                if v2_candidate and manual_probability is not None:
+                    scorecard_block = (
+                        playbook_decision.get("scorecard")
+                        if isinstance(playbook_decision, Mapping)
+                        else None
+                    )
+                    v2_score = (
+                        float(scorecard_block.get("effective_score"))
+                        if isinstance(scorecard_block, Mapping)
+                        and scorecard_block.get("effective_score") is not None
+                        else float(evaluation.score or 0.0)
+                    )
+                    base_decision = evaluation.decision
+                    if base_decision is not None:
+                        decision_obj = replace(
+                            base_decision,
+                            score=v2_score,
+                            probability=float(manual_probability),
+                            calibrated=True,
+                        )
+                    else:
+                        decision_obj = EventDecision(
+                            event_id=int(evaluation.event.event_id),
+                            reading=evaluation.reading,
+                            direction=int(evaluation.direction),
+                            score=v2_score,
+                            probability=float(manual_probability),
+                            calibrated=True,
+                            expiry_seconds=int(
+                                getattr(self.calibration, "expiry_seconds", 60)
+                                or 60
+                            ),
+                            trade_type=(
+                                "continuation"
+                                if evaluation.reading == "continuation"
+                                else "mean_reversion"
+                            ),
+                            evidence=dict(evaluation.evidence or {}),
+                            target_level="",
+                            runway_atr=0.0,
+                            event=evaluation.event,
+                        )
+                    evaluation = replace(
+                        evaluation,
+                        admitted=True,
+                        reason="passed",
+                        probability=float(manual_probability),
+                        calibrated=True,
+                        score=v2_score,
+                        decision=decision_obj,
+                        context_card=card,
+                    )
+                else:
+                    evaluation = replace(evaluation, context_card=card)
             gated.append(evaluation)
         evaluations = gated
         candidate_ids = self._emit_candidates(state, evaluations)
@@ -1218,6 +1336,24 @@ class TriggerEngine:
                             "eligible": pb.get("eligible"),
                             "conviction": (pb.get("sizing") or {}).get("conviction"),
                             "band": (pb.get("sizing") or {}).get("band_id"),
+                            "admission": (pb.get("sizing") or {}).get("admission"),
+                            "band_cap": (pb.get("sizing") or {}).get("band_cap"),
+                            "probability_estimate": pb.get("probability_estimate"),
+                            "rubric_probability": pb.get("rubric_probability"),
+                            "probability_source": pb.get("probability_source"),
+                            "risk_expectancy": pb.get("risk_expectancy"),
+                            "scorecard": pb.get("scorecard"),
+                            "sizing": pb.get("sizing"),
+                            "policy": pb.get("policy"),
+                            "bands": {
+                                "bands_id": (pb.get("policy") or {}).get("bands_id"),
+                                "bands_version": (pb.get("policy") or {}).get(
+                                    "bands_version"
+                                ),
+                                "bands_sha256": (pb.get("policy") or {}).get(
+                                    "bands_sha256"
+                                ),
+                            },
                         }
                         if isinstance(pb, Mapping)
                         else {}
@@ -1691,6 +1827,16 @@ class TriggerEngine:
                     probability_override=float(item["probability"]),
                     probability_source="trained_model",
                 )
+                if isinstance(playbook_decision, Mapping):
+                    train_band_id, train_admission = probability_admission(
+                        float(item["probability"]), self._probability_bands
+                    )
+                    self._override_playbook_band(
+                        playbook_decision,
+                        train_band_id,
+                        train_admission,
+                        probability=float(item["probability"]),
+                    )
                 if (
                     self.playbook_matcher.mode == "enforce"
                     and item["action"] == "place"

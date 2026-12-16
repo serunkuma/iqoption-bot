@@ -251,17 +251,23 @@ class RuntimeProfileTest(unittest.TestCase):
         self.assertEqual("family_not_allowed", by_reading["continuation"].reason)
         self.assertNotEqual("family_not_allowed", by_reading["rotation"].reason)
 
-    def test_trigger_uses_profile_bands_and_allowed_families(self) -> None:
+    def test_trigger_uses_global_v2_bands_and_allowed_families(self) -> None:
         from engines.signal.event_driven.trigger import TriggerEngine
 
         profiles = load_saved_profiles()
         profile = profiles["XAUUSD_op"]
         trigger = TriggerEngine(settings=None, calibration=profile)
+        # Untouched legacy manual profile files carry the old four-band table;
+        # the v2 hard cut ignores it and uses the canonical 8-band fallback.
+        self.assertEqual(4, len(profile.probability_bands))
+        self.assertEqual(8, len(trigger._probability_bands))
         self.assertEqual(
-            [dict(band) for band in profile.probability_bands],
+            [dict(band) for band in trigger._global_probability_bands],
             trigger._probability_bands,
         )
-        self.assertEqual(frozenset(profile.allowed_families), frozenset())
+        self.assertEqual(
+            frozenset(profile.allowed_families), frozenset()
+        )
         self.assertEqual(
             frozenset(profile.allowed_families),
             trigger.decision_engine.allowed_families,
@@ -269,7 +275,7 @@ class RuntimeProfileTest(unittest.TestCase):
         self.assertEqual("balanced", trigger._manual_profile_meta["profile_id"])
         self.assertNotEqual(
             [dict(band) for band in profile.probability_bands],
-            trigger._global_probability_bands,
+            trigger._probability_bands,
         )
         # Repeated snapshots with conflicting 1h structure never swap profile.
         before = trigger.calibration

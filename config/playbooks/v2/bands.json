@@ -1,0 +1,167 @@
+{
+  "bands": [
+    {
+      "admission": "deny",
+      "cap": 1.0,
+      "id": "below_breakeven",
+      "min_probability": 0.0
+    },
+    {
+      "admission": "allow_fixed",
+      "cap": 1.0,
+      "id": "edge_low_1",
+      "min_probability": 0.537634
+    },
+    {
+      "admission": "allow_fixed",
+      "cap": 1.0,
+      "id": "edge_low_2",
+      "min_probability": 0.555
+    },
+    {
+      "admission": "allow_fixed",
+      "cap": 1.0,
+      "id": "edge_low_3",
+      "min_probability": 0.57
+    },
+    {
+      "admission": "allow",
+      "cap": 1.25,
+      "id": "edge_moderate_1",
+      "min_probability": 0.585
+    },
+    {
+      "admission": "allow",
+      "cap": 1.5,
+      "id": "edge_moderate_2",
+      "min_probability": 0.6
+    },
+    {
+      "admission": "allow",
+      "cap": 1.75,
+      "id": "edge_high_1",
+      "min_probability": 0.62
+    },
+    {
+      "admission": "allow",
+      "cap": 2.0,
+      "id": "edge_high_2",
+      "min_probability": 0.65
+    }
+  ],
+  "bands_id": "iq-probability-bands",
+  "canonical_ids": [
+    "below_breakeven",
+    "edge_low_1",
+    "edge_low_2",
+    "edge_low_3",
+    "edge_moderate_1",
+    "edge_moderate_2",
+    "edge_high_1",
+    "edge_high_2"
+  ],
+  "derivation": {
+    "basis": "breakeven_anchored_global_ladder_with_v2_table_quantile_audit",
+    "breakeven": 0.537634,
+    "canonical_admissions": {
+      "below_breakeven": "deny",
+      "edge_high_1": "allow",
+      "edge_high_2": "allow",
+      "edge_low_1": "allow_fixed",
+      "edge_low_2": "allow_fixed",
+      "edge_low_3": "allow_fixed",
+      "edge_moderate_1": "allow",
+      "edge_moderate_2": "allow"
+    },
+    "canonical_caps": {
+      "below_breakeven": 1.0,
+      "edge_high_1": 1.75,
+      "edge_high_2": 2.0,
+      "edge_low_1": 1.0,
+      "edge_low_2": 1.0,
+      "edge_low_3": 1.0,
+      "edge_moderate_1": 1.25,
+      "edge_moderate_2": 1.5
+    },
+    "floor_resolution": "gold v2 calibration table max is below break-even; action floors use the canonical break-even-anchored healthy ladder above the table",
+    "payout_rate": 0.86,
+    "quantile_audit": [
+      {
+        "band": "edge_low_1",
+        "floor": 0.537634,
+        "quantile": 0.2,
+        "raw_table_probability": 0.487474
+      },
+      {
+        "band": "edge_low_2",
+        "floor": 0.555,
+        "quantile": 0.35,
+        "raw_table_probability": 0.487531
+      },
+      {
+        "band": "edge_low_3",
+        "floor": 0.57,
+        "quantile": 0.5,
+        "raw_table_probability": 0.489736
+      },
+      {
+        "band": "edge_moderate_1",
+        "floor": 0.585,
+        "quantile": 0.65,
+        "raw_table_probability": 0.494811
+      },
+      {
+        "band": "edge_moderate_2",
+        "floor": 0.6,
+        "quantile": 0.78,
+        "raw_table_probability": 0.494811
+      },
+      {
+        "band": "edge_high_1",
+        "floor": 0.62,
+        "quantile": 0.88,
+        "raw_table_probability": 0.494818
+      },
+      {
+        "band": "edge_high_2",
+        "floor": 0.65,
+        "quantile": 0.95,
+        "raw_table_probability": 0.494818
+      }
+    ],
+    "quantiles": [
+      0.2,
+      0.35,
+      0.5,
+      0.65,
+      0.78,
+      0.88,
+      0.95
+    ],
+    "source_provenance": "synthetic_5s",
+    "source_split": "discovery",
+    "table_max_probability": 0.503824,
+    "table_min_probability": 0.480398,
+    "table_probabilities_by_total": {
+      "0": 0.480398,
+      "1": 0.480398,
+      "10": 0.494818,
+      "11": 0.494818,
+      "12": 0.503824,
+      "13": 0.503824,
+      "14": 0.503824,
+      "15": 0.503824,
+      "2": 0.485858,
+      "3": 0.487174,
+      "4": 0.487474,
+      "5": 0.487531,
+      "6": 0.489736,
+      "7": 0.491147,
+      "8": 0.494811,
+      "9": 0.494811
+    },
+    "table_reaches_breakeven": false
+  },
+  "schema_version": "2.0.0",
+  "version": "v2"
+}

@@ -1,0 +1,1564 @@
+{
+  "asset_scope": [
+    "US2000_N",
+    "XAUUSD_op",
+    "USSPX500_N",
+    "USOUSD_op",
+    "DXY"
+  ],
+  "bands_ref": {
+    "bands_id": "iq-probability-bands",
+    "bands_version": "v2"
+  },
+  "breakeven": 0.537634,
+  "context_card_schema_version": "1.1.0",
+  "created_at": "2026-12-16T17:49:09Z",
+  "excluded": [],
+  "frozen_at": "2026-12-16T17:49:09Z",
+  "global_vetoes": [
+    {
+      "field": "auction_state.label",
+      "id": "auction_state_unclear",
+      "op": "eq",
+      "value": "unclear"
+    },
+    {
+      "field": "volatility.state",
+      "id": "volatility_dead",
+      "op": "eq",
+      "value": "dead"
+    },
+    {
+      "field": "session.phase",
+      "id": "session_closed_or_pre_close",
+      "op": "in",
+      "value": [
+        "closed",
+        "pre_close"
+      ]
+    },
+    {
+      "field": "tick_walk_180s.available",
+      "id": "missing_180s_walk",
+      "op": "is_false"
+    },
+    {
+      "id": "continuation_after_failed_breakout",
+      "when": {
+        "all": [
+          {
+            "field": "reading",
+            "op": "eq",
+            "value": "continuation"
+          },
+          {
+            "field": "structure.failed_breakout",
+            "op": "is_true"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rotation_against_strong_180s_without_rejection",
+      "when": {
+        "all": [
+          {
+            "field": "reading",
+            "op": "eq",
+            "value": "rotation"
+          },
+          {
+            "field": "tick_walk_180s.against_side",
+            "op": "is_true"
+          },
+          {
+            "field": "tick_walk_180s.abs_net_move_atr3",
+            "op": "gte",
+            "value": 1.0
+          },
+          {
+            "field": "auction_state.label",
+            "op": "not_in",
+            "value": [
+              "rejection",
+              "balance"
+            ]
+          },
+          {
+            "field": "structure.failed_breakout",
+            "op": "is_false"
+          }
+        ]
+      }
+    }
+  ],
+  "payout_rate": 0.86,
+  "playbook_id": "iq-event-playbook-v2",
+  "playbooks": [
+    {
+      "confidence": "low",
+      "description": "Fade a failed probe at the 3-candle value edge in balance/rejection context.",
+      "dna": {
+        "directions": [
+          "CALL",
+          "PUT"
+        ],
+        "event_ids": [
+          1
+        ],
+        "readings": [
+          "rotation"
+        ],
+        "trigger_levels": [
+          "vah_3",
+          "val_3"
+        ]
+      },
+      "evidence": {
+        "discovery_in_sample": {
+          "brier": 0.250397,
+          "ev": -0.003942,
+          "mean_effective_score": 9.301251,
+          "mean_predicted": 0.495034,
+          "mean_total_score": 6.301251,
+          "n": 5195,
+          "win_rate": 0.535515,
+          "wins": 2782
+        },
+        "holdout": {
+          "brier": 0.250682,
+          "ev": 0.011767,
+          "mean_effective_score": 9.292523,
+          "mean_predicted": 0.495095,
+          "mean_total_score": 6.292523,
+          "n": 1217,
+          "win_rate": 0.543961,
+          "wins": 662
+        },
+        "live_validation": {
+          "brier": 0.249631,
+          "ev": -0.343529,
+          "mean_effective_score": 9.411765,
+          "mean_predicted": 0.496038,
+          "mean_total_score": 6.411765,
+          "n": 34,
+          "win_rate": 0.352941,
+          "wins": 12
+        }
+      },
+      "id": "pb-e1-rotation-responsive-fade",
+      "invalidation": "Acceptance and holding beyond the tested value edge.",
+      "match": {
+        "all": [
+          {
+            "field": "auction_state.label",
+            "op": "in",
+            "value": [
+              "balance",
+              "rejection",
+              "probe"
+            ]
+          }
+        ]
+      },
+      "name": "Responsive fade at value edge",
+      "priority": 10,
+      "required_evidence": {
+        "context": [
+          "edge_probe rotation",
+          "balance or rejection at value edge"
+        ],
+        "invalidation": [
+          "acceptance beyond the tested value edge"
+        ],
+        "trigger": [
+          "failed probe / rejection ticks",
+          "180s exhaustion or against-move"
+        ]
+      },
+      "score_offset": 3,
+      "score_offset_derivation": {
+        "candidates": [
+          {
+            "brier": 0.251642,
+            "logloss": 0.696434,
+            "offset": -3
+          },
+          {
+            "brier": 0.251331,
+            "logloss": 0.69581,
+            "offset": -2
+          },
+          {
+            "brier": 0.251133,
+            "logloss": 0.695414,
+            "offset": -1
+          },
+          {
+            "brier": 0.251008,
+            "logloss": 0.695163,
+            "offset": 0
+          },
+          {
+            "brier": 0.250782,
+            "logloss": 0.694712,
+            "offset": 1
+          },
+          {
+            "brier": 0.250605,
+            "logloss": 0.694357,
+            "offset": 2
+          },
+          {
+            "brier": 0.250444,
+            "logloss": 0.694035,
+            "offset": 3
+          }
+        ],
+        "n_discovery_matched": 5733,
+        "offset_selection": "min_day_blocked_oof_brier_clamped_to_+-3",
+        "score_offset": 3,
+        "wins": 3077
+      },
+      "scorecard_ref": {
+        "profile": "pb-e1-rotation-responsive-fade",
+        "scorecard_id": "iq-manual-scorecard",
+        "scorecard_version": "v2"
+      },
+      "status": "production",
+      "status_basis": "owner_hard_cut_production",
+      "vetoes": [
+        {
+          "field": "auction_state.label",
+          "id": "trend_regime_veto",
+          "op": "eq",
+          "value": "trend"
+        }
+      ]
+    },
+    {
+      "confidence": "low",
+      "description": "Join an accepted edge breakout in trend/acceptance context.",
+      "dna": {
+        "directions": [
+          "CALL",
+          "PUT"
+        ],
+        "event_ids": [
+          1
+        ],
+        "readings": [
+          "continuation"
+        ],
+        "trigger_levels": [
+          "vah_3",
+          "val_3"
+        ]
+      },
+      "evidence": {
+        "discovery_in_sample": {
+          "brier": 0.249666,
+          "ev": -0.081205,
+          "mean_effective_score": 10.301205,
+          "mean_predicted": 0.496597,
+          "mean_total_score": 8.301205,
+          "n": 747,
+          "win_rate": 0.493976,
+          "wins": 369
+        },
+        "holdout": {
+          "brier": 0.250276,
+          "ev": -0.087329,
+          "mean_effective_score": 10.434783,
+          "mean_predicted": 0.496572,
+          "mean_total_score": 8.434783,
+          "n": 161,
+          "win_rate": 0.490683,
+          "wins": 79
+        },
+        "live_validation": {
+          "brier": 0.249346,
+          "ev": 0.24,
+          "mean_effective_score": 10.555556,
+          "mean_predicted": 0.498412,
+          "mean_total_score": 8.555556,
+          "n": 9,
+          "win_rate": 0.666667,
+          "wins": 6
+        }
+      },
+      "id": "pb-e1-continuation-initiative-breakout",
+      "invalidation": "Price snaps back and accepts inside the prior value area.",
+      "match": {
+        "all": [
+          {
+            "field": "auction_state.label",
+            "op": "in",
+            "value": [
+              "trend",
+              "acceptance"
+            ]
+          }
+        ]
+      },
+      "name": "Initiative breakout",
+      "priority": 11,
+      "required_evidence": {
+        "context": [
+          "edge_probe continuation",
+          "trend or acceptance outside value"
+        ],
+        "invalidation": [
+          "snap back inside value"
+        ],
+        "trigger": [
+          "follow-through / acceptance time",
+          "180s alignment"
+        ]
+      },
+      "score_offset": 2,
+      "score_offset_derivation": {
+        "candidates": [
+          {
+            "brier": 0.249868,
+            "logloss": 0.692882,
+            "offset": -3
+          },
+          {
+            "brier": 0.249862,
+            "logloss": 0.69287,
+            "offset": -2
+          },
+          {
+            "brier": 0.250007,
+            "logloss": 0.693161,
+            "offset": -1
+          },
+          {
+            "brier": 0.250048,
+            "logloss": 0.693243,
+            "offset": 0
+          },
+          {
+            "brier": 0.249909,
+            "logloss": 0.692966,
+            "offset": 1
+          },
+          {
+            "brier": 0.24951,
+            "logloss": 0.692166,
+            "offset": 2
+          },
+          {
+            "brier": 0.249995,
+            "logloss": 0.693137,
+            "offset": 3
+          }
+        ],
+        "n_discovery_matched": 805,
+        "offset_selection": "min_day_blocked_oof_brier_clamped_to_+-3",
+        "score_offset": 2,
+        "wins": 393
+      },
+      "scorecard_ref": {
+        "profile": "pb-e1-continuation-initiative-breakout",
+        "scorecard_id": "iq-manual-scorecard",
+        "scorecard_version": "v2"
+      },
+      "status": "production",
+      "status_basis": "owner_hard_cut_production",
+      "vetoes": [
+        {
+          "field": "structure.failed_breakout",
+          "id": "continuation_failed_breakout_veto",
+          "op": "is_true"
+        }
+      ]
+    },
+    {
+      "confidence": "low",
+      "description": "Trade the failed re-entry of a value edge back toward value.",
+      "dna": {
+        "directions": [
+          "CALL",
+          "PUT"
+        ],
+        "event_ids": [
+          2
+        ],
+        "readings": [
+          "rotation"
+        ],
+        "trigger_levels": [
+          "vah_3",
+          "val_3"
+        ]
+      },
+      "evidence": {
+        "discovery_in_sample": {
+          "brier": 0.250049,
+          "ev": -0.085198,
+          "mean_effective_score": 9.1932,
+          "mean_predicted": 0.494994,
+          "mean_total_score": 6.1932,
+          "n": 3794,
+          "win_rate": 0.491829,
+          "wins": 1866
+        },
+        "holdout": {
+          "brier": 0.249707,
+          "ev": -0.115166,
+          "mean_effective_score": 9.112583,
+          "mean_predicted": 0.494862,
+          "mean_total_score": 6.112583,
+          "n": 906,
+          "win_rate": 0.475717,
+          "wins": 431
+        },
+        "live_validation": {
+          "brier": 0.249043,
+          "ev": -0.38,
+          "mean_effective_score": 9.708333,
+          "mean_predicted": 0.495577,
+          "mean_total_score": 6.708333,
+          "n": 24,
+          "win_rate": 0.333333,
+          "wins": 8
+        }
+      },
+      "id": "pb-e2-rotation-failed-breakout-reversal",
+      "invalidation": "Reclaim and acceptance in the original breakout direction.",
+      "match": {
+        "any": [
+          {
+            "field": "structure.failed_breakout",
+            "op": "is_true"
+          },
+          {
+            "field": "auction_state.label",
+            "op": "in",
+            "value": [
+              "rejection",
+              "balance"
+            ]
+          }
+        ]
+      },
+      "name": "Failed-breakout reversal",
+      "priority": 20,
+      "required_evidence": {
+        "context": [
+          "edge_reentry rotation",
+          "failed breakout / trap risk"
+        ],
+        "invalidation": [
+          "reclaim/acceptance in breakout direction"
+        ],
+        "trigger": [
+          "rejection back through the breakout level"
+        ]
+      },
+      "score_offset": 3,
+      "score_offset_derivation": {
+        "candidates": [
+          {
+            "brier": 0.250475,
+            "logloss": 0.6941,
+            "offset": -3
+          },
+          {
+            "brier": 0.250219,
+            "logloss": 0.693585,
+            "offset": -2
+          },
+          {
+            "brier": 0.250183,
+            "logloss": 0.693514,
+            "offset": -1
+          },
+          {
+            "brier": 0.250174,
+            "logloss": 0.693495,
+            "offset": 0
+          },
+          {
+            "brier": 0.250096,
+            "logloss": 0.69334,
+            "offset": 1
+          },
+          {
+            "brier": 0.250052,
+            "logloss": 0.693252,
+            "offset": 2
+          },
+          {
+            "brier": 0.250011,
+            "logloss": 0.693169,
+            "offset": 3
+          }
+        ],
+        "n_discovery_matched": 3794,
+        "offset_selection": "min_day_blocked_oof_brier_clamped_to_+-3",
+        "score_offset": 3,
+        "wins": 1866
+      },
+      "scorecard_ref": {
+        "profile": "pb-e2-rotation-failed-breakout-reversal",
+        "scorecard_id": "iq-manual-scorecard",
+        "scorecard_version": "v2"
+      },
+      "status": "production",
+      "status_basis": "owner_hard_cut_production",
+      "vetoes": [
+        {
+          "field": "auction_state.label",
+          "id": "trend_regime_veto",
+          "op": "eq",
+          "value": "trend"
+        }
+      ]
+    },
+    {
+      "confidence": "low",
+      "description": "Continue after a re-test of the value edge pauses and bounces back.",
+      "dna": {
+        "directions": [
+          "CALL",
+          "PUT"
+        ],
+        "event_ids": [
+          2
+        ],
+        "readings": [
+          "continuation"
+        ],
+        "trigger_levels": [
+          "vah_3",
+          "val_3"
+        ]
+      },
+      "evidence": {
+        "discovery_in_sample": {
+          "brier": 0.247992,
+          "ev": -0.208243,
+          "mean_effective_score": 3.662162,
+          "mean_predicted": 0.486839,
+          "mean_total_score": 6.662162,
+          "n": 296,
+          "win_rate": 0.425676,
+          "wins": 126
+        },
+        "holdout": {
+          "brier": 0.246615,
+          "ev": -0.351818,
+          "mean_effective_score": 4.181818,
+          "mean_predicted": 0.487291,
+          "mean_total_score": 7.181818,
+          "n": 66,
+          "win_rate": 0.348485,
+          "wins": 23
+        },
+        "live_validation": {
+          "brier": 0.256834,
+          "ev": 0.395,
+          "mean_effective_score": 4.0,
+          "mean_predicted": 0.487098,
+          "mean_total_score": 7.0,
+          "n": 4,
+          "win_rate": 0.75,
+          "wins": 3
+        }
+      },
+      "id": "pb-e2-continuation-edge-reentry-bounce",
+      "invalidation": "Price fails back inside value after the edge-reentry test.",
+      "match": {
+        "all": [
+          {
+            "field": "auction_state.label",
+            "op": "in",
+            "value": [
+              "trend",
+              "acceptance",
+              "probe"
+            ]
+          }
+        ]
+      },
+      "name": "Edge re-entry bounce continuation",
+      "priority": 21,
+      "required_evidence": {
+        "context": [
+          "edge_reentry continuation",
+          "price returns to edge-reentry, pauses and bounces back"
+        ],
+        "invalidation": [
+          "failure back inside value / failed breakout"
+        ],
+        "trigger": [
+          "bounce through the re-tested edge",
+          "180s alignment"
+        ]
+      },
+      "score_offset": -3,
+      "score_offset_derivation": {
+        "candidates": [
+          {
+            "brier": 0.247383,
+            "logloss": 0.687908,
+            "offset": -3
+          },
+          {
+            "brier": 0.247951,
+            "logloss": 0.689047,
+            "offset": -2
+          },
+          {
+            "brier": 0.248113,
+            "logloss": 0.689372,
+            "offset": -1
+          },
+          {
+            "brier": 0.248325,
+            "logloss": 0.689797,
+            "offset": 0
+          },
+          {
+            "brier": 0.248578,
+            "logloss": 0.690302,
+            "offset": 1
+          },
+          {
+            "brier": 0.248838,
+            "logloss": 0.690823,
+            "offset": 2
+          },
+          {
+            "brier": 0.248883,
+            "logloss": 0.690912,
+            "offset": 3
+          }
+        ],
+        "n_discovery_matched": 320,
+        "offset_selection": "min_day_blocked_oof_brier_clamped_to_+-3",
+        "score_offset": -3,
+        "wins": 134
+      },
+      "scorecard_ref": {
+        "profile": "pb-e2-continuation-edge-reentry-bounce",
+        "scorecard_id": "iq-manual-scorecard",
+        "scorecard_version": "v2"
+      },
+      "status": "production",
+      "status_basis": "owner_hard_cut_production",
+      "vetoes": [
+        {
+          "field": "structure.failed_breakout",
+          "id": "continuation_failed_breakout_veto",
+          "op": "is_true"
+        }
+      ]
+    },
+    {
+      "confidence": "low",
+      "description": "Rotate away from POC after a centre touch in balance.",
+      "dna": {
+        "directions": [
+          "CALL",
+          "PUT"
+        ],
+        "event_ids": [
+          3
+        ],
+        "readings": [
+          "rotation"
+        ],
+        "trigger_levels": [
+          "poc_3"
+        ]
+      },
+      "evidence": {
+        "discovery_in_sample": {
+          "brier": 0.249868,
+          "ev": -0.096368,
+          "mean_effective_score": 8.565148,
+          "mean_predicted": 0.494137,
+          "mean_total_score": 5.565148,
+          "n": 3139,
+          "win_rate": 0.485824,
+          "wins": 1525
+        },
+        "holdout": {
+          "brier": 0.249802,
+          "ev": -0.106711,
+          "mean_effective_score": 8.488158,
+          "mean_predicted": 0.494038,
+          "mean_total_score": 5.488158,
+          "n": 760,
+          "win_rate": 0.480263,
+          "wins": 365
+        },
+        "live_validation": {
+          "brier": 0.251004,
+          "ev": 0.04625,
+          "mean_effective_score": 8.8125,
+          "mean_predicted": 0.494038,
+          "mean_total_score": 5.8125,
+          "n": 16,
+          "win_rate": 0.5625,
+          "wins": 9
+        }
+      },
+      "id": "pb-e3-rotation-poc-rotation",
+      "invalidation": "Acceptance through POC with follow-through.",
+      "match": {
+        "all": [
+          {
+            "field": "auction_state.label",
+            "op": "in",
+            "value": [
+              "balance",
+              "rejection"
+            ]
+          }
+        ]
+      },
+      "name": "POC rotation",
+      "priority": 30,
+      "required_evidence": {
+        "context": [
+          "centre_touch rotation",
+          "balance / two-sided trade around POC"
+        ],
+        "invalidation": [
+          "acceptance through POC with follow-through"
+        ],
+        "trigger": [
+          "rejection at POC",
+          "rotation evidence"
+        ]
+      },
+      "score_offset": 3,
+      "score_offset_derivation": {
+        "candidates": [
+          {
+            "brier": 0.250027,
+            "logloss": 0.693202,
+            "offset": -3
+          },
+          {
+            "brier": 0.249957,
+            "logloss": 0.69306,
+            "offset": -2
+          },
+          {
+            "brier": 0.249954,
+            "logloss": 0.693055,
+            "offset": -1
+          },
+          {
+            "brier": 0.249904,
+            "logloss": 0.692955,
+            "offset": 0
+          },
+          {
+            "brier": 0.249888,
+            "logloss": 0.692923,
+            "offset": 1
+          },
+          {
+            "brier": 0.249823,
+            "logloss": 0.692794,
+            "offset": 2
+          },
+          {
+            "brier": 0.249822,
+            "logloss": 0.692792,
+            "offset": 3
+          }
+        ],
+        "n_discovery_matched": 3139,
+        "offset_selection": "min_day_blocked_oof_brier_clamped_to_+-3",
+        "score_offset": 3,
+        "wins": 1525
+      },
+      "scorecard_ref": {
+        "profile": "pb-e3-rotation-poc-rotation",
+        "scorecard_id": "iq-manual-scorecard",
+        "scorecard_version": "v2"
+      },
+      "status": "production",
+      "status_basis": "owner_hard_cut_production",
+      "vetoes": [
+        {
+          "field": "auction_state.label",
+          "id": "trend_regime_veto",
+          "op": "eq",
+          "value": "trend"
+        }
+      ]
+    },
+    {
+      "confidence": "low",
+      "description": "Continue through the centre touch when trend/acceptance supports it.",
+      "dna": {
+        "directions": [
+          "CALL",
+          "PUT"
+        ],
+        "event_ids": [
+          3
+        ],
+        "readings": [
+          "continuation"
+        ],
+        "trigger_levels": [
+          "poc_3"
+        ]
+      },
+      "evidence": {
+        "discovery_in_sample": {
+          "brier": 0.248439,
+          "ev": -0.202257,
+          "mean_effective_score": 4.887133,
+          "mean_predicted": 0.488249,
+          "mean_total_score": 5.887133,
+          "n": 443,
+          "win_rate": 0.428894,
+          "wins": 190
+        },
+        "holdout": {
+          "brier": 0.248855,
+          "ev": -0.190556,
+          "mean_effective_score": 4.990741,
+          "mean_predicted": 0.488234,
+          "mean_total_score": 5.990741,
+          "n": 108,
+          "win_rate": 0.435185,
+          "wins": 47
+        },
+        "live_validation": {
+          "brier": 0.243536,
+          "ev": -0.628,
+          "mean_effective_score": 5.4,
+          "mean_predicted": 0.488413,
+          "mean_total_score": 6.4,
+          "n": 5,
+          "win_rate": 0.2,
+          "wins": 1
+        }
+      },
+      "id": "pb-e3-continuation-centre-break",
+      "invalidation": "Price fails back through the centre and accepts inside value.",
+      "match": {
+        "all": [
+          {
+            "field": "auction_state.label",
+            "op": "in",
+            "value": [
+              "trend",
+              "acceptance"
+            ]
+          }
+        ]
+      },
+      "name": "Centre break continuation",
+      "priority": 31,
+      "required_evidence": {
+        "context": [
+          "centre_touch continuation",
+          "trend or acceptance"
+        ],
+        "invalidation": [
+          "failure back inside value / failed breakout"
+        ],
+        "trigger": [
+          "follow-through through centre",
+          "180s alignment"
+        ]
+      },
+      "score_offset": -1,
+      "score_offset_derivation": {
+        "candidates": [
+          {
+            "brier": 0.248686,
+            "logloss": 0.69052,
+            "offset": -3
+          },
+          {
+            "brier": 0.248832,
+            "logloss": 0.690811,
+            "offset": -2
+          },
+          {
+            "brier": 0.24865,
+            "logloss": 0.690447,
+            "offset": -1
+          },
+          {
+            "brier": 0.248822,
+            "logloss": 0.690791,
+            "offset": 0
+          },
+          {
+            "brier": 0.249098,
+            "logloss": 0.691343,
+            "offset": 1
+          },
+          {
+            "brier": 0.249452,
+            "logloss": 0.69205,
+            "offset": 2
+          },
+          {
+            "brier": 0.249508,
+            "logloss": 0.692164,
+            "offset": 3
+          }
+        ],
+        "n_discovery_matched": 464,
+        "offset_selection": "min_day_blocked_oof_brier_clamped_to_+-3",
+        "score_offset": -1,
+        "wins": 202
+      },
+      "scorecard_ref": {
+        "profile": "pb-e3-continuation-centre-break",
+        "scorecard_id": "iq-manual-scorecard",
+        "scorecard_version": "v2"
+      },
+      "status": "production",
+      "status_basis": "owner_hard_cut_production",
+      "vetoes": [
+        {
+          "field": "structure.failed_breakout",
+          "id": "continuation_failed_breakout_veto",
+          "op": "is_true"
+        }
+      ]
+    },
+    {
+      "confidence": "low",
+      "description": "Fade a failed sweep beyond the 3-candle extreme.",
+      "dna": {
+        "directions": [
+          "CALL",
+          "PUT"
+        ],
+        "event_ids": [
+          4
+        ],
+        "readings": [
+          "rotation"
+        ],
+        "trigger_levels": [
+          "high_3",
+          "low_3"
+        ]
+      },
+      "evidence": {
+        "discovery_in_sample": {
+          "brier": 0.250182,
+          "ev": 0.009054,
+          "mean_effective_score": 11.29992,
+          "mean_predicted": 0.498976,
+          "mean_total_score": 8.29992,
+          "n": 2494,
+          "win_rate": 0.542502,
+          "wins": 1353
+        },
+        "holdout": {
+          "brier": 0.250276,
+          "ev": 0.000843,
+          "mean_effective_score": 11.311183,
+          "mean_predicted": 0.498928,
+          "mean_total_score": 8.311183,
+          "n": 617,
+          "win_rate": 0.538088,
+          "wins": 332
+        },
+        "live_validation": {
+          "brier": 0.250149,
+          "ev": -0.216842,
+          "mean_effective_score": 11.631579,
+          "mean_predicted": 0.500506,
+          "mean_total_score": 8.631579,
+          "n": 19,
+          "win_rate": 0.421053,
+          "wins": 8
+        }
+      },
+      "id": "pb-e4-rotation-liquidity-sweep-reversal",
+      "invalidation": "Acceptance beyond the swept high_3/low_3 extreme.",
+      "match": {
+        "all": [
+          {
+            "field": "auction_state.label",
+            "op": "in",
+            "value": [
+              "rejection",
+              "balance",
+              "probe"
+            ]
+          }
+        ]
+      },
+      "name": "Liquidity sweep reversal",
+      "priority": 40,
+      "required_evidence": {
+        "context": [
+          "extreme_sweep rotation",
+          "sweep beyond high_3/low_3"
+        ],
+        "invalidation": [
+          "acceptance beyond the swept extreme"
+        ],
+        "trigger": [
+          "failed hold / reversal ticks",
+          "180s extreme"
+        ]
+      },
+      "score_offset": 3,
+      "score_offset_derivation": {
+        "candidates": [
+          {
+            "brier": 0.251022,
+            "logloss": 0.695191,
+            "offset": -3
+          },
+          {
+            "brier": 0.250926,
+            "logloss": 0.694999,
+            "offset": -2
+          },
+          {
+            "brier": 0.250794,
+            "logloss": 0.694736,
+            "offset": -1
+          },
+          {
+            "brier": 0.25058,
+            "logloss": 0.694307,
+            "offset": 0
+          },
+          {
+            "brier": 0.25054,
+            "logloss": 0.694227,
+            "offset": 1
+          },
+          {
+            "brier": 0.250314,
+            "logloss": 0.693775,
+            "offset": 2
+          },
+          {
+            "brier": 0.249858,
+            "logloss": 0.692863,
+            "offset": 3
+          }
+        ],
+        "n_discovery_matched": 2635,
+        "offset_selection": "min_day_blocked_oof_brier_clamped_to_+-3",
+        "score_offset": 3,
+        "wins": 1425
+      },
+      "scorecard_ref": {
+        "profile": "pb-e4-rotation-liquidity-sweep-reversal",
+        "scorecard_id": "iq-manual-scorecard",
+        "scorecard_version": "v2"
+      },
+      "status": "production",
+      "status_basis": "owner_hard_cut_production",
+      "vetoes": [
+        {
+          "field": "auction_state.label",
+          "id": "trend_regime_veto",
+          "op": "eq",
+          "value": "trend"
+        }
+      ]
+    },
+    {
+      "confidence": "low",
+      "description": "Continue with a sweep breakout that is accepted.",
+      "dna": {
+        "directions": [
+          "CALL",
+          "PUT"
+        ],
+        "event_ids": [
+          4
+        ],
+        "readings": [
+          "continuation"
+        ],
+        "trigger_levels": [
+          "high_3",
+          "low_3"
+        ]
+      },
+      "evidence": {
+        "discovery_in_sample": {
+          "brier": 0.249424,
+          "ev": -0.140048,
+          "mean_effective_score": 7.302083,
+          "mean_predicted": 0.492474,
+          "mean_total_score": 10.302083,
+          "n": 1248,
+          "win_rate": 0.46234,
+          "wins": 577
+        },
+        "holdout": {
+          "brier": 0.249634,
+          "ev": -0.100906,
+          "mean_effective_score": 7.619335,
+          "mean_predicted": 0.492937,
+          "mean_total_score": 10.619335,
+          "n": 331,
+          "win_rate": 0.483384,
+          "wins": 160
+        },
+        "live_validation": {
+          "brier": 0.254801,
+          "ev": 0.446667,
+          "mean_effective_score": 7.333333,
+          "mean_predicted": 0.49295,
+          "mean_total_score": 10.333333,
+          "n": 18,
+          "win_rate": 0.777778,
+          "wins": 14
+        }
+      },
+      "id": "pb-e4-continuation-sweep-continuation",
+      "invalidation": "Price fails back inside the prior range after the sweep.",
+      "match": {
+        "all": [
+          {
+            "field": "auction_state.label",
+            "op": "in",
+            "value": [
+              "trend",
+              "acceptance"
+            ]
+          }
+        ]
+      },
+      "name": "Sweep continuation",
+      "priority": 41,
+      "required_evidence": {
+        "context": [
+          "extreme_sweep continuation",
+          "trend/acceptance"
+        ],
+        "invalidation": [
+          "failure back inside prior range"
+        ],
+        "trigger": [
+          "follow-through after sweep",
+          "180s alignment"
+        ]
+      },
+      "score_offset": -3,
+      "score_offset_derivation": {
+        "candidates": [
+          {
+            "brier": 0.249424,
+            "logloss": 0.691994,
+            "offset": -3
+          },
+          {
+            "brier": 0.249496,
+            "logloss": 0.69214,
+            "offset": -2
+          },
+          {
+            "brier": 0.24967,
+            "logloss": 0.692487,
+            "offset": -1
+          },
+          {
+            "brier": 0.250201,
+            "logloss": 0.69355,
+            "offset": 0
+          },
+          {
+            "brier": 0.2504,
+            "logloss": 0.693949,
+            "offset": 1
+          },
+          {
+            "brier": 0.250611,
+            "logloss": 0.694371,
+            "offset": 2
+          },
+          {
+            "brier": 0.250552,
+            "logloss": 0.694254,
+            "offset": 3
+          }
+        ],
+        "n_discovery_matched": 1264,
+        "offset_selection": "min_day_blocked_oof_brier_clamped_to_+-3",
+        "score_offset": -3,
+        "wins": 584
+      },
+      "scorecard_ref": {
+        "profile": "pb-e4-continuation-sweep-continuation",
+        "scorecard_id": "iq-manual-scorecard",
+        "scorecard_version": "v2"
+      },
+      "status": "production",
+      "status_basis": "owner_hard_cut_production",
+      "vetoes": [
+        {
+          "field": "structure.failed_breakout",
+          "id": "continuation_failed_breakout_veto",
+          "op": "is_true"
+        }
+      ]
+    },
+    {
+      "confidence": "low",
+      "description": "Fade a rejected test of the 7-candle macro extreme.",
+      "dna": {
+        "directions": [
+          "CALL",
+          "PUT"
+        ],
+        "event_ids": [
+          5
+        ],
+        "readings": [
+          "rotation"
+        ],
+        "trigger_levels": [
+          "high_7",
+          "low_7"
+        ]
+      },
+      "evidence": {
+        "discovery_in_sample": {
+          "brier": 0.250078,
+          "ev": -0.091586,
+          "mean_effective_score": 11.552224,
+          "mean_predicted": 0.499848,
+          "mean_total_score": 8.552224,
+          "n": 1034,
+          "win_rate": 0.488395,
+          "wins": 505
+        },
+        "holdout": {
+          "brier": 0.250249,
+          "ev": -0.081296,
+          "mean_effective_score": 11.518219,
+          "mean_predicted": 0.499558,
+          "mean_total_score": 8.518219,
+          "n": 247,
+          "win_rate": 0.493927,
+          "wins": 122
+        },
+        "live_validation": {
+          "brier": 0.249792,
+          "ev": -0.38,
+          "mean_effective_score": 11.75,
+          "mean_predicted": 0.500822,
+          "mean_total_score": 8.75,
+          "n": 12,
+          "win_rate": 0.333333,
+          "wins": 4
+        }
+      },
+      "id": "pb-e5-rotation-macro-extreme-fade",
+      "invalidation": "Acceptance beyond the macro high_7/low_7 extreme.",
+      "match": {
+        "all": [
+          {
+            "field": "auction_state.label",
+            "op": "in",
+            "value": [
+              "balance",
+              "rejection",
+              "probe"
+            ]
+          }
+        ]
+      },
+      "name": "Macro extreme fade",
+      "priority": 50,
+      "required_evidence": {
+        "context": [
+          "macro_extreme_test rotation",
+          "price at high_7/low_7"
+        ],
+        "invalidation": [
+          "acceptance beyond macro extreme"
+        ],
+        "trigger": [
+          "rejection at macro extreme"
+        ]
+      },
+      "score_offset": 3,
+      "score_offset_derivation": {
+        "candidates": [
+          {
+            "brier": 0.249871,
+            "logloss": 0.692888,
+            "offset": -3
+          },
+          {
+            "brier": 0.249957,
+            "logloss": 0.693062,
+            "offset": -2
+          },
+          {
+            "brier": 0.249979,
+            "logloss": 0.693105,
+            "offset": -1
+          },
+          {
+            "brier": 0.249901,
+            "logloss": 0.69295,
+            "offset": 0
+          },
+          {
+            "brier": 0.250014,
+            "logloss": 0.693175,
+            "offset": 1
+          },
+          {
+            "brier": 0.249992,
+            "logloss": 0.693132,
+            "offset": 2
+          },
+          {
+            "brier": 0.249794,
+            "logloss": 0.692735,
+            "offset": 3
+          }
+        ],
+        "n_discovery_matched": 1078,
+        "offset_selection": "min_day_blocked_oof_brier_clamped_to_+-3",
+        "score_offset": 3,
+        "wins": 523
+      },
+      "scorecard_ref": {
+        "profile": "pb-e5-rotation-macro-extreme-fade",
+        "scorecard_id": "iq-manual-scorecard",
+        "scorecard_version": "v2"
+      },
+      "status": "production",
+      "status_basis": "owner_hard_cut_production",
+      "vetoes": [
+        {
+          "field": "auction_state.label",
+          "id": "trend_regime_veto",
+          "op": "eq",
+          "value": "trend"
+        }
+      ]
+    },
+    {
+      "confidence": "low",
+      "description": "Continue after accepted macro extreme breakout.",
+      "dna": {
+        "directions": [
+          "CALL",
+          "PUT"
+        ],
+        "event_ids": [
+          5
+        ],
+        "readings": [
+          "continuation"
+        ],
+        "trigger_levels": [
+          "high_7",
+          "low_7"
+        ]
+      },
+      "evidence": {
+        "discovery_in_sample": {
+          "brier": 0.24962,
+          "ev": -0.118764,
+          "mean_effective_score": 7.322097,
+          "mean_predicted": 0.492502,
+          "mean_total_score": 10.322097,
+          "n": 1068,
+          "win_rate": 0.473783,
+          "wins": 506
+        },
+        "holdout": {
+          "brier": 0.249637,
+          "ev": -0.088355,
+          "mean_effective_score": 7.605263,
+          "mean_predicted": 0.492888,
+          "mean_total_score": 10.605263,
+          "n": 304,
+          "win_rate": 0.490132,
+          "wins": 149
+        },
+        "live_validation": {
+          "brier": 0.25487,
+          "ev": 0.430769,
+          "mean_effective_score": 7.307692,
+          "mean_predicted": 0.492794,
+          "mean_total_score": 10.307692,
+          "n": 13,
+          "win_rate": 0.769231,
+          "wins": 10
+        }
+      },
+      "id": "pb-e5-continuation-macro-breakout",
+      "invalidation": "Price fails back inside the macro range.",
+      "match": {
+        "all": [
+          {
+            "field": "auction_state.label",
+            "op": "in",
+            "value": [
+              "trend",
+              "acceptance"
+            ]
+          }
+        ]
+      },
+      "name": "Macro breakout continuation",
+      "priority": 51,
+      "required_evidence": {
+        "context": [
+          "macro_extreme_test continuation",
+          "acceptance outside macro range"
+        ],
+        "invalidation": [
+          "failure back inside range"
+        ],
+        "trigger": [
+          "follow-through and pullback hold"
+        ]
+      },
+      "score_offset": -3,
+      "score_offset_derivation": {
+        "candidates": [
+          {
+            "brier": 0.249609,
+            "logloss": 0.692366,
+            "offset": -3
+          },
+          {
+            "brier": 0.249614,
+            "logloss": 0.692375,
+            "offset": -2
+          },
+          {
+            "brier": 0.249759,
+            "logloss": 0.692665,
+            "offset": -1
+          },
+          {
+            "brier": 0.250307,
+            "logloss": 0.693762,
+            "offset": 0
+          },
+          {
+            "brier": 0.250437,
+            "logloss": 0.694023,
+            "offset": 1
+          },
+          {
+            "brier": 0.250775,
+            "logloss": 0.694698,
+            "offset": 2
+          },
+          {
+            "brier": 0.250796,
+            "logloss": 0.69474,
+            "offset": 3
+          }
+        ],
+        "n_discovery_matched": 1075,
+        "offset_selection": "min_day_blocked_oof_brier_clamped_to_+-3",
+        "score_offset": -3,
+        "wins": 509
+      },
+      "scorecard_ref": {
+        "profile": "pb-e5-continuation-macro-breakout",
+        "scorecard_id": "iq-manual-scorecard",
+        "scorecard_version": "v2"
+      },
+      "status": "production",
+      "status_basis": "owner_hard_cut_production",
+      "vetoes": [
+        {
+          "field": "structure.failed_breakout",
+          "id": "continuation_failed_breakout_veto",
+          "op": "is_true"
+        }
+      ]
+    }
+  ],
+  "policy_version": "2",
+  "provenance": {
+    "calibration_source": "gold discovery Dec 7-10 synthetic_5s day-blocked OOF",
+    "evaluation_splits": {
+      "discovery": {
+        "DXY": [
+          "2026-12-08",
+          "2026-12-11"
+        ],
+        "US2000_N": [
+          "2026-12-07",
+          "2026-12-10"
+        ],
+        "USOUSD_op": [
+          "2026-12-08",
+          "2026-12-11"
+        ],
+        "USSPX500_N": [
+          "2026-12-08",
+          "2026-12-11"
+        ],
+        "XAUUSD_op": [
+          "2026-12-07",
+          "2026-12-10"
+        ]
+      },
+      "holdout": {
+        "DXY": [
+          "2026-12-14",
+          "2026-12-14"
+        ],
+        "US2000_N": [
+          "2026-12-11",
+          "2026-12-11"
+        ],
+        "USOUSD_op": [
+          "2026-12-14",
+          "2026-12-14"
+        ],
+        "USSPX500_N": [
+          "2026-12-14",
+          "2026-12-14"
+        ],
+        "XAUUSD_op": [
+          "2026-12-11",
+          "2026-12-11"
+        ]
+      },
+      "live": {
+        "DXY": "all available live ticks",
+        "US2000_N": "all available live ticks",
+        "USOUSD_op": "all available live ticks",
+        "USSPX500_N": "all available live ticks",
+        "XAUUSD_op": "all available live ticks"
+      }
+    },
+    "gold_discovery_rows": 68868,
+    "gold_holdout_rows": 16402,
+    "gold_live_validation_rows": 612
+  },
+  "schema_version": "2.0.0",
+  "scorecard_ref": {
+    "scorecard_id": "iq-manual-scorecard",
+    "scorecard_version": "v2"
+  },
+  "status": "production",
+  "version": "v2"
+}

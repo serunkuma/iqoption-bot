@@ -111,58 +111,52 @@ synthetic 5s and live tick corpora through `playbook_scan.py`, emitting
 flattened causal context-card rows split by UTC date into discovery, holdout,
 and live validation.
 
-The frozen v1 bundle lives at `config/playbooks/v1/`:
+The active frozen **v2** hard-cut bundle lives at `config/playbooks/v2/`:
 
 | File | Contents |
 |---|---|
-| `playbook.json` | Ten code-labelled playbook entries (DNA, match rules, vetoes, evidence, status/confidence) |
-| `scorecard.json` | Seven-axis manual scorecard and per-playbook discovery calibration |
-| `manifest.json` | Version, frozen timestamp, hashes, gates, splits, provenance |
+| `playbook.json` | Ten production code-labelled playbook families (DNA, match rules, vetoes, required evidence) each with an integer `score_offset` |
+| `scorecard.json` | Six deterministic integer point axes (`location` 3, `context` 3, `trigger` 3, `structure` 2, `volatility_session` 2, `path_180s` 2; max 15) plus the shared `probabilities_by_total` lookup table |
+| `bands.json` | Canonical 8-band vocabulary/admission/caps and the global fallback derivation metadata |
+| `manifest.json` | Version, production timestamp, hashes for playbook/scorecard/bands, splits/provenance |
+| `examples/worked_example.json` | Worked manual calculation (components -> axis points -> offset -> table lookup -> band) |
 
-The scorecard axes are `location` (0-3), `context` (0-3), `trigger` (0-3),
-`structure` (0-2), `volatility_session` (0-2), `risk_expectancy` (0-2), and
-`path_180s` (0-2), for a 17-point maximum. Axis thresholds, axis models, the
-total cutoff, and the Bayesian-shrunk empirical probability are calibrated on
-discovery rows only.
+The shared calibration table is fit on gold discovery Dec 7-10 only, using day-blocked out-of-fold Beta-Binomial smoothing with isotonic (PAVA) monotonicity; scores 0-15 map to calibrated probabilities. Each playbook family adds an integer score offset (clamped 0-15) before lookup. EV and edge are computed after probability; `risk_expectancy` is removed from the scorecard, fixing the v1 circularity. Legacy `config/playbooks/v1/` files remain on disk as historical artifacts only; the runtime rejects non-v2 bundles (no backward compatibility).
 
-Global vetoes include unclear auction state, dead volatility, closed or
-pre-close session, missing 180s walk, continuation after a failed breakout, and
-rotation against a strong 180s move without rejection evidence. Promotion gates
-apply to the playbook + scorecard selected set: discovery pooled >= 150 across
->= 4 assets (>= 15 each), win rate >= 55%, Wilson low > 0.50, positive EV, >= 2
-days, <= 40% single-asset share, and per-asset consistency; holdout pooled >= 40,
-win rate above the 0.5376 breakeven, positive EV, <= 40% single-asset share, and
-per-asset consistency; live validation with n >= 10 and negative EV downgrades a
-playbook to `watch`.
-
-v1 is frozen with two `validated` entries (`pb-e1-continuation-initiative-breakout`
-and `pb-e4-rotation-liquidity-sweep-reversal`) and eight `watch` entries at low
-confidence. All statistics are replay statistics on synthetic discovery/holdout
-ticks and limited live ticks; they are not evidence of a live-tick edge.
+Evaluation on existing gold splits (discovery Dec 7-10, holdout Dec 11, live Dec 14-15): matched production candidates showed holdout 50.24% win / EV -0.0655 and live validation 48.70% win / EV -0.0942. The gold v2 table range is 0.4804-0.5038, below the 0.537634 break-even, so the break-even-anchored global fallback denies rubric candidates; evidence demonstrates no edge and is reported honestly.
 
 ### Runtime matcher and matcher policy
 
 `engines/signal/event_driven/playbook_matcher.py` evaluates a trigger-time
-candidate and its context card against the frozen bundle. The bundle is loaded
-through `manifest.json` and hash-verified; any mismatch fails closed. A separate
-static `config/playbooks/matcher-policy.json` owns derived discretionary
+candidate and its context card against the frozen v2 bundle. All inputs
+(playbook, scorecard, bands, policy) are loaded through `manifest.json` and
+hash-verified; any mismatch or v1 schema fails closed. A separate static
+`config/playbooks/matcher-policy.json` (schema 2.0.0) owns derived discretionary
 features (trend vs range, always-in, countertrend risk, tide/wave/ripple
 alignment, invalidation clarity), extra vetoes (middle-of-range without
-invalidation, news window, optional strong model/manual disagreement), conviction
-weights, sizing-axis weights, and probability-band caps. Policy tuning never
-edits the frozen playbook or scorecard.
+invalidation, news window, optional strong model/manual disagreement),
+conviction weights, sizing-axis weights (no `risk_expectancy`), and the global
+8-band fallback. Policy tuning never edits the frozen playbook/scorecard/bands.
 
 The matcher returns a causal `playbook_decision` with decision status, matched
-playbook IDs, setup/trigger/invalidation/risk blocks, scorecard axis details and
-evidence, veto IDs, probability source/band, conviction, and bundle/policy hashes.
-Every event-driven candidate ledger row and selected signal context carries the
-decision (renderable in `eval_trade` and `tools manual`). The lane `playbook`
-setting (`playbook.mode`, global) selects `off`, `shadow`, or `enforce`;
-`shadow` logs decisions without blocking orders and `enforce` gates on
-`eligible` (default allowed status: `validated`; `watch` is shadow-only and
-cannot amplify stake). `settings.json` enables shadow mode for v1. Only
-`enforce` uses scorecard ranking/conflict gates; shadow/off ranking stays
-legacy probability/score and is order-neutral.
+playbook IDs, setup/trigger/invalidation/risk blocks, deterministic scorecard
+axis points/components, total/effective score, rubric probability, family
+offset, probability source/band, conviction, and bundle/scorecard/bands/policy
+hashes. Every event-driven candidate ledger row and selected signal context
+carries the decision; every decision journal row records the reproduction
+trail. `playbook.mode` is global: `off`, `shadow`, or `enforce`; `shadow` logs
+decisions without blocking orders and `enforce` gates on `eligible` (allowed
+status default `production`; `watch` is shadow-only and cannot amplify stake).
+`settings.json` enables shadow mode for v2. Only `enforce` uses scorecard
+ranking/conflict gates; shadow/off ranking stays legacy probability/score and
+is order-neutral.
+
+The 8-band vocabulary is canonical everywhere: `below_breakeven` (deny, cap
+1.0), `edge_low_1/2/3` (allow_fixed, cap 1.0), `edge_moderate_1` (cap 1.25),
+`edge_moderate_2` (cap 1.5), `edge_high_1` (cap 1.75), `edge_high_2` (cap 2.0).
+Manual profiles and future trained risk profiles own their threshold tables;
+trained regression packages keep their model probability as the primary gate
+and journal the v2 rubric probability separately.
 
 ### Risk engine and dynamic stake
 
@@ -176,10 +170,10 @@ before `on_signal`. Fixed/martingale execution is unchanged in arithmetic.
 Dynamic stake is opt-in and disabled by default. It scales upward only from the
 base stake:
 
-- probability band gives a cap `B(p)` calibrated in the matcher policy
-  (`below_breakeven` 1.0 deny, `edge_low` 1.0 allow_fixed, `edge_moderate` 1.5
-  allow, `edge_high` 2.0 allow); `edge_low` is fixed-stake only and never
-  amplifies;
+- probability band gives a cap `B(p)` from the active 8-band table
+  (`below_breakeven` 1.0 deny; `edge_low_1..3` 1.0 fixed-only;
+  `edge_moderate_1` 1.25; `edge_moderate_2` 1.5; `edge_high_1` 1.75;
+  `edge_high_2` 2.0); `edge_low_*` never amplifies;
 - matcher conviction `C` (`0..1`) combines score margin, weighted axis score,
   probability edge, and multi-timeframe alignment, scaled to zero for non-validated
   or non-passing decisions;
@@ -196,18 +190,15 @@ a fixed-vs-dynamic stake simulation; an absence of monotonic band performance or
 risk-adjusted improvement keeps dynamic disabled.
 
 ```powershell
+# v2 hard cut: build/freeze and verify the active bundle
+.\.venv\Scripts\python.exe -m tools playbook build-v2 --force
+.\.venv\Scripts\python.exe -m tools playbook verify --version v2
+.\.venv\Scripts\python.exe -m tools playbook show --version v2
+.\.venv\Scripts\python.exe -m tools playbook explain --input config\playbooks\v2\examples\worked_example.json
+.\.venv\Scripts\python.exe -m tools playbook evaluate-matcher --version v2 --write
+
+# Legacy v1 authoring commands remain available only with explicit --version v1
 .\.venv\Scripts\python.exe -m tools playbook inventory
-.\.venv\Scripts\python.exe -m tools playbook scan --version v1
-.\.venv\Scripts\python.exe -m tools playbook profile --version v1
-.\.venv\Scripts\python.exe -m tools playbook walk --version v1
-.\.venv\Scripts\python.exe -m tools playbook draft --version v1
-.\.venv\Scripts\python.exe -m tools playbook calibrate-scorecard --version v1
-.\.venv\Scripts\python.exe -m tools playbook validate --version v1
-.\.venv\Scripts\python.exe -m tools playbook freeze --version v1
-.\.venv\Scripts\python.exe -m tools playbook verify --version v1
-.\.venv\Scripts\python.exe -m tools playbook show --version v1
-.\.venv\Scripts\python.exe -m tools playbook match --version v1 --input data\playbooks\v1\discovery\US2000_N.parquet --limit 5
-.\.venv\Scripts\python.exe -m tools playbook evaluate-matcher --version v1 --write
 ```
 
 See [`tools/playbook/README.md`](../../tools/playbook/README.md) for the full
@@ -217,13 +208,15 @@ workflow and gates.
 
 Manual mode remains a decision layer over shared event candidates, not a
 separate engine. It is selected per account by setting `signal_set` to
-`manual` pins `config/manual/XAUUSD_op/balanced.json` for gold). The
-manual decision is hard-gated by the canonical probability bands from
-`config/playbooks/matcher-policy.json`: `below_breakeven` or unknown probability
-denies; `edge_low` allows fixed stake only; `edge_moderate`/`edge_high` allow
-dynamic caps 1.5/2.0. Manual probability is the fitted manual calibration curve
-if present, else the matcher's `probability_estimate`; manual accounts therefore
-need the playbook matcher enabled (`shadow` or `enforce`).
+`manual` (the manual profile pin for gold is currently the legacy
+`config/manual/XAUUSD_op/balanced.json`, to be recreated on the v2 scorecard).
+Manual probability is the deterministic v2 scorecard table lookup (integer
+component points -> axis points -> playbook offset -> `probabilities_by_total`),
+and is hard-gated by the active 8-band table: `below_breakeven` or unknown
+denies; `edge_low_1..3` are fixed-only; `edge_moderate_1`/`edge_moderate_2`/
+`edge_high_1`/`edge_high_2` allow dynamic caps 1.25/1.5/1.75/2.0. Manual
+accounts need the v2 playbook matcher enabled (`shadow` or `enforce`); legacy
+four-band tables in old manual profile files are ignored by the v2 hard cut.
 
 `runner.py <account> --signal-only` suppresses paper/demo/live order placement
 while keeping signal generation, playbook/risk evaluation, journals, and

@@ -45,6 +45,7 @@ from engines.signal.event_driven.playbook import (
 from engines.signal.event_driven.playbook_scan import scan_tick_files
 from engines.signal.event_driven.playbook_matcher import (
     PlaybookMatcher,
+    flatten_candidate,
     load_bundle,
     load_matcher_policy,
 )
@@ -61,6 +62,10 @@ from tools.playbook.templates import (
     date_ranges,
     playbook_templates,
     split_for,
+)
+from tools.playbook.v2_builder import (
+    build_v2_bundle as build_v2_bundle_impl,
+    render_v2_report,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -237,6 +242,12 @@ def _load_discovery(version: str, *, assets: Optional[Sequence[str]] = None):
 
     paths = _paths(version)
     files = sorted(paths["discovery"].glob("*.parquet"))
+    if not files and version != "v1":
+        # The v2 hard-cut bundle is built from the shared scanned discovery
+        # corpus under data/playbooks/v1/discovery; do not duplicate parquet.
+        files = sorted(
+            (ROOT / "data" / "playbooks" / "v1" / "discovery").glob("*.parquet")
+        )
     if assets:
         wanted = {str(asset) for asset in assets}
         files = [path for path in files if path.stem in wanted]
@@ -1716,6 +1727,88 @@ def cmd_evaluate_matcher(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_explain(args: argparse.Namespace) -> int:
+    path = Path(args.input)
+    if not path.is_absolute():
+        path = ROOT / path
+    payload = _read_json(path)
+    if not isinstance(payload, dict):
+        raise ValueError("explain input must be a JSON object")
+    card = payload.get("context_card")
+    if isinstance(card, dict):
+        row = flatten_candidate(payload.get("candidate") or {}, card)
+    elif "candidate" in payload and isinstance(payload.get("candidate"), dict) and (
+        "location" in payload or "auction_state" in payload
+    ):
+        row = flatten_candidate(payload.get("candidate") or {}, payload)
+    elif isinstance(payload.get("input_fields"), dict):
+        row = dict(payload["input_fields"])
+    else:
+        row = payload
+    matcher = PlaybookMatcher(
+        load_bundle(args.version),
+        load_matcher_policy(args.policy),
+        mode="shadow",
+    )
+    decision = matcher.evaluate_row(row, payout=float(args.payout))
+    if args.json:
+        print(json.dumps(decision, indent=2, sort_keys=True))
+        return 0
+    policy = decision.get("policy") or {}
+    scorecard = decision.get("scorecard") or {}
+    risk = decision.get("risk_expectancy") or {}
+    sizing = decision.get("sizing") or {}
+    print(f"Playbook: {decision.get('playbook_id')} [{decision.get('status')}]")
+    print(
+        f"Bundle: {policy.get('playbook_id')} {policy.get('playbook_version')} "
+        f"sha256={str(policy.get('playbook_sha256'))[:12]}..."
+    )
+    print(
+        f"Scorecard: {scorecard.get('scorecard_id')} {scorecard.get('scorecard_version')} "
+        f"sha256={str(policy.get('scorecard_sha256'))[:12]}..."
+    )
+    print(f"Decision: {decision.get('decision')} ({decision.get('reason')})")
+    print("")
+    print("Axis points:")
+    for axis_id, axis in (scorecard.get("axes") or {}).items():
+        matched = ", ".join(axis.get("matched_components") or []) or "none"
+        print(
+            f"  {axis_id}: {axis.get('score')}/{axis.get('max_score')} "
+            f"(raw {axis.get('raw_points')}; matched: {matched})"
+        )
+    print("")
+    print(
+        f"Total score S = {scorecard.get('total_score')}/{scorecard.get('total_max')}; "
+        f"playbook offset = {scorecard.get('score_offset'):+d}; "
+        f"effective score = {scorecard.get('effective_score')}"
+    )
+    print(
+        f"Probability lookup: probabilities_by_total[{scorecard.get('effective_score')}] "
+        f"= {risk.get('probability_used')} (source {risk.get('probability_source')})"
+    )
+    print(
+        f"Break-even = {risk.get('breakeven')}; edge = {risk.get('edge')}; "
+        f"expected value = {risk.get('expected_value')}"
+    )
+    print(
+        f"Band: {sizing.get('band_id')} admission={sizing.get('admission')} "
+        f"cap={sizing.get('band_cap')} "
+        f"(table {policy.get('bands_id')} {policy.get('bands_version')} "
+        f"sha256={str(policy.get('bands_sha256'))[:12]}...)"
+    )
+    cutoffs = scorecard.get("band_score_cutoffs") or {}
+    by_band = cutoffs.get("by_band") or {}
+    if by_band:
+        print("Derived score cutoffs (for this playbook offset):")
+        for band_id, entry in by_band.items():
+            print(
+                f"  {band_id}: p >= {entry.get('min_probability')} <-> "
+                f"effective S >= {entry.get('min_effective_score')}, "
+                f"total S >= {entry.get('min_total_score')}"
+            )
+    return 0
+
+
 def cmd_freeze(args: argparse.Namespace) -> int:
     paths = _paths(args.version)
     if paths["config"].exists():
@@ -1781,6 +1874,21 @@ def cmd_freeze(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_build_v2(args: argparse.Namespace) -> int:
+    parquet = Path(args.parquet) if args.parquet else None
+    report = build_v2_bundle_impl(
+        parquet or (ROOT / "data" / "playbooks" / "v1" / "discovery" / "XAUUSD_op.parquet"),
+        write=not args.no_write,
+        update_policy=not args.no_policy,
+        force=bool(args.force),
+    )
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        print(render_v2_report(report))
+    return 0
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     config_root = ROOT / "config" / "playbooks" / args.version
     manifest_path = config_root / "manifest.json"
@@ -1788,10 +1896,13 @@ def cmd_verify(args: argparse.Namespace) -> int:
         raise SystemExit(f"missing frozen bundle: {manifest_path}")
     manifest = _read_json(manifest_path)
     errors: List[str] = []
-    for name, key in (
+    files = [
         ("playbook.json", "playbook_sha256"),
         ("scorecard.json", "scorecard_sha256"),
-    ):
+    ]
+    if manifest.get("bands_sha256") is not None or (config_root / "bands.json").is_file():
+        files.append(("bands.json", "bands_sha256"))
+    for name, key in files:
         path = config_root / name
         if not path.is_file():
             errors.append(f"missing {path}")
@@ -1835,16 +1946,15 @@ def cmd_show(args: argparse.Namespace) -> int:
     print()
     for item in playbook.get("playbooks") or []:
         evidence = item.get("evidence") or {}
-        disc_raw = evidence.get("discovery") or {}
+        disc_raw = evidence.get("discovery_in_sample") or evidence.get("discovery") or {}
         hold_raw = evidence.get("holdout") or {}
         disc = disc_raw.get("scorecard_selected") or disc_raw
         hold = hold_raw.get("scorecard_selected") or hold_raw
         print(
             f"- {item.get('id')}: {item.get('name')} [{item.get('status')}/{item.get('confidence')}] "
-            f"disc sel n={disc.get('n')} wr={_fmt_pct(disc.get('win_rate'))} ev={_fmt_num(disc.get('ev'))} "
-            f"(matched {disc_raw.get('n')}) | "
-            f"hold sel n={hold.get('n')} wr={_fmt_pct(hold.get('win_rate'))} ev={_fmt_num(hold.get('ev'))} "
-            f"(matched {hold_raw.get('n')})"
+            f"offset={item.get('score_offset')} "
+            f"disc n={disc.get('n')} wr={_fmt_pct(disc.get('win_rate'))} ev={_fmt_num(disc.get('ev'))} | "
+            f"hold n={hold.get('n')} wr={_fmt_pct(hold.get('win_rate'))} ev={_fmt_num(hold.get('ev'))}"
         )
         missed = item.get("missed_gates") or []
         if missed:
@@ -1929,6 +2039,26 @@ def _parser() -> argparse.ArgumentParser:
     evaluate_matcher.add_argument("--max-multiplier", type=float, default=2.0)
     evaluate_matcher.add_argument("--write", action="store_true")
 
+    explain = sub.add_parser(
+        "explain",
+        help="Explain the v2 scorecard -> lookup -> offset -> 8-band calculation for a row",
+    )
+    explain.add_argument("--input", required=True)
+    explain.add_argument("--version", default=PLAYBOOK_VERSION_DEFAULT)
+    explain.add_argument("--policy", default=None)
+    explain.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
+    explain.add_argument("--json", action="store_true")
+
+    build_v2 = sub.add_parser(
+        "build-v2",
+        help="Build and freeze the v2 playbook/scorecard/8-band bundle",
+    )
+    build_v2.add_argument("--parquet", default=None)
+    build_v2.add_argument("--no-write", action="store_true")
+    build_v2.add_argument("--no-policy", action="store_true")
+    build_v2.add_argument("--force", action="store_true")
+    build_v2.add_argument("--json", action="store_true")
+
     freeze = sub.add_parser("freeze", help="Write immutable versioned playbook bundle")
     freeze.add_argument("--version", default=PLAYBOOK_VERSION_DEFAULT)
 
@@ -1970,6 +2100,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return cmd_match(args)
         if args.command == "evaluate-matcher":
             return cmd_evaluate_matcher(args)
+        if args.command == "explain":
+            return cmd_explain(args)
+        if args.command == "build-v2":
+            return cmd_build_v2(args)
         if args.command == "freeze":
             return cmd_freeze(args)
         if args.command == "verify":

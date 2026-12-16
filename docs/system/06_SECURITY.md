@@ -46,7 +46,7 @@ There is **no daily-loss or session cap** in live; that is an explicit owner dec
 
 Martingale is opt-in per account (`accounts.<name>.martingale.enabled`) and persisted per account/asset in `data/trade/martingale-state.json` (keys include the account name). By default a bust resets only that account's lane to level 1; `on_bust=halt` supports `halt_scope: "lane"` or `"account"`. The broker client's `max_stake` is raised only to the ladder maximum, and any rung the balance cannot cover is refused. Dynamic stake is mutually exclusive with martingale and never exceeds available balance when supplied.
 
-Manual admission adds a probability-band gate (`config/playbooks/matcher-policy.json`): `below_breakeven`/unknown deny, `edge_low` fixed stake only; dynamic amplification only at `edge_moderate`/`edge_high`. Shadow playbook mode is order-neutral; only `enforce` may gate/rank orders. Do not weaken these checks or lower thresholds until trades appear.
+Manual admission adds a probability-band gate (`config/playbooks/matcher-policy.json` and per-profile 8-band tables): `below_breakeven`/unknown deny, `edge_low_1..3` fixed stake only; dynamic amplification only at `edge_moderate_1`/`edge_moderate_2`/`edge_high_1`/`edge_high_2` (caps 1.25/1.5/1.75/2.0). Shadow playbook mode is order-neutral; only `enforce` may gate/rank orders. Do not weaken these checks or lower thresholds until trades appear.
 
 ---
 

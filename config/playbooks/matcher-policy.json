@@ -1,66 +1,94 @@
 {
-  "schema_version": "1.0.0",
+  "bands_ref": {
+    "bands_id": "iq-probability-bands",
+    "bands_sha256": "9f8c85a5c07a9b0ecbdc6f73cc05d74a7a566ec405e57a9b2db72b0d14c7b52e",
+    "bands_version": "v2"
+  },
+  "conviction_weights": {
+    "alignment": 0.2,
+    "probability_edge": 0.25,
+    "score_margin": 0.3,
+    "weighted_axis_score": 0.25
+  },
+  "description": "Matcher-policy overlay for v2: derived discretionary features, extra vetoes, conviction weights and the canonical 8-band probability fallback. The frozen scorecard/playbook are never edited by this policy.",
+  "discretionary": {
+    "always_in_net_move_atr3": 0.75,
+    "middle_of_range": {
+      "abs_net_move_atr3_below": 0.5,
+      "range_pos_high": 0.75,
+      "range_pos_low": 0.25
+    },
+    "strong_trend_net_move_atr3": 1.0,
+    "trend_net_move_atr3": 0.5
+  },
+  "model_manual_disagreement_action": "flag",
+  "model_manual_disagreement_threshold": 0.15,
   "policy_id": "iq-matcher-policy",
-  "policy_version": "1",
-  "description": "Matcher-policy overlay: derived discretionary features, extra vetoes, conviction weights and probability-band caps. The scorecard and frozen playbook are never edited by this policy.",
+  "policy_version": "2",
   "probability_bands": [
     {
+      "admission": "deny",
+      "cap": 1.0,
       "id": "below_breakeven",
-      "min_probability": 0.0,
-      "cap": 1.0,
-      "admission": "deny"
+      "min_probability": 0.0
     },
     {
-      "id": "edge_low",
-      "min_probability": 0.5376,
+      "admission": "allow_fixed",
       "cap": 1.0,
-      "admission": "allow_fixed"
+      "id": "edge_low_1",
+      "min_probability": 0.537634
     },
     {
-      "id": "edge_moderate",
-      "min_probability": 0.58,
+      "admission": "allow_fixed",
+      "cap": 1.0,
+      "id": "edge_low_2",
+      "min_probability": 0.555
+    },
+    {
+      "admission": "allow_fixed",
+      "cap": 1.0,
+      "id": "edge_low_3",
+      "min_probability": 0.57
+    },
+    {
+      "admission": "allow",
+      "cap": 1.25,
+      "id": "edge_moderate_1",
+      "min_probability": 0.585
+    },
+    {
+      "admission": "allow",
       "cap": 1.5,
-      "admission": "allow"
+      "id": "edge_moderate_2",
+      "min_probability": 0.6
     },
     {
-      "id": "edge_high",
-      "min_probability": 0.62,
+      "admission": "allow",
+      "cap": 1.75,
+      "id": "edge_high_1",
+      "min_probability": 0.62
+    },
+    {
+      "admission": "allow",
       "cap": 2.0,
-      "admission": "allow"
+      "id": "edge_high_2",
+      "min_probability": 0.65
     }
   ],
-  "conviction_weights": {
-    "score_margin": 0.3,
-    "weighted_axis_score": 0.25,
-    "probability_edge": 0.25,
-    "alignment": 0.2
-  },
-  "sizing_axis_weights": {
-    "location": 0.18,
-    "context": 0.2,
-    "trigger": 0.22,
-    "structure": 0.12,
-    "volatility_session": 0.08,
-    "risk_expectancy": 0.12,
-    "path_180s": 0.08
-  },
   "probability_edge_target": 0.65,
-  "model_manual_disagreement_threshold": 0.15,
-  "model_manual_disagreement_action": "flag",
-  "discretionary": {
-    "middle_of_range": {
-      "range_pos_low": 0.25,
-      "range_pos_high": 0.75,
-      "abs_net_move_atr3_below": 0.5
-    },
-    "trend_net_move_atr3": 0.5,
-    "strong_trend_net_move_atr3": 1.0,
-    "always_in_net_move_atr3": 0.75
+  "schema_version": "2.0.0",
+  "sizing_axis_weights": {
+    "context": 0.2,
+    "location": 0.18,
+    "path_180s": 0.08,
+    "structure": 0.12,
+    "trigger": 0.22,
+    "volatility_session": 0.08
   },
   "vetoes": [
     {
-      "id": "news_window",
       "field": "news_window",
+      "id": "news_window",
       "op": "is_true"
     },
     {

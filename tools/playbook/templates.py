@@ -8,8 +8,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from engines.signal.event_driven.playbook import BREAKEVEN, DEFAULT_PAYOUT
 
 PLAYBOOK_ID = "iq-event-playbook"
-PLAYBOOK_VERSION_DEFAULT = "v1"
-TOOL_VERSION = "1.0.0"
+PLAYBOOK_VERSION_DEFAULT = "v2"
+TOOL_VERSION = "2.0.0"
 
 ASSETS: Tuple[str, ...] = (
     "US2000_N",

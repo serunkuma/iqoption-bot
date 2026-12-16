@@ -1,0 +1,738 @@
+{
+  "axes": [
+    {
+      "components": [
+        {
+          "id": "outside_value",
+          "points": 1,
+          "when": {
+            "field": "location.outside_value_atr",
+            "op": "abs_gte",
+            "value": 0.1
+          }
+        },
+        {
+          "id": "range_extreme",
+          "points": 1,
+          "when": {
+            "any": [
+              {
+                "field": "location.range_pos_8",
+                "op": "lte",
+                "value": 0.25
+              },
+              {
+                "field": "location.range_pos_8",
+                "op": "gte",
+                "value": 0.75
+              }
+            ]
+          }
+        },
+        {
+          "id": "distance_from_poc",
+          "points": 1,
+          "when": {
+            "field": "location.distances_atr.dist_poc_3_atr",
+            "op": "abs_gte",
+            "value": 0.5
+          }
+        }
+      ],
+      "id": "location",
+      "max_score": 3,
+      "name": "Location",
+      "question": "Is the candidate at a meaningful reference with distance from value?"
+    },
+    {
+      "components": [
+        {
+          "id": "auction_primary_support",
+          "points": 1,
+          "when": {
+            "any": [
+              {
+                "all": [
+                  {
+                    "field": "reading",
+                    "op": "eq",
+                    "value": "continuation"
+                  },
+                  {
+                    "field": "auction_state.label",
+                    "op": "in",
+                    "value": [
+                      "trend",
+                      "acceptance"
+                    ]
+                  }
+                ]
+              },
+              {
+                "all": [
+                  {
+                    "field": "reading",
+                    "op": "eq",
+                    "value": "rotation"
+                  },
+                  {
+                    "field": "auction_state.label",
+                    "op": "in",
+                    "value": [
+                      "balance",
+                      "rejection"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "auction_probe_support",
+          "points": 1,
+          "when": {
+            "field": "auction_state.label",
+            "op": "eq",
+            "value": "probe"
+          }
+        },
+        {
+          "id": "value_area_overlap",
+          "points": 1,
+          "when": {
+            "any": [
+              {
+                "field": "auction_state.evidence.va_overlap_3v7",
+                "op": "gte",
+                "value": 0.55
+              },
+              {
+                "field": "structure.va_overlap_3v7",
+                "op": "gte",
+                "value": 0.55
+              }
+            ]
+          }
+        }
+      ],
+      "id": "context",
+      "max_score": 3,
+      "name": "Context",
+      "question": "Does the auction state support this reading?"
+    },
+    {
+      "components": [
+        {
+          "id": "acceptance_time",
+          "points": 1,
+          "when": {
+            "field": "auction_state.evidence.acceptance_time_ratio",
+            "op": "gte",
+            "value": 0.5
+          }
+        },
+        {
+          "id": "time_outside_value",
+          "points": 1,
+          "when": {
+            "field": "auction_state.evidence.time_outside_value_8",
+            "op": "gte",
+            "value": 0.5
+          }
+        },
+        {
+          "id": "favorable_impulse",
+          "points": 1,
+          "when": {
+            "any": [
+              {
+                "all": [
+                  {
+                    "field": "direction",
+                    "op": "eq",
+                    "value": "CALL"
+                  },
+                  {
+                    "field": "tick_walk_180s.final_30s_impulse_atr3",
+                    "op": "gte",
+                    "value": 0.25
+                  }
+                ]
+              },
+              {
+                "all": [
+                  {
+                    "field": "direction",
+                    "op": "eq",
+                    "value": "PUT"
+                  },
+                  {
+                    "field": "tick_walk_180s.final_30s_impulse_atr3",
+                    "op": "lte",
+                    "value": -0.25
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "id": "trigger",
+      "max_score": 3,
+      "name": "Trigger",
+      "question": "Is there explicit acceptance, outside-time, or favorable impulse evidence?"
+    },
+    {
+      "components": [
+        {
+          "id": "clear_short_term",
+          "points": 1,
+          "when": {
+            "field": "structure.short_term",
+            "op": "in",
+            "value": [
+              "HH/HL",
+              "LH/LL"
+            ]
+          }
+        },
+        {
+          "id": "breakout_or_failed_breakout",
+          "points": 1,
+          "when": {
+            "any": [
+              {
+                "field": "structure.breakout_state",
+                "op": "in",
+                "value": [
+                  "breaking_up",
+                  "breaking_down",
+                  "failed_up",
+                  "failed_down"
+                ]
+              },
+              {
+                "field": "structure.failed_breakout",
+                "op": "is_true"
+              }
+            ]
+          }
+        }
+      ],
+      "id": "structure",
+      "max_score": 2,
+      "name": "Structure",
+      "question": "Is the short-term structure aligned or has a breakout failed?"
+    },
+    {
+      "components": [
+        {
+          "id": "tradable_volatility",
+          "points": 1,
+          "when": {
+            "field": "volatility.state",
+            "op": "in",
+            "value": [
+              "active",
+              "expanding",
+              "stable"
+            ]
+          }
+        },
+        {
+          "id": "tradable_session",
+          "points": 1,
+          "when": {
+            "field": "session.phase",
+            "op": "in",
+            "value": [
+              "first_hour",
+              "midday",
+              "open",
+              "close"
+            ]
+          }
+        }
+      ],
+      "id": "volatility_session",
+      "max_score": 2,
+      "name": "Volatility / session",
+      "question": "Is volatility suitable and the session phase tradable?"
+    },
+    {
+      "components": [
+        {
+          "id": "walk_side_relation",
+          "points": 1,
+          "when": {
+            "any": [
+              {
+                "all": [
+                  {
+                    "field": "reading",
+                    "op": "eq",
+                    "value": "continuation"
+                  },
+                  {
+                    "field": "tick_walk_180s.aligned_with_side",
+                    "op": "is_true"
+                  }
+                ]
+              },
+              {
+                "all": [
+                  {
+                    "field": "reading",
+                    "op": "eq",
+                    "value": "rotation"
+                  },
+                  {
+                    "field": "tick_walk_180s.against_side",
+                    "op": "is_true"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "id": "walk_persistence",
+          "points": 1,
+          "when": {
+            "field": "tick_walk_180s.trend_persistence",
+            "op": "gte",
+            "value": 0.5
+          }
+        }
+      ],
+      "id": "path_180s",
+      "max_score": 2,
+      "name": "Path / 180s walk",
+      "question": "Does the 180s pre-trigger walk support the candidate side?"
+    }
+  ],
+  "band_reference": {
+    "bands_id": "iq-probability-bands",
+    "bands_sha256": "9f8c85a5c07a9b0ecbdc6f73cc05d74a7a566ec405e57a9b2db72b0d14c7b52e",
+    "bands_version": "v2"
+  },
+  "breakeven": 0.537634,
+  "calibration": {
+    "breakeven": 0.537634,
+    "calibration_id": "iq-manual-scorecard-v2-calibration",
+    "calibration_sha256": "d0f3b0e0913db996157229f83fb8efafc51e8c7a17bd964f39b3f9e029999376",
+    "derivation": {
+      "day_blocked_oof": {
+        "brier": 0.25001,
+        "days": [
+          "2026-12-07",
+          "2026-12-08",
+          "2026-12-09",
+          "2026-12-10"
+        ],
+        "logloss": 0.693167,
+        "n": 68784,
+        "wins": 33776
+      },
+      "source_days": [
+        "2026-12-07",
+        "2026-12-08",
+        "2026-12-09",
+        "2026-12-10"
+      ],
+      "source_provenance": "synthetic_5s",
+      "source_split": "discovery",
+      "table_fit": {
+        "day_blocked_oof": {
+          "brier": 0.25001,
+          "days": [
+            "2026-12-07",
+            "2026-12-08",
+            "2026-12-09",
+            "2026-12-10"
+          ],
+          "logloss": 0.693167,
+          "n": 68784,
+          "wins": 33776
+        },
+        "fold_blocks": {
+          "2026-12-07": {
+            "blocks": [
+              {
+                "end": 5,
+                "n": 19081,
+                "probability": 0.486162,
+                "start": 0,
+                "wins": 9276
+              },
+              {
+                "end": 7,
+                "n": 13379,
+                "probability": 0.489276,
+                "start": 6,
+                "wins": 6546
+              },
+              {
+                "end": 15,
+                "n": 19554,
+                "probability": 0.494085,
+                "start": 8,
+                "wins": 9662
+              }
+            ],
+            "prior_mean": 0.489945
+          },
+          "2026-12-08": {
+            "blocks": [
+              {
+                "end": 0,
+                "n": 6,
+                "probability": 0.455938,
+                "start": 0,
+                "wins": 2
+              },
+              {
+                "end": 1,
+                "n": 433,
+                "probability": 0.48533,
+                "start": 1,
+                "wins": 210
+              },
+              {
+                "end": 5,
+                "n": 19086,
+                "probability": 0.490839,
+                "start": 2,
+                "wins": 9368
+              },
+              {
+                "end": 11,
+                "n": 32047,
+                "probability": 0.493367,
+                "start": 6,
+                "wins": 15811
+              },
+              {
+                "end": 15,
+                "n": 484,
+                "probability": 0.527336,
+                "start": 12,
+                "wins": 258
+              }
+            ],
+            "prior_mean": 0.492719
+          },
+          "2026-12-09": {
+            "blocks": [
+              {
+                "end": 0,
+                "n": 6,
+                "probability": 0.452983,
+                "start": 0,
+                "wins": 2
+              },
+              {
+                "end": 1,
+                "n": 408,
+                "probability": 0.459761,
+                "start": 1,
+                "wins": 187
+              },
+              {
+                "end": 2,
+                "n": 1679,
+                "probability": 0.476032,
+                "start": 2,
+                "wins": 799
+              },
+              {
+                "end": 3,
+                "n": 3750,
+                "probability": 0.481639,
+                "start": 3,
+                "wins": 1806
+              },
+              {
+                "end": 5,
+                "n": 12450,
+                "probability": 0.482911,
+                "start": 4,
+                "wins": 6012
+              },
+              {
+                "end": 6,
+                "n": 6870,
+                "probability": 0.485889,
+                "start": 6,
+                "wins": 3338
+              },
+              {
+                "end": 7,
+                "n": 6345,
+                "probability": 0.491403,
+                "start": 7,
+                "wins": 3118
+              },
+              {
+                "end": 15,
+                "n": 19290,
+                "probability": 0.496155,
+                "start": 8,
+                "wins": 9572
+              }
+            ],
+            "prior_mean": 0.488878
+          },
+          "2026-12-10": {
+            "blocks": [
+              {
+                "end": 0,
+                "n": 6,
+                "probability": 0.455846,
+                "start": 0,
+                "wins": 2
+              },
+              {
+                "end": 7,
+                "n": 31886,
+                "probability": 0.490694,
+                "start": 1,
+                "wins": 15646
+              },
+              {
+                "end": 15,
+                "n": 19592,
+                "probability": 0.495738,
+                "start": 8,
+                "wins": 9713
+              }
+            ],
+            "prior_mean": 0.4926
+          }
+        },
+        "fold_priors": {
+          "2026-12-07": 0.489945,
+          "2026-12-08": 0.492719,
+          "2026-12-09": 0.488878,
+          "2026-12-10": 0.4926
+        },
+        "method": "day_blocked_oof_beta_binomial_pava_monotone",
+        "prior_mean": 0.491044,
+        "prior_strength": 20.0,
+        "scores": {
+          "0": {
+            "in_sample_smoothed_probability": 0.45465,
+            "losses": 4,
+            "n": 6,
+            "oof_mean_predicted": 0.486162,
+            "oof_n": 6,
+            "oof_wins": 2,
+            "probabilities_by_total": 0.480398,
+            "raw_win_rate": 0.333333,
+            "wins": 2
+          },
+          "1": {
+            "in_sample_smoothed_probability": 0.483953,
+            "losses": 285,
+            "n": 552,
+            "oof_mean_predicted": 0.480335,
+            "oof_n": 552,
+            "oof_wins": 267,
+            "probabilities_by_total": 0.480398,
+            "raw_win_rate": 0.483696,
+            "wins": 267
+          },
+          "10": {
+            "in_sample_smoothed_probability": 0.491993,
+            "losses": 3015,
+            "n": 5935,
+            "oof_mean_predicted": 0.49482,
+            "oof_n": 5935,
+            "oof_wins": 2920,
+            "probabilities_by_total": 0.494818,
+            "raw_win_rate": 0.491997,
+            "wins": 2920
+          },
+          "11": {
+            "in_sample_smoothed_probability": 0.482592,
+            "losses": 1511,
+            "n": 2920,
+            "oof_mean_predicted": 0.494814,
+            "oof_n": 2920,
+            "oof_wins": 1409,
+            "probabilities_by_total": 0.494818,
+            "raw_win_rate": 0.482534,
+            "wins": 1409
+          },
+          "12": {
+            "in_sample_smoothed_probability": 0.484085,
+            "losses": 336,
+            "n": 651,
+            "oof_mean_predicted": 0.503996,
+            "oof_n": 651,
+            "oof_wins": 315,
+            "probabilities_by_total": 0.503824,
+            "raw_win_rate": 0.483871,
+            "wins": 315
+          },
+          "13": {
+            "in_sample_smoothed_probability": 0.39403,
+            "losses": 8,
+            "n": 10,
+            "oof_mean_predicted": 0.494499,
+            "oof_n": 10,
+            "oof_wins": 2,
+            "probabilities_by_total": 0.503824,
+            "raw_win_rate": 0.2,
+            "wins": 2
+          },
+          "14": {
+            "in_sample_smoothed_probability": 0.491044,
+            "losses": 0,
+            "n": 0,
+            "oof_mean_predicted": null,
+            "oof_n": 0,
+            "oof_wins": 0,
+            "probabilities_by_total": 0.503824,
+            "raw_win_rate": null,
+            "wins": 0
+          },
+          "15": {
+            "in_sample_smoothed_probability": 0.491044,
+            "losses": 0,
+            "n": 0,
+            "oof_mean_predicted": null,
+            "oof_n": 0,
+            "oof_wins": 0,
+            "probabilities_by_total": 0.503824,
+            "raw_win_rate": null,
+            "wins": 0
+          },
+          "2": {
+            "in_sample_smoothed_probability": 0.492034,
+            "losses": 1149,
+            "n": 2262,
+            "oof_mean_predicted": 0.485858,
+            "oof_n": 2262,
+            "oof_wins": 1113,
+            "probabilities_by_total": 0.485858,
+            "raw_win_rate": 0.492042,
+            "wins": 1113
+          },
+          "3": {
+            "in_sample_smoothed_probability": 0.487303,
+            "losses": 2642,
+            "n": 5153,
+            "oof_mean_predicted": 0.487174,
+            "oof_n": 5153,
+            "oof_wins": 2511,
+            "probabilities_by_total": 0.487174,
+            "raw_win_rate": 0.487289,
+            "wins": 2511
+          },
+          "4": {
+            "in_sample_smoothed_probability": 0.489667,
+            "losses": 3999,
+            "n": 7836,
+            "oof_mean_predicted": 0.487474,
+            "oof_n": 7836,
+            "oof_wins": 3837,
+            "probabilities_by_total": 0.487474,
+            "raw_win_rate": 0.489663,
+            "wins": 3837
+          },
+          "5": {
+            "in_sample_smoothed_probability": 0.484875,
+            "losses": 4798,
+            "n": 9314,
+            "oof_mean_predicted": 0.487531,
+            "oof_n": 9314,
+            "oof_wins": 4516,
+            "probabilities_by_total": 0.487531,
+            "raw_win_rate": 0.484861,
+            "wins": 4516
+          },
+          "6": {
+            "in_sample_smoothed_probability": 0.492189,
+            "losses": 4715,
+            "n": 9285,
+            "oof_mean_predicted": 0.489736,
+            "oof_n": 9285,
+            "oof_wins": 4570,
+            "probabilities_by_total": 0.489736,
+            "raw_win_rate": 0.492192,
+            "wins": 4570
+          },
+          "7": {
+            "in_sample_smoothed_probability": 0.48982,
+            "losses": 4384,
+            "n": 8593,
+            "oof_mean_predicted": 0.491147,
+            "oof_n": 8593,
+            "oof_wins": 4209,
+            "probabilities_by_total": 0.491147,
+            "raw_win_rate": 0.489817,
+            "wins": 4209
+          },
+          "8": {
+            "in_sample_smoothed_probability": 0.49672,
+            "losses": 4083,
+            "n": 8113,
+            "oof_mean_predicted": 0.494816,
+            "oof_n": 8113,
+            "oof_wins": 4030,
+            "probabilities_by_total": 0.494811,
+            "raw_win_rate": 0.496734,
+            "wins": 4030
+          },
+          "9": {
+            "in_sample_smoothed_probability": 0.499733,
+            "losses": 4079,
+            "n": 8154,
+            "oof_mean_predicted": 0.494805,
+            "oof_n": 8154,
+            "oof_wins": 4075,
+            "probabilities_by_total": 0.494811,
+            "raw_win_rate": 0.499755,
+            "wins": 4075
+          }
+        }
+      }
+    },
+    "payout_rate": 0.86,
+    "probabilities_by_total": {
+      "0": 0.480398,
+      "1": 0.480398,
+      "10": 0.494818,
+      "11": 0.494818,
+      "12": 0.503824,
+      "13": 0.503824,
+      "14": 0.503824,
+      "15": 0.503824,
+      "2": 0.485858,
+      "3": 0.487174,
+      "4": 0.487474,
+      "5": 0.487531,
+      "6": 0.489736,
+      "7": 0.491147,
+      "8": 0.494811,
+      "9": 0.494811
+    },
+    "score_max": 15,
+    "score_min": 0,
+    "smoothing": {
+      "method": "beta_binomial_pava_monotone_day_blocked_oof",
+      "prior_mean": "discovery_decided_win_rate",
+      "prior_strength": 20.0
+    },
+    "type": "score_probability_table"
+  },
+  "payout_rate": 0.86,
+  "playbook_id": "iq-event-playbook-v2",
+  "playbook_version": "v2",
+  "schema_version": "2.0.0",
+  "scorecard_id": "iq-manual-scorecard",
+  "scorecard_version": "v2",
+  "total_max_score": 15
+}

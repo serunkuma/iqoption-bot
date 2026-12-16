@@ -205,16 +205,20 @@ class DynamicStakeSettings:
         object.__setattr__(self, "stake_step", step)
 
 
+PLAYBOOK_VERSION = "v2"
+PLAYBOOK_ALLOW_STATUSES: Tuple[str, ...] = ("production",)
+
+
 @dataclass(frozen=True)
 class PlaybookSettings:
     """Static matcher configuration snapshotted at run start (global)."""
 
     enabled: bool = False
-    version: str = "v1"
+    version: str = PLAYBOOK_VERSION
     mode: str = "off"
     policy_path: Path = Path("config/playbooks/matcher-policy.json")
     scorecard_path: Optional[Path] = None
-    allow_statuses: Tuple[str, ...] = ("validated",)
+    allow_statuses: Tuple[str, ...] = PLAYBOOK_ALLOW_STATUSES
 
     def __post_init__(self) -> None:
         if not isinstance(self.enabled, bool):
@@ -228,15 +232,17 @@ class PlaybookSettings:
             mode = "off"
         object.__setattr__(self, "mode", mode)
         version = str(self.version or "").strip()
-        if not version:
-            raise ValueError("playbook.version is required")
+        if version != PLAYBOOK_VERSION:
+            raise ValueError(
+                f"playbook.version must be {PLAYBOOK_VERSION!r} (v2 hard cut)"
+            )
         object.__setattr__(self, "version", version)
         statuses = tuple(str(item).strip().lower() for item in self.allow_statuses)
         if not statuses or any(
-            item not in ("validated", "watch", "excluded") for item in statuses
+            item not in ("production", "watch", "excluded") for item in statuses
         ):
             raise ValueError(
-                "playbook.allow_statuses must contain validated/watch/excluded"
+                "playbook.allow_statuses must contain production/watch/excluded"
             )
         object.__setattr__(self, "allow_statuses", statuses)
         if self.scorecard_path is not None:
@@ -1101,7 +1107,7 @@ def _parse_playbook(raw: Any, root: Path) -> PlaybookSettings:
     if not isinstance(enabled, bool):
         raise SettingsError("playbook.enabled must be a boolean")
     mode = str(raw.get("mode", "shadow" if enabled else "off")).strip().lower()
-    version = str(raw.get("version", "v1")).strip()
+    version = str(raw.get("version", PLAYBOOK_VERSION)).strip()
     policy_value = str(
         raw.get("policy_path", "config/playbooks/matcher-policy.json")
     ).strip()
@@ -1113,7 +1119,7 @@ def _parse_playbook(raw: Any, root: Path) -> PlaybookSettings:
         scorecard_value = str(scorecard_raw).strip()
         if not scorecard_value:
             raise SettingsError("playbook.scorecard_path must be non-empty")
-    statuses_raw = raw.get("allow_statuses", ["validated"])
+    statuses_raw = raw.get("allow_statuses", list(PLAYBOOK_ALLOW_STATUSES))
     if isinstance(statuses_raw, str) or not isinstance(statuses_raw, (list, tuple)):
         raise SettingsError("playbook.allow_statuses must be a list")
     try:

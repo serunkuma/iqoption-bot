@@ -116,7 +116,7 @@ Safety: pinned balance, one position per asset, account max-open and stake caps,
 
 ## Martingale and Risk
 
-Martingale is opt-in per account (`accounts.<name>.martingale`, 86% floor, `amounts.level_1 == stake`, contiguous increasing ladder, `max_level`, `on_bust=reset|halt`, `halt_scope=lane|account`); fixed stake is the default. `edge_low` probability band is fixed only; dynamic stake amplification applies only at `edge_moderate` (cap 1.5) and `edge_high` (cap 2.0). Fixed/martingale/dynamic are mutually exclusive and the base stake is the floor. Dynamic stake requires `playbook.enabled` with `shadow` or `enforce` and never exceeds available balance.
+Martingale is opt-in per account (`accounts.<name>.martingale`, 86% floor, `amounts.level_1 == stake`, contiguous increasing ladder, `max_level`, `on_bust=reset|halt`, `halt_scope=lane|account`); fixed stake is the default. The three `edge_low_*` probability bands are fixed only; dynamic stake amplification applies at `edge_moderate_1` (cap 1.25), `edge_moderate_2` (cap 1.5), `edge_high_1` (cap 1.75), and `edge_high_2` (cap 2.0). Fixed/martingale/dynamic are mutually exclusive and the base stake is the floor. Dynamic stake requires `playbook.enabled` with `shadow` or `enforce` and never exceeds available balance.
 
 ```powershell
 # Calculate a ladder without writing files
@@ -138,7 +138,7 @@ Persisted per-account/per-asset ladder state lives in `data/trade/martingale-sta
 Manual configuration lives in `config/manual/`:
 
 - `scoring.json`: shared offline base defaults.
-- `XAUUSD_op/{conservative,balanced,aggressive}.json`: three searched all-family static gold manual profiles; `balanced.json` is currently pinned in `signal_sets.manual.profiles.XAUUSD_op`. No router/auto-route/hysteresis or mid-run profile switching.
+- `XAUUSD_op/{conservative,balanced,aggressive}.json`: checked-in legacy manual profiles from before the v2 hard cut; `balanced.json` is still pinned in `signal_sets.manual.profiles.XAUUSD_op`, but its old four-band table is ignored at runtime. Recreate manual profiles on the v2 scorecard/table before using manual mode. No router/auto-route/hysteresis or mid-run profile switching.
 
 To run manual mode, set an account's `signal_set` to `manual` (in `settings.json` or `settings.test.json`), then validate and run:
 
@@ -147,16 +147,26 @@ To run manual mode, set an account's `signal_set` to `manual` (in `settings.json
 .\.venv\Scripts\python.exe runner.py demo --test --signal-only
 ```
 
+The v2 hard cut uses a deterministic manual probability chain: integer scorecard point components (15 max) -> shared `probabilities_by_total` lookup table -> playbook integer `score_offset` -> canonical 8-band table. v2 thresholds are per manual profile / trained risk profile; `config/playbooks/matcher-policy.json` carries the global fallback. Reproduce any candidate with:
+
+```powershell
+.\.venv\Scripts\python.exe -m tools playbook explain --input config\playbooks\v2\examples\worked_example.json
+```
+
 Probability bands (`config/playbooks/matcher-policy.json`) are the single admission vocabulary:
 
-| Band | Min probability | Admission | Dynamic cap |
+| Band | Min probability (global fallback) | Admission | Dynamic cap |
 |---|---:|---|---:|
 | `below_breakeven` | 0.0 | deny | 1.0 |
-| `edge_low` | 0.5376 (breakeven at 0.86) | allow, fixed stake only | 1.0 |
-| `edge_moderate` | 0.58 | allow | 1.5 |
-| `edge_high` | 0.62 | allow | 2.0 |
+| `edge_low_1` | 0.537634 (breakeven at 0.86) | allow, fixed stake only | 1.0 |
+| `edge_low_2` | 0.555 | allow, fixed stake only | 1.0 |
+| `edge_low_3` | 0.57 | allow, fixed stake only | 1.0 |
+| `edge_moderate_1` | 0.585 | allow | 1.25 |
+| `edge_moderate_2` | 0.60 | allow | 1.5 |
+| `edge_high_1` | 0.62 | allow | 1.75 |
+| `edge_high_2` | 0.65 | allow | 2.0 |
 
-Manual mode is hard-gated by these bands: below breakeven or unknown probability is denied. Manual probability is the fitted manual calibration curve when fitted, otherwise the matcher's `probability_estimate`. Manual accounts therefore need the playbook matcher enabled (`shadow` or `enforce`); `playbook.mode: off` denies every manual candidate. Trained mode uses its package filter threshold as the primary gate; the band is still journaled (`probability_band`) and caps dynamic stake. Shadow playbook mode is order-neutral; only `enforce` uses scorecard ranking/conflict gates. The old 5-point probability bucket is gone; journals carry `probability_band` and 60s labels.
+Manual mode is hard-gated by the active 8-band table: `below_breakeven` or unknown probability is denied; `edge_low_*` is fixed-only. Manual probability is the v2 scorecard table lookup. Manual accounts therefore need the playbook matcher enabled (`shadow` or `enforce`); `playbook.mode: off` denies every manual candidate. Trained mode keeps its package filter threshold as the primary gate; the band is still journaled (`probability_band`) and caps dynamic stake. Existing trained risk profiles are untouched and consume the global 8-band fallback until new ones pin their own thresholds. Shadow playbook mode is order-neutral; only `enforce` uses scorecard ranking/conflict gates. The old 5-point probability bucket is gone; journals carry `probability_band`, the full playbook/scorecard reproduction trail, and 60s labels.
 
 Walk/replay/compare manual decisions (no account):
 

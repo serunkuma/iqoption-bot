@@ -446,6 +446,17 @@ def load_risk_profile(path: "Path | str") -> Dict[str, Any]:
     else:
         raw_condition = payload
     condition_risk = validate_condition_risk(raw_condition)
+    probability_bands = []
+    band_derivation: Mapping[str, Any] = {}
+    if "probability_bands" in payload:
+        from engines.signal.event_driven.scorecard_v2 import (
+            validate_v2_band_table,
+        )
+
+        probability_bands = validate_v2_band_table(
+            payload.get("probability_bands") or ()
+        )
+        band_derivation = dict(payload.get("band_derivation") or {})
     result: Dict[str, Any] = {
         "path": str(resolved),
         "profile_id": str(payload.get("profile_id") or "risk-static"),
@@ -453,6 +464,9 @@ def load_risk_profile(path: "Path | str") -> Dict[str, Any]:
         "condition_risk": condition_risk,
         "fit_metadata": dict(payload.get("fit_metadata") or {}),
     }
+    if probability_bands:
+        result["probability_bands"] = probability_bands
+        result["band_derivation"] = band_derivation
     return result
 
 

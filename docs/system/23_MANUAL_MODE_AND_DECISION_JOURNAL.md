@@ -36,21 +36,29 @@ without orders. `--test` selects the local gitignored full-copy
 Probability-band admission (manual mode) is a hard gate from
 `config/playbooks/matcher-policy.json`:
 
-| Band | Min probability | Admission | Dynamic cap |
+| Band | Min probability (global fallback) | Admission | Dynamic cap |
 |---|---:|---|---:|
 | `below_breakeven` | 0.0 | deny | 1.0 |
-| `edge_low` | 0.5376 (breakeven at 0.86) | allow_fixed | 1.0 |
-| `edge_moderate` | 0.58 | allow | 1.5 |
-| `edge_high` | 0.62 | allow | 2.0 |
+| `edge_low_1` | 0.537634 (breakeven at 0.86) | allow_fixed | 1.0 |
+| `edge_low_2` | 0.555 | allow_fixed | 1.0 |
+| `edge_low_3` | 0.57 | allow_fixed | 1.0 |
+| `edge_moderate_1` | 0.585 | allow | 1.25 |
+| `edge_moderate_2` | 0.60 | allow | 1.5 |
+| `edge_high_1` | 0.62 | allow | 1.75 |
+| `edge_high_2` | 0.65 | allow | 2.0 |
 
-Manual admission requires the candidate probability to clear `edge_low`:
-below breakeven or unknown probability denies. Manual probability is the fitted
-manual calibration curve when fitted, otherwise the matcher's
-`probability_estimate`; therefore a manual account needs `playbook.enabled`
-with `shadow` or `enforce` (`off` or no matching probability denies every
-manual candidate). Trained mode keeps its package filter threshold as the
-primary gate; the band is still journaled as `probability_band` and caps
-dynamic stake.
+Manual probability is the deterministic v2 scorecard calculation (integer
+component points -> axis points 0-15 -> playbook integer offset -> shared
+`probabilities_by_total` table). Admission requires clearing the active profile
+table's `edge_low_1` or higher; `below_breakeven` or unknown probability denies.
+`edge_low_*` bands are fixed-stake only; higher bands allow dynamic caps
+1.25/1.5/1.75/2.0. Manual accounts need `playbook.enabled` with `shadow` or
+`enforce` (`off` or no probability denies every manual candidate). Trained mode
+keeps its package filter threshold as the primary gate and journals the v2
+rubric probability separately; the active 8-band table is journaled as
+`probability_band` and caps dynamic stake. Existing trained risk profiles are
+untouched and use the global 8-band fallback; legacy manual profile files carry
+old four-band tables that the v2 runtime ignores until recreated.
 
 Coexistence contracts:
 
@@ -104,16 +112,16 @@ Coexistence contracts:
 Manual mode can be automated without mutating files during a run:
 
 - The manual signal set pins exactly one static profile per asset symbol
-  (`signal_sets.manual.profiles.<symbol> -> path`; gold uses
-  `config/manual/XAUUSD_op/balanced.json`). It is resolved once at startup,
-  validated, and hashed; there is **no registry, router, auto-route,
-  hysteresis, or mid-run profile switching**.
-- Each pinned profile is a full fitted trading configuration (weights, caps,
-  fitted calibration curve, allowed family set, score/probability floors,
-  context gate, cooldown, per-profile derived probability bands, and a static
-  `condition_risk` envelope). Manual admission and sizing use the active
-  profile's `probability_bands`; the global matcher policy remains the fallback
-  for non-manual paths.
+  (`signal_sets.manual.profiles.<symbol> -> path`; gold points at the legacy
+  `config/manual/XAUUSD_op/balanced.json`, not yet recreated on v2). It is
+  resolved once at startup, validated, and hashed; there is **no registry,
+  router, auto-route, hysteresis, or mid-run profile switching**.
+- Legacy profile files retain the v0 fitting shape (weights, caps, fitted
+  curve, score floors, context gate, cooldown, `condition_risk`), but the v2
+  hard cut takes manual probability from the v2 scorecard table and validates
+  active probability bands against the canonical 8-band schema. Non-v2
+  four-band tables on old profiles are ignored; new profiles are to be
+  recreated on the v2 scorecard/table.
 - The 180s tick walk contributes three scored evidence terms
   (`walk_alignment`, `walk_persistence`, `walk_footprint`) alongside the
   hour-control `leader`/`spell` terms (copied into event features as optional
@@ -255,10 +263,12 @@ need no separate reconstruction path.
 
 - Signal-only never sends orders and does not require broker balance checks;
   its hypothetical settlements update the risk sequence for journaling only.
-- Manual admission is gated by the four probability bands: below breakeven or
-  unknown probability denies; `edge_low` is fixed stake only; dynamic stake
-  amplification is only available at `edge_moderate`/`edge_high`. Do not lower
-  the band floors until trades appear.
+- Manual admission is gated by the canonical v2 8-band table: below breakeven or
+  unknown probability denies; `edge_low_1..3` are fixed stake only; dynamic
+  stake amplification is available only at `edge_moderate_1`/`edge_moderate_2`/
+  `edge_high_1`/`edge_high_2` (caps 1.25/1.5/1.75/2.0). Do not lower the band
+  floors until trades appear. Manual probability is the deterministic v2
+  scorecard/table lookup.
 - Paper/demo/live execution still goes through guard, payout floor, kill switch,
   balance, exposure, and risk caps. Dynamic stake is validated to require an
   enabled playbook and never exceeds available balance when balance is supplied.

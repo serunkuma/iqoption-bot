@@ -41,10 +41,17 @@ def _hash(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _temp_bundle(root: Path, *, status: str = "validated") -> Path:
+def _temp_bundle(root: Path, *, status: str = "production") -> Path:
+    if status == "validated":
+        status = "production"
     bundle_dir = root / "config" / "playbooks" / "t1"
     playbook = {
+        "schema_version": "2.0.0",
         "playbook_id": "test-playbook",
+        "version": "t1",
+        "status": "production",
+        "scorecard_ref": {"scorecard_id": "test-scorecard", "scorecard_version": "v2"},
+        "bands_ref": {"bands_id": "iq-probability-bands", "bands_version": "v2"},
         "global_vetoes": [
             {"id": "auction_state_unclear", "field": "auction_state.label", "op": "eq", "value": "unclear"},
             {"id": "volatility_dead", "field": "volatility.state", "op": "eq", "value": "dead"},
@@ -55,8 +62,9 @@ def _temp_bundle(root: Path, *, status: str = "validated") -> Path:
                 "id": "pb-test",
                 "name": "Test playbook",
                 "status": status,
-                "confidence": "medium" if status == "validated" else "low",
+                "confidence": "medium" if status == "production" else "low",
                 "priority": 10,
+                "score_offset": 0,
                 "dna": {
                     "event_ids": [4],
                     "readings": ["rotation"],
@@ -67,54 +75,90 @@ def _temp_bundle(root: Path, *, status: str = "validated") -> Path:
                 "vetoes": [],
                 "required_evidence": {"context": ["test"], "trigger": ["test"]},
                 "invalidation": "Test invalidation",
+                "scorecard_ref": {"scorecard_id": "test-scorecard", "scorecard_version": "v2"},
             }
         ],
     }
+    probabilities = {
+        str(score): round(0.45 + score * 0.014, 6) for score in range(16)
+    }
+    probabilities["15"] = 0.66
     scorecard = {
-        "schema_version": "1.0.0",
+        "schema_version": "2.0.0",
         "scorecard_id": "test-scorecard",
-        "total_max_score": 17,
+        "scorecard_version": "v2",
+        "playbook_id": "test-playbook",
+        "playbook_version": "t1",
+        "payout_rate": 0.86,
+        "breakeven": 0.537634,
+        "total_max_score": 15,
         "axes": [
-            {"id": "location", "max_score": 3, "raw_formula_id": "rule"},
-            {"id": "context", "max_score": 3, "raw_formula_id": "rule"},
-            {"id": "trigger", "max_score": 3, "raw_formula_id": "rule"},
-            {"id": "structure", "max_score": 2, "raw_formula_id": "rule"},
-            {"id": "volatility_session", "max_score": 2, "raw_formula_id": "rule"},
-            {"id": "risk_expectancy", "max_score": 2, "raw_formula_id": "probability"},
-            {"id": "path_180s", "max_score": 2, "raw_formula_id": "rule"},
-        ],
-        "playbook_profiles": {
-            "pb-test": {
-                "probability_estimate": 0.66,
-                "probability_source": "test",
-                "recommended_min_total": 1,
-                "recommended_axis_minimums": {},
-                "axis_thresholds": {
-                    "location": [999.0, 999.0, 999.0],
-                    "context": [999.0, 999.0, 999.0],
-                    "trigger": [999.0, 999.0, 999.0],
-                    "structure": [999.0, 999.0],
-                    "volatility_session": [999.0, 999.0],
-                    "risk_expectancy": [0.6, 0.7],
-                    "path_180s": [999.0, 999.0],
-                },
-                "calibration_n": 100,
+            {
+                "id": "location",
+                "name": "Test axis",
+                "max_score": 15,
+                "question": "Test?",
+                "components": [
+                    {
+                        "id": "test_component",
+                        "points": 15,
+                        "when": {
+                            "field": "auction_state.label",
+                            "op": "eq",
+                            "value": "probe",
+                        },
+                    }
+                ],
             }
+        ],
+        "calibration": {
+            "type": "score_probability_table",
+            "calibration_id": "test-calibration",
+            "payout_rate": 0.86,
+            "breakeven": 0.537634,
+            "score_min": 0,
+            "score_max": 15,
+            "probabilities_by_total": probabilities,
+            "derivation": {
+                "source_split": "discovery",
+                "day_blocked_oof": {"n": 100},
+            },
         },
+    }
+    bands = [
+        {"id": "below_breakeven", "min_probability": 0.0, "cap": 1.0, "admission": "deny"},
+        {"id": "edge_low_1", "min_probability": 0.537634, "cap": 1.0, "admission": "allow_fixed"},
+        {"id": "edge_low_2", "min_probability": 0.555, "cap": 1.0, "admission": "allow_fixed"},
+        {"id": "edge_low_3", "min_probability": 0.57, "cap": 1.0, "admission": "allow_fixed"},
+        {"id": "edge_moderate_1", "min_probability": 0.585, "cap": 1.25, "admission": "allow"},
+        {"id": "edge_moderate_2", "min_probability": 0.60, "cap": 1.5, "admission": "allow"},
+        {"id": "edge_high_1", "min_probability": 0.62, "cap": 1.75, "admission": "allow"},
+        {"id": "edge_high_2", "min_probability": 0.65, "cap": 2.0, "admission": "allow"},
+    ]
+    bands_payload = {
+        "schema_version": "2.0.0",
+        "bands_id": "iq-probability-bands",
+        "version": "v2",
+        "canonical_ids": [band["id"] for band in bands],
+        "bands": bands,
+        "derivation": {"basis": "test"},
     }
     pb_path = bundle_dir / "playbook.json"
     sc_path = bundle_dir / "scorecard.json"
+    bands_path = bundle_dir / "bands.json"
     _write_json(pb_path, playbook)
     _write_json(sc_path, scorecard)
+    _write_json(bands_path, bands_payload)
     _write_json(
         bundle_dir / "manifest.json",
         {
-            "schema_version": "1.0.0",
+            "schema_version": "2.0.0",
             "playbook_id": "test-playbook-t1",
             "version": "t1",
-            "status": "frozen",
+            "status": "production",
             "playbook_sha256": _hash(pb_path),
             "scorecard_sha256": _hash(sc_path),
+            "bands_sha256": _hash(bands_path),
         },
     )
     return bundle_dir
@@ -190,9 +234,12 @@ def _flat_row(**overrides):
 
 class MatcherBundleTest(unittest.TestCase):
     def test_load_bundle_verifies_hashes_and_detects_tamper(self) -> None:
-        bundle = load_bundle("v1")
-        self.assertEqual("iq-event-playbook-v1", bundle.playbook["playbook_id"])
+        bundle = load_bundle("v2")
+        self.assertEqual("iq-event-playbook-v2", bundle.playbook["playbook_id"])
         self.assertEqual(10, len(bundle.playbook["playbooks"]))
+        self.assertEqual(8, len(bundle.bands["bands"]))
+        with self.assertRaises(ValueError):
+            load_bundle("v1")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _temp_bundle(root)
@@ -210,7 +257,7 @@ class MatcherBundleTest(unittest.TestCase):
             frozen_hash = _hash(bundle_dir / "scorecard.json")
             override = root / "scorecard-tuned.json"
             payload = json.loads((bundle_dir / "scorecard.json").read_text(encoding="utf-8"))
-            payload["playbook_profiles"]["pb-test"]["recommended_min_total"] = 1
+            payload["calibration"]["note"] = "tuned-override"
             _write_json(override, payload)
             loaded = load_bundle("t1", repo_root=root, scorecard_path=override)
             self.assertTrue(loaded.scorecard_override)
@@ -221,7 +268,7 @@ class MatcherBundleTest(unittest.TestCase):
 class MatcherDecisionTest(unittest.TestCase):
     def test_maps_dna_and_exposes_setup_trigger_invalidation_and_sizing(self) -> None:
         row = _flat_row()
-        matcher = PlaybookMatcher(load_bundle("v1"), load_matcher_policy())
+        matcher = PlaybookMatcher(load_bundle("v2"), load_matcher_policy())
         decision = matcher.evaluate_row(row, payout=0.86)
         self.assertEqual("pb-e4-rotation-liquidity-sweep-reversal", decision["playbook_id"])
         self.assertEqual("rotation", decision["candidate"]["reading"])
@@ -231,11 +278,14 @@ class MatcherDecisionTest(unittest.TestCase):
         self.assertIn("risk_expectancy", decision)
         self.assertIn("sizing", decision)
         self.assertIn("axes", decision["scorecard"])
+        self.assertEqual("scorecard_v2_table", decision["probability_source"])
+        self.assertIn("effective_score", decision["scorecard"])
+        self.assertIn("band_score_cutoffs", decision["scorecard"])
         self.assertTrue(decision["setup"]["reading_appropriate"])
 
     def test_policy_overlay_vetoes_news_and_middle_of_range(self) -> None:
         policy_path = Path(__file__).resolve().parents[1] / "config" / "playbooks" / "matcher-policy.json"
-        matcher = PlaybookMatcher(load_bundle("v1"), load_matcher_policy(policy_path))
+        matcher = PlaybookMatcher(load_bundle("v2"), load_matcher_policy(policy_path))
         news = matcher.evaluate_row(_flat_row(news_window=True))
         self.assertIn("news_window", news["vetoes"])
         self.assertEqual("vetoed", news["decision"])
@@ -314,7 +364,7 @@ class MatcherDecisionTest(unittest.TestCase):
             decision = matcher.evaluate_row(_flat_row(), payout=0.86)
             self.assertTrue(decision["eligible"])
             self.assertEqual("pass", decision["decision"])
-            self.assertEqual("edge_high", decision["sizing"]["band_id"])
+            self.assertEqual("edge_high_2", decision["sizing"]["band_id"])
             self.assertEqual(2.0, decision["sizing"]["band_cap"])
             self.assertGreater(decision["sizing"]["conviction"], 0.0)
             self.assertEqual(

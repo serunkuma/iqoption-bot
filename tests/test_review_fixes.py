@@ -422,7 +422,7 @@ class RiskAndSettingsTest(unittest.TestCase):
                     "stake": 1.0,
                     "dynamic_stake": {"enabled": True},
                 },
-                playbook={"enabled": True, "version": "v1", "mode": "shadow"},
+                playbook={"enabled": True, "version": "v2", "mode": "shadow"},
             )
             calibration_path = root / "config" / "test_event.json"
             calibration_path.parent.mkdir(parents=True, exist_ok=True)

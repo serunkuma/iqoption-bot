@@ -1,0 +1,270 @@
+{
+  "axis_total": 7,
+  "band": {
+    "admission": "deny",
+    "cap": 1.0,
+    "id": "below_breakeven",
+    "min_probability": 0.0
+  },
+  "description": "Worked v2 manual calculation: evaluate components -> sum axis points -> add playbook integer offset -> look up shared probability table -> classify canonical 8-band table.",
+  "effective_score": 10,
+  "input_fields": {
+    "auction_state.evidence.acceptance_time_ratio": 0.010989011,
+    "auction_state.evidence.time_outside_value_8": 0.6666666667,
+    "auction_state.evidence.va_overlap_3v7": 0.3928571429,
+    "auction_state.label": "rejection",
+    "direction": "PUT",
+    "event_id": 2,
+    "location.distances_atr.dist_poc_3_atr": 0.5079634932,
+    "location.outside_value_atr": 0.0,
+    "location.range_pos_8": 0.0,
+    "reading": "rotation",
+    "session.phase": "midday",
+    "structure.breakout_state": "none",
+    "structure.failed_breakout": false,
+    "structure.short_term": "mixed",
+    "structure.va_overlap_3v7": 0.3928571429,
+    "tick_walk_180s.against_side": true,
+    "tick_walk_180s.aligned_with_side": false,
+    "tick_walk_180s.final_30s_impulse_atr3": 0.1528274875,
+    "tick_walk_180s.trend_persistence": 0.0291144052,
+    "trigger_level": "vah_3",
+    "volatility.state": "active"
+  },
+  "playbook_id": "pb-e2-rotation-failed-breakout-reversal",
+  "probability": 0.494818,
+  "probability_by_effective_score": 0.494818,
+  "score_cutoffs": {
+    "by_band": {
+      "below_breakeven": {
+        "min_effective_score": 3,
+        "min_probability": 0.0,
+        "min_total_score": 0
+      },
+      "edge_high_1": {
+        "min_effective_score": null,
+        "min_probability": 0.62,
+        "min_total_score": null
+      },
+      "edge_high_2": {
+        "min_effective_score": null,
+        "min_probability": 0.65,
+        "min_total_score": null
+      },
+      "edge_low_1": {
+        "min_effective_score": null,
+        "min_probability": 0.537634,
+        "min_total_score": null
+      },
+      "edge_low_2": {
+        "min_effective_score": null,
+        "min_probability": 0.555,
+        "min_total_score": null
+      },
+      "edge_low_3": {
+        "min_effective_score": null,
+        "min_probability": 0.57,
+        "min_total_score": null
+      },
+      "edge_moderate_1": {
+        "min_effective_score": null,
+        "min_probability": 0.585,
+        "min_total_score": null
+      },
+      "edge_moderate_2": {
+        "min_effective_score": null,
+        "min_probability": 0.6,
+        "min_total_score": null
+      }
+    },
+    "effective_score_cutoffs": {
+      "below_breakeven": 3,
+      "edge_high_1": null,
+      "edge_high_2": null,
+      "edge_low_1": null,
+      "edge_low_2": null,
+      "edge_low_3": null,
+      "edge_moderate_1": null,
+      "edge_moderate_2": null
+    },
+    "score_offset": 3,
+    "total_score_cutoffs": {
+      "below_breakeven": 0,
+      "edge_high_1": null,
+      "edge_high_2": null,
+      "edge_low_1": null,
+      "edge_low_2": null,
+      "edge_low_3": null,
+      "edge_moderate_1": null,
+      "edge_moderate_2": null
+    }
+  },
+  "score_offset": 3,
+  "scorecard": {
+    "axes": {
+      "context": {
+        "capped": false,
+        "components": [
+          {
+            "id": "auction_primary_support",
+            "matched": true,
+            "points": 1
+          },
+          {
+            "id": "auction_probe_support",
+            "matched": false,
+            "points": 1
+          },
+          {
+            "id": "value_area_overlap",
+            "matched": false,
+            "points": 1
+          }
+        ],
+        "matched_components": [
+          "auction_primary_support"
+        ],
+        "max_score": 3,
+        "raw": 0.3333333333333333,
+        "raw_points": 1,
+        "score": 1
+      },
+      "location": {
+        "capped": false,
+        "components": [
+          {
+            "id": "outside_value",
+            "matched": false,
+            "points": 1
+          },
+          {
+            "id": "range_extreme",
+            "matched": true,
+            "points": 1
+          },
+          {
+            "id": "distance_from_poc",
+            "matched": true,
+            "points": 1
+          }
+        ],
+        "matched_components": [
+          "range_extreme",
+          "distance_from_poc"
+        ],
+        "max_score": 3,
+        "raw": 0.6666666666666666,
+        "raw_points": 2,
+        "score": 2
+      },
+      "path_180s": {
+        "capped": false,
+        "components": [
+          {
+            "id": "walk_side_relation",
+            "matched": true,
+            "points": 1
+          },
+          {
+            "id": "walk_persistence",
+            "matched": false,
+            "points": 1
+          }
+        ],
+        "matched_components": [
+          "walk_side_relation"
+        ],
+        "max_score": 2,
+        "raw": 0.5,
+        "raw_points": 1,
+        "score": 1
+      },
+      "structure": {
+        "capped": false,
+        "components": [
+          {
+            "id": "clear_short_term",
+            "matched": false,
+            "points": 1
+          },
+          {
+            "id": "breakout_or_failed_breakout",
+            "matched": false,
+            "points": 1
+          }
+        ],
+        "matched_components": [],
+        "max_score": 2,
+        "raw": 0.0,
+        "raw_points": 0,
+        "score": 0
+      },
+      "trigger": {
+        "capped": false,
+        "components": [
+          {
+            "id": "acceptance_time",
+            "matched": false,
+            "points": 1
+          },
+          {
+            "id": "time_outside_value",
+            "matched": true,
+            "points": 1
+          },
+          {
+            "id": "favorable_impulse",
+            "matched": false,
+            "points": 1
+          }
+        ],
+        "matched_components": [
+          "time_outside_value"
+        ],
+        "max_score": 3,
+        "raw": 0.3333333333333333,
+        "raw_points": 1,
+        "score": 1
+      },
+      "volatility_session": {
+        "capped": false,
+        "components": [
+          {
+            "id": "tradable_volatility",
+            "matched": true,
+            "points": 1
+          },
+          {
+            "id": "tradable_session",
+            "matched": true,
+            "points": 1
+          }
+        ],
+        "matched_components": [
+          "tradable_volatility",
+          "tradable_session"
+        ],
+        "max_score": 2,
+        "raw": 1.0,
+        "raw_points": 2,
+        "score": 2
+      }
+    },
+    "breakeven": 0.537634,
+    "calibration_id": "iq-manual-scorecard-v2-calibration",
+    "calibration_sha256": "d0f3b0e0913db996157229f83fb8efafc51e8c7a17bd964f39b3f9e029999376",
+    "calibration_type": "score_probability_table",
+    "edge": -0.042816,
+    "effective_score": 10,
+    "expected_value": -0.079639,
+    "payout_rate": 0.86,
+    "probability": 0.494818,
+    "probability_source": "scorecard_v2_table",
+    "schema_version": "2.0.0",
+    "score_offset": 3,
+    "scorecard_id": "iq-manual-scorecard",
+    "scorecard_version": "v2",
+    "total_max": 15,
+    "total_score": 7
+  }
+}

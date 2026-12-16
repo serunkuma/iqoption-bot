@@ -164,26 +164,44 @@ class AccountResolutionTest(unittest.TestCase):
 
 
 class ProbabilityBandPolicyTest(unittest.TestCase):
-    def test_policy_file_has_four_bands_and_edge_low_fixed_only(self) -> None:
+    def test_policy_file_has_eight_canonical_bands(self) -> None:
         policy = load_matcher_policy(
             ROOT / "config" / "playbooks" / "matcher-policy.json", repo_root=ROOT
         )
         bands = policy.payload["probability_bands"]
         self.assertEqual(
-            ["below_breakeven", "edge_low", "edge_moderate", "edge_high"],
+            [
+                "below_breakeven",
+                "edge_low_1",
+                "edge_low_2",
+                "edge_low_3",
+                "edge_moderate_1",
+                "edge_moderate_2",
+                "edge_high_1",
+                "edge_high_2",
+            ],
             [band["id"] for band in bands],
         )
         caps = {band["id"]: band["cap"] for band in bands}
         admissions = {band["id"]: band["admission"] for band in bands}
         self.assertEqual(1.0, caps["below_breakeven"])
-        self.assertEqual(1.0, caps["edge_low"])
-        self.assertEqual(1.5, caps["edge_moderate"])
-        self.assertEqual(2.0, caps["edge_high"])
+        self.assertEqual(1.0, caps["edge_low_1"])
+        self.assertEqual(1.0, caps["edge_low_3"])
+        self.assertEqual(1.25, caps["edge_moderate_1"])
+        self.assertEqual(1.5, caps["edge_moderate_2"])
+        self.assertEqual(1.75, caps["edge_high_1"])
+        self.assertEqual(2.0, caps["edge_high_2"])
         self.assertEqual("deny", admissions["below_breakeven"])
-        self.assertEqual("allow_fixed", admissions["edge_low"])
-        self.assertEqual("allow", admissions["edge_moderate"])
-        self.assertEqual("allow", admissions["edge_high"])
-        self.assertEqual(4, len(FALLBACK_PROBABILITY_BANDS))
+        for band_id in ("edge_low_1", "edge_low_2", "edge_low_3"):
+            self.assertEqual("allow_fixed", admissions[band_id])
+        for band_id in (
+            "edge_moderate_1",
+            "edge_moderate_2",
+            "edge_high_1",
+            "edge_high_2",
+        ):
+            self.assertEqual("allow", admissions[band_id])
+        self.assertEqual(8, len(FALLBACK_PROBABILITY_BANDS))
 
     def test_classification_and_unknown_denial(self) -> None:
         bands = load_matcher_policy(
@@ -192,10 +210,13 @@ class ProbabilityBandPolicyTest(unittest.TestCase):
         self.assertEqual(("unknown", "deny"), probability_admission(None, bands))
         self.assertEqual(("unknown", "deny"), probability_admission("bad", bands))
         self.assertEqual(("below_breakeven", "deny"), probability_admission(0.50, bands))
-        self.assertEqual(("edge_low", "allow_fixed"), probability_admission(0.5376, bands))
-        self.assertEqual(("edge_low", "allow_fixed"), probability_admission(0.55, bands))
-        self.assertEqual(("edge_moderate", "allow"), probability_admission(0.58, bands))
-        self.assertEqual(("edge_high", "allow"), probability_admission(0.62, bands))
+        self.assertEqual(("edge_low_1", "allow_fixed"), probability_admission(0.537634, bands))
+        self.assertEqual(("edge_low_2", "allow_fixed"), probability_admission(0.555, bands))
+        self.assertEqual(("edge_low_3", "allow_fixed"), probability_admission(0.57, bands))
+        self.assertEqual(("edge_moderate_1", "allow"), probability_admission(0.585, bands))
+        self.assertEqual(("edge_moderate_2", "allow"), probability_admission(0.60, bands))
+        self.assertEqual(("edge_high_1", "allow"), probability_admission(0.62, bands))
+        self.assertEqual(("edge_high_2", "allow"), probability_admission(0.65, bands))
         self.assertEqual("below_breakeven", classify_probability_band(0.2, bands)["id"])
         self.assertIsNone(classify_probability_band(-0.1, bands))
 
@@ -212,7 +233,7 @@ class ProbabilityBandPolicyTest(unittest.TestCase):
                 action="take",
                 primary_reason="signal_selected",
                 manual_probability=0.59,
-                probability_band="edge_moderate",
+                probability_band="edge_moderate_1",
                 schedule_label=False,
             )
             self.assertIsNotNone(decision_id)
@@ -224,7 +245,7 @@ class ProbabilityBandPolicyTest(unittest.TestCase):
                 ).read_text(encoding="utf-8").splitlines()
                 if line.strip()
             ]
-        self.assertEqual("edge_moderate", rows[0]["probability_band"])
+        self.assertEqual("edge_moderate_1", rows[0]["probability_band"])
         self.assertNotIn("manual_probability_bucket", rows[0])
 
     def test_manual_mode_denies_unknown_probability(self) -> None:
@@ -309,7 +330,15 @@ class ProbabilityBandPolicyTest(unittest.TestCase):
         self.assertTrue(
             all(
                 row["probability_band"]
-                in ("edge_low", "edge_moderate", "edge_high")
+                in (
+                    "edge_low_1",
+                    "edge_low_2",
+                    "edge_low_3",
+                    "edge_moderate_1",
+                    "edge_moderate_2",
+                    "edge_high_1",
+                    "edge_high_2",
+                )
                 for row in decisions
             )
         )
@@ -322,23 +351,23 @@ class ProbabilityBandPolicyTest(unittest.TestCase):
                     "stake": 1.0,
                     "dynamic_stake": {"enabled": True, "max_multiplier": 2.0},
                 },
-                playbook={"enabled": True, "version": "v1", "mode": "shadow"},
+                playbook={"enabled": True, "version": "v2", "mode": "shadow"},
             )
             engine = RiskEngine(settings, asset="BTCUSD_otc")
             edge_low = {
                 "eligible": True,
                 "decision": "pass",
-                "status": "validated",
+                "status": "production",
                 "probability_estimate": 0.55,
-                "probability_source": "scorecard_selection",
+                "probability_source": "scorecard_v2_table",
                 "sizing": {
-                    "band_id": "edge_low",
-                    "probability_band": "edge_low",
+                    "band_id": "edge_low_1",
+                    "probability_band": "edge_low_1",
                     "admission": "allow_fixed",
                     "band_cap": 1.0,
                     "conviction": 1.0,
                     "probability_used": 0.55,
-                    "probability_source": "manual_scorecard",
+                    "probability_source": "scorecard_v2_table",
                 },
             }
             decision = engine.evaluate(
@@ -349,13 +378,17 @@ class ProbabilityBandPolicyTest(unittest.TestCase):
             self.assertEqual(1.0, decision.band_cap)
             moderate = json.loads(json.dumps(edge_low))
             moderate["sizing"].update(
-                {"band_id": "edge_moderate", "probability_band": "edge_moderate", "band_cap": 1.5}
+                {
+                    "band_id": "edge_moderate_1",
+                    "probability_band": "edge_moderate_1",
+                    "band_cap": 1.25,
+                }
             )
             sized = engine.evaluate(
                 make_signal(), playbook_decision=moderate, balance=100.0
             )
             self.assertGreaterEqual(sized.stake, 1.0)
-            self.assertLessEqual(sized.stake, 1.5)
+            self.assertLessEqual(sized.stake, 1.25)
 
 
 class SignalOnlyHypotheticalTest(unittest.IsolatedAsyncioTestCase):

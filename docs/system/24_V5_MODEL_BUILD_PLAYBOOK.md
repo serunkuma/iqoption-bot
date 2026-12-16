@@ -36,9 +36,15 @@ state below.
   `ConditionRiskController`; v5 promotion should derive trained profiles from
   package out-of-sample decisions (`tools manual fit-trained-risk` currently
   derives discovery candidate profiles).
-- `config/playbooks/v1/` is the frozen playbook/scorecard bundle;
-  `config/playbooks/matcher-policy.json` holds the four probability bands,
-  derived matcher features, vetoes, and sizing weights.
+- `config/playbooks/v2/` is the active hard-cut frozen playbook/scorecard/bands
+  bundle (10 production families, deterministic 15-point scorecard, shared
+  day-blocked-OOF probability table, canonical 8-band schema);
+  `config/playbooks/matcher-policy.json` holds the global 8-band fallback,
+  derived matcher features, vetoes, and sizing weights. Legacy v1 files remain
+  historical only. Existing manual profile files and trained risk profiles were
+  left untouched: old manual four-band tables are ignored (recreate manual
+  profiles on the v2 scorecard later); current trained risk profiles carry no
+  band table and use the global 8-band fallback.
 - Decision journals live at `data/decisions/{source}/{run_id}/`; replay uses
   `data/decisions/replay/{run_id}/`. They contain the probability band,
   reason codes, profile/policy hashes, and 60s labels for learning-loop work.

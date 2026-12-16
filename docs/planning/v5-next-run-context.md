@@ -31,12 +31,15 @@ Status: Planning
   profiles; trained cautious uses probability/expected-value floors, fixed-only
   stake and no ladder progression. `ConditionRiskController` is shared by both
   modes; journal rows record `condition`.
-- **Manual admission:** the four bands in
-  `config/playbooks/matcher-policy.json` are a hard gate: `below_breakeven` /
-  unknown deny, `edge_low` fixed stake only, `edge_moderate` cap 1.5,
-  `edge_high` cap 2.0. Requires `playbook.enabled` with `shadow` or `enforce`.
-- **Playbook bundle:** frozen `config/playbooks/v1/`; `verify` must pass.
-  Matcher policy is separate; tuning it never edits the frozen bundle/scorecard.
+- **Manual admission:** the canonical 8-band v2 table is a hard gate:
+  `below_breakeven`/unknown deny; `edge_low_1/2/3` fixed stake only;
+  `edge_moderate_1`/`edge_moderate_2` caps 1.25/1.5; `edge_high_1`/`edge_high_2`
+  caps 1.75/2.0. Requires `playbook.enabled` with `shadow` or `enforce`.
+- **Playbook bundle:** active hard-cut frozen `config/playbooks/v2/`
+  (playbook, deterministic 15-point scorecard + day-blocked-OOF probability
+  table, canonical 8-band table); `verify --version v2` must pass. Legacy v1
+  files are historical only and rejected by runtime. Matcher policy is
+  separate; tuning it never edits the frozen bundle/scorecard/bands.
 - **Decisions/labels:** candidate ledger plus append-only decision journal
   under `data/decisions/{source}/{run_id}/` (probability band, reason codes,
   scores, 60s labels). Replay writes under `data/decisions/replay/{run_id}/`.
@@ -52,7 +55,7 @@ Status: Planning
 | `--i-understand-live` | Removed by owner decision; live account command is explicit |
 | `settings.live.json`, `settings.demo.json`, `settings.manual.json` | Deleted; schema 5 `accounts` / `signal_sets` |
 | `config/event_driven.*.json`, `config/manual_profiles.json`, `config/manual/profiles.json` | Deleted; pinned `config/manual/<asset>/<profile>.json` + inline `signal_sets` |
-| `manual_probability_bucket` (5-point) | `probability_band` (canonical four bands) |
+| `manual_probability_bucket` (5-point) | `probability_band` (canonical v2 8-band vocabulary) |
 | Semi-auto approval queue / tournament mode | Signal-only execution + shared candidate competition/`signal_conflict` |
 
 No `--settings` flag, no live confirmation flag, no `paper` subcommand.

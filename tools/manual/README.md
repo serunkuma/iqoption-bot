@@ -54,11 +54,13 @@ conservative/balanced/aggressive profiles, and writes JSON/Markdown reports
 under `data/analysis/manual/{asset}/`. It writes
 `config/manual/{asset}/{conservative,balanced,aggressive}.json` unless
 `--no-write` is passed; the account pins one chosen profile statically in
-`signal_sets.manual.profiles.<symbol>` (currently `balanced.json`). `offline-backtest` re-loads the pinned profile through
-the same validation path as runtime and reports discovery, holdout, and
-live-validation stats (trades, win rate, EV, Wilson CI, drawdown, losing
-streak, reliability, per-condition actions). Neither command opens the bridge
-or places orders.
+`signal_sets.manual.profiles.<symbol>` (currently `balanced.json`). These
+profile files predate the v2 hard cut; their old four-band tables are ignored
+by runtime and profiles must be recreated on the v2 scorecard/table before use.
+`offline-backtest` re-loads the pinned profile through the same validation path
+as runtime and reports discovery, holdout, and live-validation stats (trades,
+win rate, EV, Wilson CI, drawdown, losing streak, reliability, per-condition
+actions). Neither command opens the bridge or places orders.
 
 `fit-trained-risk` derives pinned `config/risk/{asset}/risk-v1.json`
 condition-risk profiles for trained lanes from each asset's discovery

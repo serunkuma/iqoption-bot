@@ -401,11 +401,11 @@
   },
   "playbook": {
     "enabled": true,
-    "version": "v1",
+    "version": "v2",
     "mode": "shadow",
     "policy_path": "config/playbooks/matcher-policy.json",
     "allow_statuses": [
-      "validated"
+      "production"
     ]
   },
   "storage": {
