@@ -443,6 +443,35 @@ context card are shown with a clear notice.
 
 ---
 
+## playbook
+
+Build a versioned, static, asset-agnostic event playbook and its initial
+manual scorecard from historical tick data. The frozen bundle under
+`config/playbooks/{version}/` is never overwritten; caches and review reports
+live under `data/playbooks/{version}/`.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools playbook inventory
+.\.venv\Scripts\python.exe -m tools playbook scan --version v1
+.\.venv\Scripts\python.exe -m tools playbook profile --version v1
+.\.venv\Scripts\python.exe -m tools playbook walk --version v1
+.\.venv\Scripts\python.exe -m tools playbook draft --version v1
+.\.venv\Scripts\python.exe -m tools playbook calibrate-scorecard --version v1
+.\.venv\Scripts\python.exe -m tools playbook validate --version v1
+.\.venv\Scripts\python.exe -m tools playbook freeze --version v1
+.\.venv\Scripts\python.exe -m tools playbook verify --version v1
+.\.venv\Scripts\python.exe -m tools playbook list
+.\.venv\Scripts\python.exe -m tools playbook show --version v1
+```
+
+The playbook covers all ten candidate families (5 events × 2 readings,
+including event-2 continuation / edge re-entry bounce). The initial scorecard
+has seven axes and a 17-point maximum. See
+[`tools/playbook/README.md`](playbook/README.md) for artifact layout, gates,
+vetoes, and calibration details.
+
+---
+
 ## Adding a tool
 
 1. `tools/<name>/` with `__init__.py`, `cli.py`, `README.md`.
@@ -451,4 +480,4 @@ context card are shown with a clear notice.
 
 ---
 
-*Last updated: 2026-12-13*
+*Last updated: 2026-12-16*

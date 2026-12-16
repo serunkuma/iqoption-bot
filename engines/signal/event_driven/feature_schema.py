@@ -78,7 +78,7 @@ TRADE_TYPE_BY_READING: Mapping[str, str] = MappingProxyType(
 READINGS_BY_EVENT: Mapping[int, Tuple[str, ...]] = MappingProxyType(
     {
         1: ("rotation", "continuation"),
-        2: ("rotation",),
+        2: ("rotation", "continuation"),
         3: ("rotation", "continuation"),
         4: ("rotation", "continuation"),
         5: ("rotation", "continuation"),

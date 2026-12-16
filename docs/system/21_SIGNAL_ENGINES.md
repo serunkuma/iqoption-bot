@@ -51,7 +51,7 @@ The event engine needs real tick profiles for its readiness tier
 ### Candidate context card
 
 Every event-driven candidate carries a deterministic `context_card`
-(`engines/signal/event_driven/context_card.py`, schema `1.0.0`) built strictly
+(`engines/signal/event_driven/context_card.py`, schema `1.1.0`) built strictly
 from trigger-time data:
 
 - location against the 3-candle value area (`poc_3`, `vah_3`, `val_3`,
@@ -64,6 +64,8 @@ from trigger-time data:
 - causal 180-second pre-trigger tick walk (net move, range position, trend
   persistence, final-30s impulse, side-relative MFE/MAE, tick density,
   alignment) computed by `tick_walk.py`
+- causal path block (`path`, schema `1.1.0`) with the last five pre-trigger
+  ticks and their normalized path-model features from `path_features.py`
 - session phase from the lane schedule (`closed`, `pre_close`, `first_hour`,
   `midday`, `close`, `unknown`)
 - `model_opinion`: the manual weighted score/evidence or trained package
@@ -89,6 +91,65 @@ The read-only manual walk tool inspects and summarises cards offline:
 .\.venv\Scripts\python.exe -m tools manual walk --run latest --asset US2000_N --reveal
 .\.venv\Scripts\python.exe -m tools manual summary --run latest
 ```
+
+### Versioned playbooks and manual scorecards
+
+`tools playbook` builds a static, versioned, asset-agnostic event playbook and
+an initial manual scorecard from historical tick data. It is a creation and
+validation tool; the runtime matcher is separate and may tune the scorecard
+without editing a frozen playbook.
+
+The candidate universe is all ten families: five events times two readings
+(`rotation` and `continuation`), including event-2 continuation
+(`2:continuation`, the edge re-entry bounce). The scanner walks each asset's
+synthetic 5s and live tick corpora through `playbook_scan.py`, emitting
+flattened causal context-card rows split by UTC date into discovery, holdout,
+and live validation.
+
+The frozen v1 bundle lives at `config/playbooks/v1/`:
+
+| File | Contents |
+|---|---|
+| `playbook.json` | Ten code-labelled playbook entries (DNA, match rules, vetoes, evidence, status/confidence) |
+| `scorecard.json` | Seven-axis manual scorecard and per-playbook discovery calibration |
+| `manifest.json` | Version, frozen timestamp, hashes, gates, splits, provenance |
+
+The scorecard axes are `location` (0-3), `context` (0-3), `trigger` (0-3),
+`structure` (0-2), `volatility_session` (0-2), `risk_expectancy` (0-2), and
+`path_180s` (0-2), for a 17-point maximum. Axis thresholds, axis models, the
+total cutoff, and the Bayesian-shrunk empirical probability are calibrated on
+discovery rows only.
+
+Global vetoes include unclear auction state, dead volatility, closed or
+pre-close session, missing 180s walk, continuation after a failed breakout, and
+rotation against a strong 180s move without rejection evidence. Promotion gates
+apply to the playbook + scorecard selected set: discovery pooled >= 150 across
+>= 4 assets (>= 15 each), win rate >= 55%, Wilson low > 0.50, positive EV, >= 2
+days, <= 40% single-asset share, and per-asset consistency; holdout pooled >= 40,
+win rate above the 0.5376 breakeven, positive EV, <= 40% single-asset share, and
+per-asset consistency; live validation with n >= 10 and negative EV downgrades a
+playbook to `watch`.
+
+v1 is frozen with two `validated` entries (`pb-e1-continuation-initiative-breakout`
+and `pb-e4-rotation-liquidity-sweep-reversal`) and eight `watch` entries at low
+confidence. All statistics are replay statistics on synthetic discovery/holdout
+ticks and limited live ticks; they are not evidence of a live-tick edge.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools playbook inventory
+.\.venv\Scripts\python.exe -m tools playbook scan --version v1
+.\.venv\Scripts\python.exe -m tools playbook profile --version v1
+.\.venv\Scripts\python.exe -m tools playbook walk --version v1
+.\.venv\Scripts\python.exe -m tools playbook draft --version v1
+.\.venv\Scripts\python.exe -m tools playbook calibrate-scorecard --version v1
+.\.venv\Scripts\python.exe -m tools playbook validate --version v1
+.\.venv\Scripts\python.exe -m tools playbook freeze --version v1
+.\.venv\Scripts\python.exe -m tools playbook verify --version v1
+.\.venv\Scripts\python.exe -m tools playbook show --version v1
+```
+
+See [`tools/playbook/README.md`](../../tools/playbook/README.md) for the full
+workflow and gates.
 
 ---
 
@@ -218,4 +279,4 @@ measurement, not a live result.
 
 ---
 
-*Last updated: 2026-12-14*
+*Last updated: 2026-12-16*

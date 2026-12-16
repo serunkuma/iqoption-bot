@@ -1,0 +1,168 @@
+{
+  "asset_scope": [
+    "US2000_N",
+    "XAUUSD_op",
+    "USSPX500_N",
+    "USOUSD_op",
+    "DXY"
+  ],
+  "context_card_schema_version": "1.1.0",
+  "corpus_inventory": "C:\\Users\\sirer\\Desktop\\iqoption-bot\\data\\playbooks\\inventory.json",
+  "frozen_at": "2026-12-16T06:17:09.994771+00:00",
+  "gates": {
+    "discovery_min_assets": 4,
+    "discovery_min_days": 2,
+    "discovery_min_per_asset": 15,
+    "discovery_min_pooled": 150,
+    "discovery_min_wilson_low": 0.5,
+    "discovery_min_win_rate": 0.55,
+    "discovery_require_positive_ev": true,
+    "holdout_min_nonnegative_assets": 3,
+    "holdout_min_pooled": 40,
+    "holdout_min_win_rate": 0.5376344086021506,
+    "holdout_require_positive_ev": true,
+    "live_min_n_for_veto": 10,
+    "max_single_asset_share": 0.4,
+    "scorecard_min_coverage": 0.05,
+    "scorecard_min_selected": 10,
+    "watch_min_discovery_pooled": 50
+  },
+  "playbook_id": "iq-event-playbook-v1",
+  "playbook_sha256": "7e41eb42a87a65db7812b5cb5effd22f54bbefbf8fc5be9efcead20749fafab4",
+  "policy_version": "1",
+  "provenance": {
+    "corpus_manifest": "C:\\Users\\sirer\\Desktop\\iqoption-bot\\data\\playbooks\\inventory.json",
+    "discovery": [
+      "synthetic_5s"
+    ],
+    "splits": {
+      "discovery": {
+        "DXY": [
+          "2026-12-08",
+          "2026-12-11"
+        ],
+        "US2000_N": [
+          "2026-12-07",
+          "2026-12-10"
+        ],
+        "USOUSD_op": [
+          "2026-12-08",
+          "2026-12-11"
+        ],
+        "USSPX500_N": [
+          "2026-12-08",
+          "2026-12-11"
+        ],
+        "XAUUSD_op": [
+          "2026-12-07",
+          "2026-12-10"
+        ]
+      },
+      "holdout": {
+        "DXY": [
+          "2026-12-14",
+          "2026-12-14"
+        ],
+        "US2000_N": [
+          "2026-12-11",
+          "2026-12-11"
+        ],
+        "USOUSD_op": [
+          "2026-12-14",
+          "2026-12-14"
+        ],
+        "USSPX500_N": [
+          "2026-12-14",
+          "2026-12-14"
+        ],
+        "XAUUSD_op": [
+          "2026-12-11",
+          "2026-12-11"
+        ]
+      },
+      "live": {
+        "DXY": "all available live ticks",
+        "US2000_N": "all available live ticks",
+        "USOUSD_op": "all available live ticks",
+        "USSPX500_N": "all available live ticks",
+        "XAUUSD_op": "all available live ticks"
+      }
+    },
+    "validation_live": [
+      "live"
+    ],
+    "validation_synthetic": [
+      "synthetic_5s"
+    ]
+  },
+  "reports": {
+    "profile_json": "C:\\Users\\sirer\\Desktop\\iqoption-bot\\data\\playbooks\\v1\\profile.json",
+    "profile_md": "C:\\Users\\sirer\\Desktop\\iqoption-bot\\data\\playbooks\\v1\\profile.md",
+    "review_packets": "C:\\Users\\sirer\\Desktop\\iqoption-bot\\data\\playbooks\\v1\\review_packets",
+    "validation_json": "C:\\Users\\sirer\\Desktop\\iqoption-bot\\data\\playbooks\\v1\\validation.json",
+    "validation_md": "C:\\Users\\sirer\\Desktop\\iqoption-bot\\data\\playbooks\\v1\\validation.md"
+  },
+  "scan_manifest": "C:\\Users\\sirer\\Desktop\\iqoption-bot\\data\\playbooks\\v1\\scan_manifest.json",
+  "schema_version": "1.0.0",
+  "scorecard_sha256": "590458dfe314175374a0a96100e1db3e4168b06b80ad83f371ac514b9b8925da",
+  "splits": {
+    "discovery": {
+      "DXY": [
+        "2026-12-08",
+        "2026-12-11"
+      ],
+      "US2000_N": [
+        "2026-12-07",
+        "2026-12-10"
+      ],
+      "USOUSD_op": [
+        "2026-12-08",
+        "2026-12-11"
+      ],
+      "USSPX500_N": [
+        "2026-12-08",
+        "2026-12-11"
+      ],
+      "XAUUSD_op": [
+        "2026-12-07",
+        "2026-12-10"
+      ]
+    },
+    "holdout": {
+      "DXY": [
+        "2026-12-14",
+        "2026-12-14"
+      ],
+      "US2000_N": [
+        "2026-12-11",
+        "2026-12-11"
+      ],
+      "USOUSD_op": [
+        "2026-12-14",
+        "2026-12-14"
+      ],
+      "USSPX500_N": [
+        "2026-12-14",
+        "2026-12-14"
+      ],
+      "XAUUSD_op": [
+        "2026-12-11",
+        "2026-12-11"
+      ]
+    },
+    "live": {
+      "DXY": "all available live ticks",
+      "US2000_N": "all available live ticks",
+      "USOUSD_op": "all available live ticks",
+      "USSPX500_N": "all available live ticks",
+      "XAUUSD_op": "all available live ticks"
+    }
+  },
+  "status": "frozen",
+  "status_counts": {
+    "validated": 2,
+    "watch": 8
+  },
+  "tool_version": "1.0.0",
+  "version": "v1"
+}

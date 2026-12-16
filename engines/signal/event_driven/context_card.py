@@ -24,9 +24,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .feature_schema import EVENT_TYPES
+from .path_features import (
+    PATH_MODEL_FEATURE_SCHEMA_VERSION,
+    build_model_features,
+    path_context_from_source,
+)
 from .tick_walk import summarize_tick_walk
 
-CONTEXT_CARD_SCHEMA_VERSION = "1.0.0"
+CONTEXT_CARD_SCHEMA_VERSION = "1.1.0"
 CONTEXT_CARD_POLICY_VERSION = "1"
 
 
@@ -710,6 +715,50 @@ def build_context_card(
     walk["atr7_used"] = _q(atr7)
     walk["range3_used"] = _q(range3)
 
+    path_section: Dict[str, Any] = {
+        "available": False,
+        "schema_version": PATH_MODEL_FEATURE_SCHEMA_VERSION,
+        "path_ticks_used": 0,
+        "path_context": {},
+        "features": {},
+    }
+    try:
+        path_info = path_context_from_source(
+            snapshot.source,
+            float(getattr(event, "timestamp", None) or 0.0),
+            levels=getattr(event, "levels", None),
+        )
+        path_ticks = path_info.get("path_ticks") or []
+        path_context = path_info.get("path_context") or {}
+        if path_ticks:
+            zone = _finite((getattr(event, "features", None) or {}).get("zone_3")) or 0.0
+            model_features = build_model_features(
+                path_ticks,
+                side=side_code or 1,
+                event_direction=int(getattr(event, "event_direction", 1) or 1),
+                event_id=int(getattr(event, "event_id", 0) or 0),
+                reading=str(reading or "rotation"),
+                trigger_level=str(getattr(event, "trigger_level", "") or ""),
+                zone_3=zone,
+                atr3=float(path_context.get("atr3", 0.0) or 0.0),
+                atr7=float(path_context.get("atr7", 0.0) or 0.0),
+                range3=float(path_context.get("range3", 0.0) or 0.0),
+            )
+            path_section = {
+                "available": True,
+                "schema_version": PATH_MODEL_FEATURE_SCHEMA_VERSION,
+                "path_ticks_used": len(path_ticks),
+                "path_context": dict(path_context),
+                "features": {
+                    key: _q(value)
+                    for key, value in model_features.items()
+                    if not key.startswith(("event_id_", "reading_", "side_", "trigger_"))
+                    and _q(value) is not None
+                },
+            }
+    except (AttributeError, TypeError, ValueError):
+        pass
+
     timestamp = _finite(getattr(event, "timestamp", None)) or 0.0
     event_id = int(getattr(event, "event_id", 0) or 0)
     candidate = {
@@ -745,6 +794,7 @@ def build_context_card(
         "auction_state": base["auction_state"],
         "structure": base["structure"],
         "volatility": base["volatility"],
+        "path": path_section,
         "tick_walk_180s": walk,
         "session": base["session"],
         "model_opinion": opinion,
@@ -756,6 +806,7 @@ def build_context_card(
             "auction_state",
             "structure",
             "volatility",
+            "path",
             "tick_walk_180s",
             "session",
         )
@@ -828,6 +879,11 @@ def context_card_feature_vector(card: Mapping[str, Any]) -> Dict[str, float]:
     put("atr_7_pct_price", volatility.get("atr_7_pct_price"))
     put("range_3_atr", volatility.get("range_3_atr"))
     put("recent_range_ratio", volatility.get("recent_range_ratio"))
+
+    path = card.get("path") or {}
+    features["cc_path_available"] = 1.0 if path.get("available") else 0.0
+    for key, value in (path.get("features") or {}).items():
+        put(f"path_{key}", value)
 
     walk = card.get("tick_walk_180s") or {}
     features["cc_walk_available"] = 1.0 if walk.get("available") else 0.0

@@ -25,10 +25,12 @@ def _row(event_id: int) -> dict:
 
 
 class CandidatePolicyTest(unittest.TestCase):
-    def test_full_policy_keeps_the_legacy_readings(self) -> None:
-        self.assertEqual(("rotation", "continuation"), candidate_readings(1, CANDIDATE_POLICY_FULL))
-        self.assertEqual(("rotation",), candidate_readings(2, CANDIDATE_POLICY_FULL))
-        self.assertEqual(("rotation", "continuation"), candidate_readings(3, CANDIDATE_POLICY_FULL))
+    def test_full_policy_has_all_ten_families(self) -> None:
+        for event_id in (1, 2, 3, 4, 5):
+            self.assertEqual(
+                ("rotation", "continuation"),
+                candidate_readings(event_id, CANDIDATE_POLICY_FULL),
+            )
 
     def test_edge_rotation_policy_keeps_only_events_1_4_5_rotation(self) -> None:
         for event_id in (1, 4, 5):
@@ -58,7 +60,7 @@ class CandidatePolicyTest(unittest.TestCase):
             "push",
             candidate_policy=CANDIDATE_POLICY_EDGE_ROTATION,
         )
-        self.assertEqual(9, len(full))
+        self.assertEqual(10, len(full))
         self.assertEqual(3, len(edge))
         self.assertEqual([0, 3, 4], [c.event_index for c in edge])
         self.assertEqual(["rotation"] * 3, [c.reading for c in edge])
