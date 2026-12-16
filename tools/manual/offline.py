@@ -1819,18 +1819,27 @@ def backtest_saved_profiles(
         v2_mode = bool(getattr(calibration, "profile_calibration", None))
         if v2_mode:
             from tools.manual.v2_profiles import (
-                active_hours,
+                active_hours_for_split,
+                load_search_policy,
                 load_v2_bundle_policy,
                 prepare_v2_rows,
                 simulate_v2,
             )
 
-            bundle, policy = load_v2_bundle_policy()
+            bundle, matcher_policy = load_v2_bundle_policy()
+            search_policy = load_search_policy(symbol)
+            playbooks = sorted(
+                list(bundle.playbook.get("playbooks") or []),
+                key=lambda item: (
+                    int(item.get("priority", 999) or 999),
+                    str(item.get("id") or ""),
+                ),
+            )
         for split, prepared in prepared_by_split.items():
             if v2_mode:
                 raw_rows = splits[split]
                 prepared_rows = prepare_v2_rows(
-                    raw_rows, bundle=bundle, policy=policy
+                    raw_rows, bundle=bundle, policy=matcher_policy
                 )
                 stats = simulate_v2(
                     prepared_rows,
@@ -1842,7 +1851,9 @@ def backtest_saved_profiles(
                     allowed_families=calibration.allowed_families,
                     payout=payout,
                     use_oof=False,
-                    hours=active_hours(raw_rows),
+                    hours=active_hours_for_split(symbol, split, search_policy),
+                    scorecard=bundle.scorecard,
+                    playbooks=playbooks,
                 )
             else:
                 stats = simulate_profile(

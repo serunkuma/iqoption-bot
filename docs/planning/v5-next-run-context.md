@@ -19,15 +19,15 @@ Status: Planning
   `trained_v4`, fixed $1, max 5 open); `live1` (bridge `8766`, pinned live
   balance, `trained_v4_live`, fixed $1, max 5 open, no martingale).
 - **Lanes:** `US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op`, `DXY`.
-- **Manual set:** `signal_sets.manual.profiles.<symbol> -> path` when a
-  feasible static v2 profile exists. The pre-v2 gold profiles were deleted and
-  the v2 search found no feasible profile under the no-below-break-even floor,
-  so no manual profile is currently pinned; feasible profiles would carry
-  profile-local calibration, canonical 8-band thresholds, and a
-  `condition_risk` allow/cautious/wait envelope. No router, auto-route,
-  hysteresis, or mid-run profile switching. Search/validation tools:
-  `tools manual search-profiles --asset XAUUSD_op` then
-  `tools manual validate-profiles --asset XAUUSD_op`.
+- **Manual set:** per-asset `config/manual/{asset}/search-policy.json` exists
+  for all five assets; feasible profiles would be pinned via
+  `signal_sets.manual.profiles.<symbol> -> path`, but no v2 profile is currently
+  written/pinned (the v2 gold profiles were deleted). Preflight:
+  `tools manual check-search --asset <asset>`; search writes feasible profiles
+  only and leaves `settings.json` untouched; validation is read-only. Active
+  hours are schedule-aware from source synthetic ticks for discovery/holdout and
+  the live tick store for live validation. No router, auto-route, hysteresis, or
+  mid-run profile switching.
 - **Trained risk profiles:** `signal_sets.trained_v4`/`trained_v4_live`
   pin `risk_profiles.<symbol> -> config/risk/{asset}/risk-v1.json` (required
   for every lane). These carry the same `condition_risk` schema as manual

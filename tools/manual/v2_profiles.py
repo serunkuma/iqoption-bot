@@ -12,10 +12,12 @@ import json
 import math
 from collections import defaultdict, deque
 from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from engines.risk.condition import (
+    cautious_policy_failures,
     condition_candidate_keys,
     condition_entry,
     condition_facts,
@@ -26,16 +28,20 @@ from engines.risk.condition import (
     resolve_condition,
     roll_condition_day,
 )
-from engines.signal.event_driven.playbook import (
-    evaluate_vetoes,
-    match_playbook_dna,
-    match_predicate,
+from engines.signal.event_driven.manual_decision import (
+    OPEN_TRADE_SECONDS,
+    classify_probability_band,
+    cooldown_active,
+    cooldown_key,
+    evaluate_candidate,
+    evaluate_candidate_vetoes,
+    profile_probability_from_total,
+    resolve_candidate_band,
+    select_candidate_playbook,
 )
 from engines.signal.event_driven.playbook_matcher import (
-    classify_probability_band,
     load_bundle,
     load_matcher_policy,
-    probability_admission,
 )
 from engines.signal.event_driven.scorecard_v2 import (
     CANONICAL_BAND_IDS,
@@ -47,6 +53,7 @@ from engines.signal.event_driven.scorecard_v2 import (
     validate_profile_band_table,
     validate_profile_calibration,
 )
+from engines.market.schedule import TradingSchedule
 from tools.manual.offline import (
     GATE_GRID,
     PAYOUT,
@@ -58,8 +65,47 @@ ROOT = Path(__file__).resolve().parents[2]
 BUNDLE_ROOT = ROOT / "config" / "playbooks" / "v2"
 MANUAL_CONFIG_ROOT = ROOT / "config" / "manual"
 ANALYSIS_ROOT = ROOT / "data" / "analysis" / "manual"
-DEFAULT_PARQUET = ROOT / "data" / "playbooks" / "v1" / "discovery" / "XAUUSD_op.parquet"
-SEARCH_POLICY_PATH = MANUAL_CONFIG_ROOT / "search-policy.json"
+ASSETS: Tuple[str, ...] = (
+    "XAUUSD_op",
+    "US2000_N",
+    "USSPX500_N",
+    "USOUSD_op",
+    "DXY",
+)
+SPLIT_DATES: Dict[str, Dict[str, List[str]]] = {
+    "XAUUSD_op": {
+        "discovery": ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"],
+        "holdout": ["2026-12-11"],
+        "live_validation": ["2026-12-14", "2026-12-15"],
+    },
+    "US2000_N": {
+        "discovery": ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"],
+        "holdout": ["2026-12-11"],
+        "live_validation": ["2026-12-14", "2026-12-15"],
+    },
+    "USSPX500_N": {
+        "discovery": ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"],
+        "holdout": ["2026-12-14"],
+        "live_validation": ["2026-12-14"],
+    },
+    "USOUSD_op": {
+        "discovery": ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"],
+        "holdout": ["2026-12-14"],
+        "live_validation": ["2026-12-14"],
+    },
+    "DXY": {
+        "discovery": ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"],
+        "holdout": ["2026-12-14"],
+        "live_validation": ["2026-12-14"],
+    },
+}
+
+
+def default_parquet_for(asset: str) -> Path:
+    return ROOT / "data" / "playbooks" / "v1" / "discovery" / f"{asset}.parquet"
+
+
+DEFAULT_PARQUET = default_parquet_for("XAUUSD_op")
 
 TABLE_PRIOR_STRENGTH = 20.0
 FAMILY_OFFSET_MIN_SUPPORT = 200
@@ -102,13 +148,287 @@ def canonical_json_sha(payload: Any) -> str:
     ).hexdigest()
 
 
-def load_search_policy(path: Path = SEARCH_POLICY_PATH) -> Dict[str, Any]:
+def search_policy_path(asset: str) -> Path:
+    return MANUAL_CONFIG_ROOT / str(asset) / "search-policy.json"
+
+
+def _history_folder(asset: str) -> str:
+    from tools.playbook.templates import ASSET_HISTORY_FOLDER
+
+    return str(ASSET_HISTORY_FOLDER.get(asset, asset))
+
+
+def _coverage_spec(asset: str, split: str) -> Dict[str, Any]:
+    if split in ("discovery", "holdout"):
+        folder = _history_folder(asset)
+        return {
+            "source": "synthetic_tick_file",
+            "path": f"data/history/assets/{folder}/synthetic-5s-ticks.csv",
+        }
+    return {
+        "source": "tick_store",
+        "root": f"data/ticks/{asset}",
+    }
+
+
+def search_policy_document(asset: str, payout: float = PAYOUT) -> Dict[str, Any]:
+    asset = str(asset)
+    if asset not in SPLIT_DATES:
+        raise ValueError(f"unknown manual-search asset: {asset!r}")
+    base = {
+        "schema_version": "1.0.0",
+        "policy_id": f"manual-profile-search-v2-{asset}",
+        "description": (
+            "Frozen v2 manual profile search policy for one asset: neutral shared "
+            "scorecard, profile-local asset calibration, discovery-only day-blocked "
+            "OOF selection, fixed canonical break-even band ladder, hard tier "
+            "constraints, and schedule-aware active hours from the coverage source."
+        ),
+        "asset": asset,
+        "payout": payout,
+        "breakeven": round(1.0 / (1.0 + payout), 6),
+        "splits": {split: list(dates) for split, dates in SPLIT_DATES[asset].items()},
+        "active_hour": {
+            "definition": "scheduled-open UTC hour with at least one tick",
+            "schedule_source": "settings.json lane schedule",
+            "coverage": {
+                split: _coverage_spec(asset, split)
+                for split in ("discovery", "holdout", "live_validation")
+            },
+        },
+        "calibration": {
+            "method": "score_beta_binomial_pava_plus_family_offsets",
+            "table_prior_strength": 20.0,
+            "family_offset_range": [-3, 3],
+            "family_offset_min_support": FAMILY_OFFSET_MIN_SUPPORT,
+            "family_offset_min_days": FAMILY_OFFSET_MIN_DAYS,
+            "family_offset_min_brier_gain": FAMILY_OFFSET_MIN_BRIER_GAIN,
+            "fit_split": "discovery",
+            "day_blocked_oof": True,
+            "note": (
+                "Profile-local calibration; shared v2 scorecard/playbook stay neutral."
+            ),
+        },
+        "bands": {
+            "canonical_ids": list(CANONICAL_BAND_IDS),
+            "thresholds": [0.0, *GLOBAL_ACTION_FLOORS],
+            "edge_low_1_floor": BREAKEVEN,
+            "profile_thresholds_below_breakeven": False,
+            "fixed_canonical_ladder": True,
+        },
+        "tiers": {
+            tier: {
+                "active_trades_per_hour": list(TIER_RATES[tier]),
+                "max_discovery_oof_drawdown_usd": TIER_DD[tier],
+                "max_discovery_oof_losing_streak": TIER_STREAK[tier],
+                "min_discovery_oof_decided": MIN_OOF_DECIDED,
+                "min_holdout_decided": TIER_HOLDOUT_MIN[tier],
+            }
+            for tier in ("conservative", "balanced", "aggressive")
+        },
+        "selection": {
+            "families": "all_ten_fixed",
+            "allowed_families": all_event_families(),
+            "ranking": [
+                "higher_oof_ev_wilson_lower_bound",
+                "lower_oof_max_drawdown",
+                "lower_oof_max_losing_streak",
+                "higher_active_trades_per_hour",
+            ],
+            "weighted_penalty_objective": None,
+            "strict_tier_rate_ordering": True,
+            "relax_on_infeasible": False,
+        },
+        "live_validation": {
+            "report_only": True,
+            "warning_min_decided": MIN_LIVE_DECIDED_WARNING,
+        },
+        "search_grid": {
+            "cooldowns": [45.0, 60.0, 75.0],
+            "gate_indices": list(range(len(GATE_GRID))),
+            "condition_allow_thresholds": [0.54, 0.53, 0.52, 0.51, 0.50],
+            "condition_cautious_thresholds": [0.50, 0.48, 0.0],
+            "risk_budgets": [
+                [3.0, 2],
+                [3.0, 3],
+                [5.0, 3],
+                [5.0, 5],
+                [8.0, 4],
+                [8.0, 5],
+                [12.0, 4],
+                [12.0, 6],
+                [20.0, 6],
+                [22.0, 7],
+                [35.0, 9],
+            ],
+        },
+        "profile_output": f"config/manual/{asset}/{{conservative,balanced,aggressive}}.json",
+        "settings_json_write": False,
+    }
+    base["policy_sha256"] = canonical_json_sha(base)
+    return base
+
+
+def write_search_policy(asset: str, payout: float = PAYOUT) -> Dict[str, Any]:
+    payload = search_policy_document(asset, payout=payout)
+    path = search_policy_path(asset)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return payload
+
+
+def load_search_policy(asset: str = "XAUUSD_op") -> Dict[str, Any]:
+    path = Path(asset) if isinstance(asset, Path) or str(asset).endswith(".json") else search_policy_path(str(asset))
     if not path.is_file():
         raise ValueError(f"missing manual search policy: {path}")
     payload = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError("manual search policy must be a JSON object")
     return payload
+
+
+def lane_schedule(asset: str) -> TradingSchedule:
+    settings_path = ROOT / "settings.json"
+    payload = json.loads(settings_path.read_text(encoding="utf-8"))
+    lane = next(
+        (item for item in payload.get("lanes") or () if str(item.get("symbol")) == str(asset)),
+        None,
+    )
+    if lane is None or not isinstance(lane.get("schedule"), Mapping):
+        raise ValueError(f"settings.json lane {asset!r} has no market schedule")
+    return TradingSchedule.from_mapping(lane["schedule"])
+
+
+def _read_coverage_timestamps(
+    source: Mapping[str, Any], dates: Sequence[str]
+) -> Tuple[List[float], List[str], List[str]]:
+    """Read tick timestamps for one split coverage source."""
+    import pandas as pd
+
+    allowed_days = {
+        int(
+            pd.Timestamp(day, tz="UTC").timestamp() // 86400
+        )
+        for day in dates
+    }
+    timestamps: List[float] = []
+    files_used: List[str] = []
+    files_missing: List[str] = []
+    kind = str(source.get("source") or "")
+    if kind == "synthetic_tick_file":
+        raw_path = str(source.get("path") or "")
+        path = Path(raw_path)
+        if not path.is_absolute():
+            path = ROOT / path
+        if not path.is_file():
+            files_missing.append(str(path))
+            return timestamps, files_used, files_missing
+        files_used.append(str(path))
+        frame = pd.read_csv(path, usecols=["received_at_ms"])
+        values = frame["received_at_ms"].astype("float64").to_numpy() / 1000.0
+        timestamps.extend(
+            float(value)
+            for value in values
+            if int(float(value) // 86400) in allowed_days
+        )
+        return timestamps, files_used, files_missing
+    if kind == "tick_store":
+        raw_root = str(source.get("root") or "")
+        root = Path(raw_root)
+        if not root.is_absolute():
+            root = ROOT / root
+        for day in dates:
+            path = root / f"{day}.csv"
+            if not path.is_file():
+                files_missing.append(str(path))
+                continue
+            files_used.append(str(path))
+            frame = pd.read_csv(path, usecols=["received_at_ms"])
+            values = frame["received_at_ms"].astype("float64").to_numpy() / 1000.0
+            timestamps.extend(
+                float(value)
+                for value in values
+                if int(float(value) // 86400) in allowed_days
+            )
+        return timestamps, files_used, files_missing
+    raise ValueError(f"unsupported active-hour coverage source: {kind!r}")
+
+
+_COVERAGE_BREAKDOWN_CACHE: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+
+
+def active_hour_breakdown(
+    asset: str,
+    split: str,
+    policy: Mapping[str, Any],
+) -> Dict[str, Any]:
+    """Compute schedule-aware active hours for one asset split.
+
+    The coverage source is configured in the asset policy: existing
+    discovery/holdout splits use their source synthetic tick corpus, while live
+    validation uses the asset live tick store.  An hour counts only when the
+    lane schedule is open for some part of that UTC hour and at least one tick
+    falls in the hour.
+    """
+    splits = policy.get("splits") or {}
+    dates = [str(day) for day in (splits.get(split) or ())]
+    if not dates:
+        raise ValueError(f"search policy has no dates for split {split!r}")
+    coverage = ((policy.get("active_hour") or {}).get("coverage") or {}).get(split)
+    if not isinstance(coverage, Mapping):
+        raise ValueError(f"search policy has no active-hour coverage for split {split!r}")
+    cache_key = (
+        str(asset),
+        str(split),
+        tuple(str(day) for day in dates),
+        canonical_json_sha(coverage),
+    )
+    cached = _COVERAGE_BREAKDOWN_CACHE.get(cache_key)
+    if cached is not None:
+        return dict(cached)
+    schedule = lane_schedule(asset)
+    timestamps, files_used, files_missing = _read_coverage_timestamps(coverage, dates)
+    raw_buckets = sorted({int(ts // 3600) for ts in timestamps})
+    active_buckets: List[int] = []
+    closed_buckets = 0
+    for bucket in raw_buckets:
+        if schedule.is_open_between(bucket * 3600, (bucket + 1) * 3600):
+            active_buckets.append(bucket)
+        else:
+            closed_buckets += 1
+    present_days = {
+        datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+        for ts in timestamps
+    }
+    missing_dates = [day for day in dates if day not in present_days]
+    breakdown = {
+        "split": split,
+        "asset": str(asset),
+        "coverage_source": str(coverage.get("source")),
+        "coverage": dict(coverage),
+        "files_used": files_used,
+        "files_missing": files_missing,
+        "missing_dates": missing_dates,
+        "tick_count": len(timestamps),
+        "raw_hour_buckets": len(raw_buckets),
+        "schedule_closed_hours_excluded": closed_buckets,
+        "active_hours": float(len(active_buckets)),
+        "schedule": schedule.describe(),
+        "start_hour": min(active_buckets) if active_buckets else None,
+        "end_hour": max(active_buckets) if active_buckets else None,
+    }
+    _COVERAGE_BREAKDOWN_CACHE[cache_key] = dict(breakdown)
+    return breakdown
+
+
+def active_hours_for_split(
+    asset: str,
+    split: str,
+    policy: Mapping[str, Any],
+) -> float:
+    return float(active_hour_breakdown(asset, split, policy)["active_hours"])
 
 
 def all_event_families() -> List[str]:
@@ -133,20 +453,18 @@ def _match_row(
     policy_vetoes: Sequence[Mapping[str, Any]],
 ) -> Optional[Mapping[str, Any]]:
     global_vetoes = list(playbook_payload.get("global_vetoes") or [])
-    for playbook in playbooks:
-        if not match_playbook_dna(row, playbook):
-            continue
-        if not match_predicate(row, playbook.get("match")):
-            continue
-        hits = (
-            evaluate_vetoes(row, global_vetoes)
-            + evaluate_vetoes(row, playbook.get("vetoes") or ())
-            + evaluate_vetoes(row, policy_vetoes)
-        )
-        if hits:
-            return None
-        return playbook
-    return None
+    primary, _matched_ids = select_candidate_playbook(row, playbooks)
+    if primary is None:
+        return None
+    global_hits, playbook_hits, policy_hits = evaluate_candidate_vetoes(
+        row,
+        primary,
+        global_vetoes=global_vetoes,
+        policy_vetoes=policy_vetoes,
+    )
+    if global_hits or playbook_hits or policy_hits:
+        return None
+    return primary
 
 
 def prepare_v2_rows(
@@ -564,20 +882,44 @@ def profile_probability(
     calibration: Mapping[str, Any],
     *,
     use_oof: bool = False,
+    scorecard: Optional[Mapping[str, Any]] = None,
 ) -> Tuple[Optional[float], int]:
     if use_oof:
         return (
             _round(row.get("_v2_oof_probability")),
             int(row.get("_v2_oof_effective_score", row.get("_v2_total_score", 0))),
         )
-    playbook_id = str(row.get("_v2_playbook_id") or "")
-    offset = int((calibration.get("family_offsets") or {}).get(playbook_id, 0) or 0)
-    effective = _effective(
-        int(row.get("_v2_total_score", 0)), offset, int(row.get("_v2_total_max", 15) or 15)
+    if scorecard is None:
+        scorecard = _default_scorecard()
+    probability, effective, _offset = profile_probability_from_total(
+        int(row.get("_v2_total_score", 0)),
+        int(row.get("_v2_total_max", 15) or 15),
+        str(row.get("_v2_playbook_id") or ""),
+        calibration,
+        scorecard,
     )
-    table = calibration.get("probabilities_by_total") or {}
-    value = table.get(str(effective))
-    return (None if value is None else float(value)), effective
+    return probability, effective
+
+
+_DEFAULT_SCORECARD: Optional[Mapping[str, Any]] = None
+_DEFAULT_PLAYBOOKS: Optional[list[Mapping[str, Any]]] = None
+
+
+def _default_scorecard() -> Mapping[str, Any]:
+    global _DEFAULT_SCORECARD, _DEFAULT_PLAYBOOKS
+    if _DEFAULT_SCORECARD is None or _DEFAULT_PLAYBOOKS is None:
+        bundle, _policy = load_v2_bundle_policy()
+        _DEFAULT_SCORECARD = bundle.scorecard
+        _DEFAULT_PLAYBOOKS = list(bundle.playbook.get("playbooks") or [])
+    return _DEFAULT_SCORECARD
+
+
+def _default_playbook_map() -> Dict[str, Mapping[str, Any]]:
+    _default_scorecard()
+    return {
+        str(playbook.get("id")): playbook
+        for playbook in (_DEFAULT_PLAYBOOKS or ())
+    }
 
 
 def condition_metrics(
@@ -793,10 +1135,17 @@ def simulate_v2(
     payout: float = PAYOUT,
     use_oof: bool = False,
     hours: Optional[float] = None,
+    scorecard: Optional[Mapping[str, Any]] = None,
+    playbooks: Sequence[Mapping[str, Any]] = (),
 ) -> Dict[str, Any]:
     """Sequential one-open-trade simulation matching runtime v2 admission."""
     normalized_calibration = validate_profile_calibration(calibration)
     normalized_bands = validate_profile_band_table(bands)
+    if scorecard is None:
+        scorecard = _default_scorecard()
+    playbook_map = {
+        str(pb.get("id")): pb for pb in playbooks
+    } if playbooks else _default_playbook_map()
     allowed = set(str(item) for item in allowed_families) if allowed_families else None
     condition_risk = dict(condition_risk or {})
     ordered = sorted(
@@ -883,41 +1232,62 @@ def simulate_v2(
             family = f"{int(row.get('event_id') or 0)}:{str(row.get('reading') or '')}"
             if family not in allowed:
                 continue
-        probability, effective = profile_probability(
-            row, normalized_calibration, use_oof=use_oof
-        )
-        if probability is None:
-            continue
-        band = classify_probability_band(probability, normalized_bands)
-        if band is None:
-            continue
-        admission = str(band.get("admission") or "deny").strip().lower()
-        if admission == "deny":
+        if not use_oof:
+            playbook_doc = playbook_map.get(str(row.get("_v2_playbook_id") or ""))
+            if playbook_doc is None:
+                continue
+            decision = evaluate_candidate(
+                row,
+                playbook_doc,
+                scorecard,
+                normalized_calibration,
+                normalized_bands,
+                payout=payout,
+            )
+            probability = decision.get("probability")
+            effective = int(decision.get("effective_score", 0) or 0)
+            band = decision.get("band") or {}
+            admission = str(decision.get("admission") or "deny")
+        else:
+            probability, effective = profile_probability(
+                row,
+                normalized_calibration,
+                use_oof=True,
+                scorecard=scorecard,
+            )
+            if probability is None:
+                continue
+            band, admission, _cap = resolve_candidate_band(
+                probability, normalized_bands
+            )
+        if probability is None or admission == "deny":
             continue
         if action == "cautious":
-            min_probability = policy.get("min_probability")
-            if min_probability is not None and probability < float(min_probability):
-                continue
-            min_expected = policy.get("min_expected_value")
-            if min_expected is not None:
-                ev = probability * (1.0 + payout) - 1.0
-                if ev < float(min_expected):
-                    continue
-            min_score = policy.get("min_score")
-            if min_score is not None and effective < float(min_score):
+            expected_value = probability * (1.0 + payout) - 1.0
+            if cautious_policy_failures(
+                policy,
+                probability=float(probability),
+                score=float(effective),
+                expected_value=float(expected_value),
+            ):
                 continue
         if _gate_failures(row, gate):
             continue
-        if last_entry is not None and timestamp - last_entry < 60.0:
+        if last_entry is not None and timestamp - last_entry < OPEN_TRADE_SECONDS:
             continue
-        key = (int(row.get("event_id") or 0), str(row.get("trigger_level") or ""))
-        previous = last_key.get(key)
+        key = cooldown_key(row.get("event_id"), row.get("trigger_level"))
         effective_cooldown = float(cooldown_seconds)
         if action == "cautious":
             effective_cooldown *= max(
                 0.0, float(policy.get("cooldown_multiplier", 1.0) or 1.0)
             )
-        if previous is not None and timestamp - previous < effective_cooldown:
+        if cooldown_active(
+            timestamp,
+            last_key,
+            event_id=row.get("event_id"),
+            trigger_level=row.get("trigger_level"),
+            cooldown_seconds=effective_cooldown,
+        ):
             continue
         last_entry = timestamp
         last_key[key] = timestamp

@@ -25,14 +25,17 @@ state below.
     max 5 open trades, one per asset.
 - `settings.test.json` is a local gitignored full-copy sandbox selected by
   runner commands with `--test`; tools always read `settings.json`.
-- `config/manual/` contains `search-policy.json` (frozen v2 search policy) and
-  `scoring.json` (legacy offline defaults, not consumed by v2 manual profiles).
-  The pre-v2 gold profiles were deleted; the v2 search found no feasible profile
-  under the no-below-break-even floor, so no gold profile is pinned. Feasible
-  profiles would live at `XAUUSD_op/{conservative,balanced,aggressive}.json`
-  with profile-local calibration, canonical 8-band table, `condition_risk`, and
-  all ten families. There is no registry, router, auto-route, hysteresis, or
-  mid-run profile switching.
+- `config/manual/{asset}/search-policy.json` is the frozen per-asset v2 search
+  policy for `XAUUSD_op`, `US2000_N`, `USSPX500_N`, `USOUSD_op`, and `DXY`;
+  `scoring.json` is legacy offline defaults only. Coverage for discovery/holdout
+  comes from each asset's source synthetic tick corpus and for live validation
+  from the asset tick store; only scheduled-open UTC hours with at least one
+  tick count as active hours. The pre-v2 gold profiles were deleted; no v2
+  profiles are written/pinned yet. Feasible profiles would live at
+  `{asset}/{conservative,balanced,aggressive}.json` with profile-local
+  calibration, canonical break-even 8-band ladder, `condition_risk`, and all ten
+  families. There is no registry, router, auto-route, hysteresis, or mid-run
+  profile switching. Preflight: `tools manual check-search --asset <asset>`.
 - `config/risk/{asset}/risk-v1.json` holds pinned trained risk profiles
   (`condition_risk`); `signal_sets.trained_v4` / `trained_v4_live` require
   `risk_profiles.<symbol>` for every lane. Manual and trained share

@@ -470,6 +470,33 @@ def load_risk_profile(path: "Path | str") -> Dict[str, Any]:
     return result
 
 
+def cautious_policy_failures(
+    policy: Mapping[str, Any],
+    *,
+    probability: Optional[float] = None,
+    score: Optional[float] = None,
+    expected_value: Optional[float] = None,
+) -> List[str]:
+    """Pure cautious-condition floor checks shared by runtime and simulation."""
+    failures: List[str] = []
+    min_score = _finite(policy.get("min_score"))
+    if min_score is not None and (
+        score is None or float(score) < float(min_score)
+    ):
+        failures.append("condition_cautious")
+    min_probability = _finite(policy.get("min_probability"))
+    if min_probability is not None and (
+        probability is None or float(probability) < float(min_probability)
+    ):
+        failures.append("condition_cautious")
+    min_expected = _finite(policy.get("min_expected_value"))
+    if min_expected is not None and (
+        expected_value is None or float(expected_value) < float(min_expected)
+    ):
+        failures.append("condition_cautious")
+    return list(dict.fromkeys(failures))
+
+
 class ConditionRiskController:
     """Shared static condition-risk controller for manual and trained signals."""
 
@@ -525,20 +552,12 @@ class ConditionRiskController:
         if waiting:
             failures.append(str(wait_reason or "condition_wait"))
         elif action == "cautious":
-            min_score = _finite(policy.get("min_score"))
-            if min_score is not None and (score is None or float(score) < min_score):
-                failures.append("condition_cautious")
-            min_probability = _finite(policy.get("min_probability"))
-            if min_probability is not None and (
-                probability is None or float(probability) < min_probability
-            ):
-                failures.append("condition_cautious")
-            min_expected = _finite(policy.get("min_expected_value"))
-            if min_expected is not None and (
-                expected_value is None or float(expected_value) < min_expected
-            ):
-                failures.append("condition_cautious")
-            failures = list(dict.fromkeys(failures))
+            failures = cautious_policy_failures(
+                policy,
+                probability=probability,
+                score=score,
+                expected_value=expected_value,
+            )
         record = condition_policy_view(resolved, entry, action)
         return {
             "key": key,

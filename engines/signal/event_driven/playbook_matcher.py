@@ -15,6 +15,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from .manual_decision import (
+    ADMISSION_VALUES,
+    classify_probability_band,
+    evaluate_candidate_vetoes,
+    probability_admission,
+    resolve_candidate_band,
+    select_candidate_playbook,
+    sorted_probability_bands,
+)
 from .playbook import (
     BREAKEVEN,
     DEFAULT_PAYOUT,
@@ -47,51 +56,6 @@ FALLBACK_PROBABILITY_BANDS: Tuple[Dict[str, Any], ...] = (
     {"id": "edge_high_1", "min_probability": 0.620, "cap": 1.75, "admission": "allow"},
     {"id": "edge_high_2", "min_probability": 0.650, "cap": 2.0, "admission": "allow"},
 )
-
-ADMISSION_VALUES = ("deny", "allow_fixed", "allow")
-
-
-def sorted_probability_bands(bands: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
-    return sorted(
-        (dict(band) for band in bands),
-        key=lambda item: float(item.get("min_probability", 0.0)),
-    )
-
-
-def classify_probability_band(
-    probability: Any, bands: Sequence[Mapping[str, Any]]
-) -> Optional[Dict[str, Any]]:
-    """Return the band whose floor the probability clears, or None."""
-
-    if isinstance(probability, bool) or probability is None:
-        return None
-    try:
-        value = float(probability)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(value) or value < 0.0 or value > 1.0:
-        return None
-    selected: Optional[Dict[str, Any]] = None
-    for band in sorted_probability_bands(bands):
-        if value >= float(band.get("min_probability", 0.0)):
-            selected = band
-    return selected
-
-
-def probability_admission(
-    probability: Any, bands: Sequence[Mapping[str, Any]]
-) -> Tuple[str, str]:
-    """Return ``(band_id, admission)``; unknown probabilities deny."""
-
-    band = classify_probability_band(probability, bands)
-    if band is None:
-        return "unknown", "deny"
-    band_id = str(band.get("id") or "unknown")
-    admission = str(band.get("admission") or "").strip().lower()
-    if admission not in ADMISSION_VALUES:
-        admission = "deny" if band_id == "below_breakeven" else "allow"
-    return band_id, admission
-
 
 def probability_bands_for_settings(settings: Any) -> List[Dict[str, Any]]:
     """Resolve the canonical band table from the playbook policy file."""
@@ -698,44 +662,12 @@ class PlaybookMatcher:
     def _select_playbook(
         self, row: Mapping[str, Any]
     ) -> Tuple[Optional[Mapping[str, Any]], List[str], List[str]]:
-        matched_ids: List[str] = []
-        primary: Optional[Mapping[str, Any]] = None
-        for playbook in self.playbooks:
-            if not match_playbook_dna(row, playbook):
-                continue
-            if not match_predicate(row, playbook.get("match")):
-                continue
-            matched_ids.append(str(playbook.get("id")))
-            if primary is None:
-                primary = playbook
+        primary, matched_ids = select_candidate_playbook(row, self.playbooks)
         return primary, matched_ids, []
 
     def _probability_band(self, probability: Any) -> Tuple[Dict[str, Any], float]:
-        if probability is None:
-            return (
-                {
-                    "id": "unknown",
-                    "min_probability": 0.0,
-                    "cap": 1.0,
-                    "admission": "deny",
-                },
-                1.0,
-            )
-        band = classify_probability_band(probability, self.bands)
-        if band is None:
-            selected: Dict[str, Any] = (
-                dict(self.bands[0])
-                if self.bands
-                else {
-                    "id": "unknown",
-                    "min_probability": 0.0,
-                    "cap": 1.0,
-                    "admission": "deny",
-                }
-            )
-            selected["admission"] = "deny"
-            return selected, 1.0
-        return dict(band), float(band.get("cap", 1.0) or 1.0)
+        band, _admission, cap = resolve_candidate_band(probability, self.bands)
+        return band, cap
 
     @property
     def probability_bands(self) -> List[Dict[str, Any]]:
@@ -875,9 +807,12 @@ class PlaybookMatcher:
         row["derived.model_disagreement_flag"] = disagreement
         row["derived.model_disagreement_action"] = disagreement_action
 
-        global_hits = evaluate_vetoes(row, self.global_vetoes)
-        playbook_hits = evaluate_vetoes(row, playbook.get("vetoes") or ())
-        policy_hits = evaluate_vetoes(row, self.policy_vetoes)
+        global_hits, playbook_hits, policy_hits = evaluate_candidate_vetoes(
+            row,
+            playbook,
+            global_vetoes=self.global_vetoes,
+            policy_vetoes=self.policy_vetoes,
+        )
         if disagreement and disagreement_action == "veto":
             policy_hits.append("model_manual_disagreement")
         all_vetoes = list(

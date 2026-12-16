@@ -35,9 +35,9 @@ is used; never opens the bridge or places orders.
 # export learning-loop dataset joining decision journal + context card + label
 .\.venv\Scripts\python.exe -m tools manual dataset --run latest --output data\event_datasets\manual\latest.jsonl
 
-# search conservative/balanced/aggressive v2 manual profiles (discovery-only day-blocked OOF)
+# preflight, search, and read-only holdout/live validation for one asset
+.\.venv\Scripts\python.exe -m tools manual check-search --asset XAUUSD_op
 .\.venv\Scripts\python.exe -m tools manual search-profiles --asset XAUUSD_op
-# single read-only holdout/live validation after profiles are frozen
 .\.venv\Scripts\python.exe -m tools manual validate-profiles --asset XAUUSD_op
 .\.venv\Scripts\python.exe -m tools manual offline-backtest --asset XAUUSD_op
 
@@ -49,21 +49,26 @@ is used; never opens the bridge or places orders.
 ```
 
 `search-profiles` reads only discovery rows from a split-tagged parquet
-(`data/playbooks/v1/discovery/{asset}.parquet`), fits an asset-specific
-profile `calibration` block on day-blocked OOF discovery (Beta-Binomial/PAVA
+(`data/playbooks/v1/discovery/{asset}.parquet`), loads
+`config/manual/{asset}/search-policy.json`, fits an asset-specific profile
+`calibration` block on day-blocked OOF discovery (Beta-Binomial/PAVA
 `probabilities_by_total` plus optional per-family integer offsets `-3..+3`
 with support 200 rows / 3 days / 0.001 Brier gain), then searches condition
-actions, context gates, cooldowns, risk budgets, and canonical 8-band
-thresholds under frozen `config/manual/search-policy.json` constraints. It
-writes `data/analysis/manual/{asset}/profile_search.{json,md}` and writes
-`config/manual/{asset}/{conservative,balanced,aggressive}.json` only for
-feasible tiers. Profile `edge_low_1` is never below break-even; the current
-gold discovery OOF max (~0.506) is below break-even, so all tiers are reported
-infeasible and no profile is pinned. `validate-profiles` loads frozen profiles
-without mutating them and evaluates holdout/live once (live report-only with a
-<30 decided-trade warning). `offline-backtest` handles both v2 profile
-calibration and legacy weights/curve profiles. None of these commands opens
-the bridge or places orders.
+actions, context gates, cooldowns, and risk budgets against the fixed canonical
+break-even 8-band ladder under policy constraints. Active hours come from
+schedule-aware coverage: source synthetic tick corpus for discovery/holdout and
+asset tick store for live validation; an hour counts only if scheduled-open with
+at least one tick. It writes `data/analysis/manual/{asset}/profile_search.{json,md}`
+and writes `config/manual/{asset}/{conservative,balanced,aggressive}.json` only
+for feasible tiers; it never edits `settings.json`. Profile `edge_low_1` is
+never below break-even. `check-search` is the read-only preflight; current
+preflight is ready for all five assets, with DXY/US2000_N discovery OOF rows
+above break-even and XAUUSD_op/USSPX500_N/USOUSD_op zero. No new five-asset
+search has been run yet. `validate-profiles` loads frozen profiles without
+mutating them and evaluates holdout/live once (live report-only with a <30
+decided-trade warning). `offline-backtest` handles v2 profile calibration and
+legacy weights/curve profiles. None of these commands opens the bridge or
+places orders.
 
 `fit-trained-risk` derives pinned `config/risk/{asset}/risk-v1.json`
 condition-risk profiles for trained lanes from each asset's discovery

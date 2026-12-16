@@ -33,6 +33,7 @@ from .feature_schema import EVENT_TYPES, READINGS_BY_EVENT
 from .path_features import path_context_from_source
 from .filter_features import FilterFeatureBuilder
 from .package_inference import TrainedPackageEngine
+from .manual_decision import cooldown_active, cooldown_key
 from .playbook_matcher import (
     PlaybookMatcher,
     build_playbook_matcher,
@@ -821,10 +822,12 @@ class TriggerEngine:
                         0.0,
                         float(condition_policy.get("cooldown_multiplier", 1.0) or 1.0),
                     )
-                recent_key = (int(event.event_id), str(event.trigger_level))
-                last = self._recent.get(recent_key)
-                cooling = (
-                    last is not None and (now - float(last)) < cooldown_seconds
+                cooling = cooldown_active(
+                    now,
+                    self._recent,
+                    event_id=event.event_id,
+                    trigger_level=event.trigger_level,
+                    cooldown_seconds=cooldown_seconds,
                 )
                 if cooling:
                     failures.append("cooldown")
@@ -1131,7 +1134,7 @@ class TriggerEngine:
             competition=competition,
         )
         self._recent[
-            (int(decision.event.event_id), str(decision.event.trigger_level))
+            cooldown_key(decision.event.event_id, decision.event.trigger_level)
         ] = float(decision.event.timestamp)
         self._bump(state, f"selected:{decision.event_id}")
         self._bump(state, "selected")

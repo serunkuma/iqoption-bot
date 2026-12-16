@@ -6,21 +6,26 @@ import hashlib
 import json
 import time
 from pathlib import Path
-from typing import Any, Dict, Mapping
+from typing import Any, Dict, Mapping, Optional
 
 from tools.manual.offline import PAYOUT
 from tools.manual.v2_profiles import (
     ANALYSIS_ROOT,
+    BREAKEVEN,
     DEFAULT_PARQUET,
     MANUAL_CONFIG_ROOT,
     MIN_LIVE_DECIDED_WARNING,
-    SEARCH_POLICY_PATH,
+    SPLIT_DATES,
     TIER_HOLDOUT_MIN,
-    active_hours,
+    active_hour_breakdown,
+    active_hours_for_split,
+    default_parquet_for,
+    fit_calibration,
     load_search_policy,
     load_v2_bundle_policy,
     profile_to_calibration,
     prepare_v2_rows,
+    search_policy_path,
     simulate_v2,
 )
 
@@ -57,16 +62,25 @@ def _compact(split: str, stats: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def validate_profiles(
-    parquet_path: Path = DEFAULT_PARQUET,
+    parquet_path: Optional[Path] = None,
     *,
     asset: str = "XAUUSD_op",
     payout: float = PAYOUT,
     write: bool = True,
 ) -> Dict[str, Any]:
     """Evaluate frozen profiles on holdout/live once (report-only, no tuning)."""
-    parquet_path = Path(parquet_path)
-    policy = load_search_policy(SEARCH_POLICY_PATH)
+    asset = str(asset)
+    parquet_path = Path(parquet_path) if parquet_path is not None else default_parquet_for(asset)
+    policy = load_search_policy(asset)
+    if str(policy.get("asset") or asset) != asset:
+        raise ValueError(
+            f"search policy asset {policy.get('asset')!r} does not match {asset!r}"
+        )
     bundle, matcher_policy = load_v2_bundle_policy()
+    playbooks = sorted(
+        list(bundle.playbook.get("playbooks") or []),
+        key=lambda item: (int(item.get("priority", 999) or 999), str(item.get("id") or "")),
+    )
     profiles: Dict[str, Any] = {}
     payloads: Dict[str, Dict[str, Any]] = {}
     profile_paths: Dict[str, Path] = {}
@@ -83,10 +97,20 @@ def validate_profiles(
     raw_by_split: Dict[str, list[dict[str, Any]]] = {}
     prepared_by_split: Dict[str, list[dict[str, Any]]] = {}
     hours_by_split: Dict[str, float] = {}
+    coverage_by_split: Dict[str, Dict[str, Any]] = {}
     for split in SPLITS:
         raw = _read_split(parquet_path, split)
         raw_by_split[split] = raw
-        hours_by_split[split] = active_hours(raw)
+        breakdown = active_hour_breakdown(asset, split, policy)
+        coverage_by_split[split] = breakdown
+        if breakdown.get("files_missing"):
+            raise ValueError(
+                f"missing {split} coverage files: "
+                + ", ".join(breakdown["files_missing"])
+            )
+        if float(breakdown.get("active_hours") or 0.0) <= 0:
+            raise ValueError(f"no active hours for asset {asset} split {split}")
+        hours_by_split[split] = float(breakdown["active_hours"])
         prepared_by_split[split] = prepare_v2_rows(
             raw, bundle=bundle, policy=matcher_policy
         )
@@ -96,13 +120,14 @@ def validate_profiles(
         "parquet": str(parquet_path),
         "payout": payout,
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "search_policy_path": str(SEARCH_POLICY_PATH),
+        "search_policy_path": str(search_policy_path(asset)),
         "role": "read-only post-freeze validation; live is report-only",
         "splits": {
             split: {
                 "raw_rows": len(raw_by_split[split]),
                 "matched_rows": len(prepared_by_split[split]),
                 "active_hours": hours_by_split[split],
+                "active_hour_coverage": coverage_by_split[split],
             }
             for split in SPLITS
         },
@@ -131,6 +156,8 @@ def validate_profiles(
                 payout=payout,
                 use_oof=False,
                 hours=hours_by_split[split],
+                scorecard=bundle.scorecard,
+                playbooks=playbooks,
             )
             results[split] = _compact(split, stats)
         holdout = results["holdout"]
@@ -223,4 +250,149 @@ def validate_profiles(
     return report
 
 
-__all__ = ["validate_profiles"]
+def check_search(
+    asset: str,
+    *,
+    parquet_path: Optional[Path] = None,
+    payout: float = PAYOUT,
+) -> Dict[str, Any]:
+    """Read-only preflight for one asset manual-profile search."""
+    import pandas as pd
+
+    asset = str(asset)
+    reasons: list[str] = []
+    parquet = (
+        Path(parquet_path)
+        if parquet_path is not None
+        else default_parquet_for(asset)
+    )
+    report: Dict[str, Any] = {
+        "asset": asset,
+        "parquet": str(parquet),
+        "payout": payout,
+        "policy_path": str(search_policy_path(asset)),
+        "ready": False,
+        "reasons": reasons,
+        "splits": {},
+        "coverage": {},
+        "discovery": {},
+    }
+    try:
+        policy = load_search_policy(asset)
+    except Exception as exc:
+        reasons.append(f"policy: {exc}")
+        return report
+    if str(policy.get("asset") or asset) != asset:
+        reasons.append(
+            f"policy asset {policy.get('asset')!r} does not match requested {asset!r}"
+        )
+    if not parquet.is_file():
+        reasons.append(f"missing discovery parquet: {parquet}")
+    else:
+        try:
+            frame = pd.read_parquet(
+                parquet, columns=["split", "day", "asset"]
+            )
+            if len(frame) and str(frame.iloc[0]["asset"]) != asset:
+                reasons.append(
+                    f"parquet asset {frame.iloc[0]['asset']!r} does not match {asset!r}"
+                )
+            actual_days = {
+                str(split): sorted({str(day) for day in group["day"].dropna()})
+                for split, group in frame.groupby("split")
+            }
+            expected_days = {
+                split: sorted(str(day) for day in dates)
+                for split, dates in (policy.get("splits") or {}).items()
+            }
+            for split in SPLITS:
+                actual = actual_days.get(split, [])
+                expected = expected_days.get(split, [])
+                report["splits"][split] = {
+                    "actual_days": actual,
+                    "expected_days": expected,
+                    "matches": actual == expected,
+                }
+                if actual != expected:
+                    reasons.append(
+                        f"{split} days {actual} do not match policy {expected}"
+                    )
+        except Exception as exc:
+            reasons.append(f"parquet split check failed: {exc}")
+
+    for split in SPLITS:
+        try:
+            breakdown = active_hour_breakdown(asset, split, policy)
+            report["coverage"][split] = breakdown
+            if breakdown.get("files_missing"):
+                reasons.append(
+                    f"{split} missing coverage files: {breakdown['files_missing']}"
+                )
+            if breakdown.get("missing_dates"):
+                reasons.append(
+                    f"{split} coverage missing dates: {breakdown['missing_dates']}"
+                )
+            if float(breakdown.get("active_hours") or 0.0) <= 0:
+                reasons.append(f"{split} has no active hours")
+        except Exception as exc:
+            report["coverage"][split] = {"error": str(exc)}
+            reasons.append(f"{split} coverage: {exc}")
+
+    if parquet.is_file():
+        try:
+            discovery_rows = _read_split(parquet, "discovery")
+            bundle, matcher_policy = load_v2_bundle_policy()
+            playbooks = sorted(
+                list(bundle.playbook.get("playbooks") or []),
+                key=lambda item: (
+                    int(item.get("priority", 999) or 999),
+                    str(item.get("id") or ""),
+                ),
+            )
+            prepared = prepare_v2_rows(
+                discovery_rows, bundle=bundle, policy=matcher_policy
+            )
+            if not prepared:
+                reasons.append("no discovery rows matched a v2 playbook")
+            else:
+                calibration, rows = fit_calibration(
+                    prepared,
+                    asset=asset,
+                    playbook_ids=[str(pb["id"]) for pb in playbooks],
+                    total_max=int(bundle.scorecard.get("total_max_score") or 15),
+                )
+                probs = [
+                    float(row.get("_v2_oof_probability") or 0.0)
+                    for row in rows
+                ]
+                table_values = [
+                    float(value)
+                    for value in (calibration.get("probabilities_by_total") or {}).values()
+                ]
+                above = sum(1 for value in probs if value >= BREAKEVEN)
+                report["discovery"] = {
+                    "raw_rows": len(discovery_rows),
+                    "matched_rows": len(rows),
+                    "active_hours": float(
+                        (report["coverage"].get("discovery") or {}).get(
+                            "active_hours", 0.0
+                        )
+                        or 0.0
+                    ),
+                    "calibration_id": calibration.get("calibration_id"),
+                    "calibration_sha256": calibration.get("calibration_sha256"),
+                    "table_min_probability": min(table_values) if table_values else None,
+                    "table_max_probability": max(table_values) if table_values else None,
+                    "max_oof_probability": max(probs) if probs else None,
+                    "oof_probability_above_breakeven_rows": above,
+                    "family_offsets": dict(calibration.get("family_offsets") or {}),
+                    "calibration_clears_breakeven": bool(above > 0),
+                }
+        except Exception as exc:
+            reasons.append(f"discovery calibration preflight failed: {exc}")
+
+    report["ready"] = not reasons
+    return report
+
+
+__all__ = ["check_search", "validate_profiles"]

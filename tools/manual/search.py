@@ -17,34 +17,36 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from tools.manual.v2_profiles import (
+    ASSETS,
     ANALYSIS_ROOT,
     BREAKEVEN,
     DEFAULT_PARQUET,
-    FAMILY_OFFSET_MIN_BRIER_GAIN,
-    FAMILY_OFFSET_MIN_DAYS,
-    FAMILY_OFFSET_MIN_SUPPORT,
     GLOBAL_ACTION_FLOORS,
     MANUAL_CONFIG_ROOT,
     MIN_OOF_DECIDED,
-    SEARCH_POLICY_PATH,
+    SPLIT_DATES,
     TIER_DD,
     TIER_HOLDOUT_MIN,
     TIER_RATES,
     TIER_STREAK,
-    active_hours,
+    active_hour_breakdown,
+    active_hours_for_split,
     all_event_families,
     band_derivation_v2,
     bands_from_floor,
     canonical_json_sha,
-    condition_action_codes,
     condition_metrics,
     condition_policy_v2,
+    default_parquet_for,
     fit_calibration,
     load_search_policy,
     load_v2_bundle_policy,
     make_profile_payload,
     prepare_v2_rows,
+    search_policy_document,
+    search_policy_path,
     simulate_v2,
+    write_search_policy,
 )
 from tools.manual.offline import GATE_GRID, PAYOUT, _wilson
 
@@ -133,113 +135,6 @@ def _candidate_key(metrics: Mapping[str, Any]) -> Tuple[float, float, int, float
     )
 
 
-def _search_policy_payload(payout: float) -> Dict[str, Any]:
-    return {
-        "schema_version": "1.0.0",
-        "policy_id": "manual-profile-search-v2",
-        "description": (
-            "Frozen v2 manual profile search policy: neutral shared scorecard, "
-            "profile-local asset calibration, discovery-only day-blocked OOF "
-            "selection, hard tier constraints, holdout/live evaluated once."
-        ),
-        "payout": payout,
-        "breakeven": round(1.0 / (1.0 + payout), 6),
-        "splits": {
-            "discovery": {
-                "asset": "XAUUSD_op",
-                "dates_utc": ["2026-12-07", "2026-12-10"],
-                "selection": "day_blocked_out_of_fold_only",
-            },
-            "holdout": {
-                "dates_utc": ["2026-12-11"],
-                "role": "single_validation_after_freeze_only",
-                "never_read_by_search": True,
-            },
-            "live_validation": {
-                "dates_utc": ["2026-12-14", "2026-12-15"],
-                "role": "report_only_after_freeze",
-                "never_read_by_search": True,
-            },
-        },
-        "active_hour": {
-            "definition": "scheduled-open UTC hour with at least one tick/candidate",
-            "implementation": "distinct UTC hour bucket of loaded split rows",
-        },
-        "calibration": {
-            "method": "score_beta_binomial_pava_plus_family_offsets",
-            "table_prior_strength": 20.0,
-            "family_offset_range": [-3, 3],
-            "family_offset_min_support": FAMILY_OFFSET_MIN_SUPPORT,
-            "family_offset_min_days": FAMILY_OFFSET_MIN_DAYS,
-            "family_offset_min_brier_gain": FAMILY_OFFSET_MIN_BRIER_GAIN,
-            "fit_split": "discovery",
-            "day_blocked_oof": True,
-            "note": (
-                "Profile-local calibration; shared v2 scorecard/playbook stay neutral."
-            ),
-        },
-        "bands": {
-            "canonical_ids": [
-                "below_breakeven",
-                "edge_low_1",
-                "edge_low_2",
-                "edge_low_3",
-                "edge_moderate_1",
-                "edge_moderate_2",
-                "edge_high_1",
-                "edge_high_2",
-            ],
-            "thresholds": [0.0, *GLOBAL_ACTION_FLOORS],
-            "edge_low_1_floor": BREAKEVEN,
-            "profile_thresholds_below_breakeven": False,
-        },
-        "tiers": {
-            tier: {
-                "active_trades_per_hour": list(TIER_RATES[tier]),
-                "max_discovery_oof_drawdown_usd": TIER_DD[tier],
-                "max_discovery_oof_losing_streak": TIER_STREAK[tier],
-                "min_discovery_oof_decided": MIN_OOF_DECIDED,
-                "min_holdout_decided": TIER_HOLDOUT_MIN[tier],
-            }
-            for tier in ("conservative", "balanced", "aggressive")
-        },
-        "selection": {
-            "families": "all_ten_fixed",
-            "allowed_families": all_event_families(),
-            "ranking": [
-                "higher_oof_ev_wilson_lower_bound",
-                "lower_oof_max_drawdown",
-                "lower_oof_max_losing_streak",
-                "higher_active_trades_per_hour",
-            ],
-            "weighted_penalty_objective": None,
-            "strict_tier_rate_ordering": True,
-            "relax_on_infeasible": False,
-        },
-        "live_validation": {
-            "report_only": True,
-            "warning_min_decided": 30,
-        },
-        "search_grid": {
-            "cooldowns": list(COOLDOWN_GRID),
-            "gate_indices": list(range(len(GATE_GRID))),
-            "condition_allow_thresholds": list(ALLOW_THRESHOLDS),
-            "condition_cautious_thresholds": list(CAUTIOUS_THRESHOLDS),
-            "risk_budgets": [list(item) for item in RISK_GRID],
-        },
-    }
-
-
-def write_search_policy(payout: float = PAYOUT) -> Dict[str, Any]:
-    payload = _search_policy_payload(payout)
-    payload["policy_sha256"] = canonical_json_sha(payload)
-    SEARCH_POLICY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    SEARCH_POLICY_PATH.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    return payload
-
-
 def _profile_record(
     *,
     tier: str,
@@ -276,8 +171,9 @@ def _profile_record(
 
 
 def search_profiles(
-    parquet_path: Path = DEFAULT_PARQUET,
+    parquet_path: Optional[Path] = None,
     *,
+    asset: str = "XAUUSD_op",
     payout: float = PAYOUT,
     top_base_per_tier: int = 5,
     report_write: bool = True,
@@ -285,13 +181,30 @@ def search_profiles(
 ) -> Dict[str, Any]:
     """Search three tiered v2 profiles; selection uses discovery OOF only."""
     del top_base_per_tier
-    parquet_path = Path(parquet_path)
-    policy_payload = write_search_policy(payout) if report_write else _search_policy_payload(payout)
+    asset = str(asset)
+    parquet_path = Path(parquet_path) if parquet_path is not None else default_parquet_for(asset)
+    policy_payload = load_search_policy(asset)
+    if str(policy_payload.get("asset") or asset) != asset:
+        raise ValueError(
+            f"search policy asset {policy_payload.get('asset')!r} does not match {asset!r}"
+        )
     raw_discovery = _read_discovery(parquet_path)
     if not raw_discovery:
         raise ValueError("parquet has no discovery rows")
-    asset = str(raw_discovery[0].get("asset") or "XAUUSD_op")
-    discovery_active_hours = active_hours(raw_discovery)
+    row_asset = str(raw_discovery[0].get("asset") or asset)
+    if row_asset != asset:
+        raise ValueError(
+            f"parquet asset {row_asset!r} does not match requested asset {asset!r}"
+        )
+    coverage_breakdown = active_hour_breakdown(asset, "discovery", policy_payload)
+    if coverage_breakdown["files_missing"]:
+        raise ValueError(
+            "missing discovery tick coverage files: "
+            + ", ".join(coverage_breakdown["files_missing"])
+        )
+    if coverage_breakdown["active_hours"] <= 0:
+        raise ValueError("no active hours computed for discovery coverage")
+    discovery_active_hours = float(coverage_breakdown["active_hours"])
     bundle, matcher_policy = load_v2_bundle_policy()
     playbooks = sorted(
         list(bundle.playbook.get("playbooks") or []),
@@ -382,6 +295,8 @@ def search_profiles(
             payout=payout,
             use_oof=True,
             hours=discovery_active_hours,
+            scorecard=bundle.scorecard,
+            playbooks=playbooks,
         )
         evaluated += 1
         compact = {
@@ -431,12 +346,16 @@ def search_profiles(
         "parquet": str(parquet_path),
         "payout": payout,
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "search_policy_path": str(SEARCH_POLICY_PATH),
-        "search_policy_sha256": canonical_json_sha(policy_payload),
+        "search_policy_path": str(search_policy_path(asset)),
+        "search_policy_sha256": str(
+            policy_payload.get("policy_sha256")
+            or canonical_json_sha(policy_payload)
+        ),
         "discovery": {
             "raw_rows": len(raw_discovery),
             "matched_rows": len(rows),
             "active_hours": discovery_active_hours,
+            "active_hour_coverage": coverage_breakdown,
             "oof_probability_above_breakeven_rows": above_floor_rows,
         },
         "calibration": {
@@ -506,9 +425,17 @@ def search_profiles(
                 "discovery_rows_raw": len(raw_discovery),
                 "discovery_rows_matched": len(rows),
                 "active_hours": discovery_active_hours,
+                "active_hour_coverage": {
+                    key: value
+                    for key, value in coverage_breakdown.items()
+                    if key not in ("coverage",)
+                },
                 "payout": payout,
                 "breakeven": BREAKEVEN,
-                "search_policy_sha256": canonical_json_sha(policy_payload),
+                "search_policy_sha256": str(
+                    policy_payload.get("policy_sha256")
+                    or canonical_json_sha(policy_payload)
+                ),
                 "calibration_id": calibration_for_profile.get("calibration_id"),
                 "calibration_sha256": calibration_for_profile.get(
                     "calibration_sha256"

@@ -248,17 +248,15 @@ inference fails closed when a pinned risk profile is present. No risk/profile
 switching exists mid-run.
 
 Manual profiles are pinned static configurations in `config/manual/`:
-`search-policy.json` is the frozen v2 search/validation policy; `scoring.json`
-remains only legacy offline defaults (not consumed by v2 profiles). No gold
-profile is currently pinned: the pre-v2 files were deleted and the v2 search
-reported all tiers infeasible under the no-below-break-even floor. Feasible
-profiles would live at `XAUUSD_op/{conservative,balanced,aggressive}.json` with
-only v2 fields (`calibration`, canonical `probability_bands`/derivation,
-condition gate, cooldown, all ten `allowed_families`, `condition_risk`,
-`fit_metadata`). Switching tier is a startup edit of
-`signal_sets.manual.profiles.XAUUSD_op`, never a mid-run switch. Manual
-admission/sizing use the pinned profile's calibration, bands, and condition
-policy.
+`{asset}/search-policy.json` is the frozen per-asset v2 search/validation policy;
+`scoring.json` remains only legacy offline defaults (not consumed by v2
+profiles). No v2 profile is currently written/pinned; feasible profiles would
+live at `{asset}/{conservative,balanced,aggressive}.json` with only v2 fields
+(`calibration`, canonical fixed `probability_bands`/derivation, condition gate,
+cooldown, all ten `allowed_families`, `condition_risk`, `fit_metadata`).
+Switching tier is a startup edit of `signal_sets.manual.profiles.<asset>`, never
+a mid-run switch. Manual admission/sizing use the pinned profile's calibration,
+bands, and condition policy.
 
 `filters` and `directional` models remain path-feature contracts
 (`FILTER_FEATURE_SCHEMA_VERSION` / `PATH_MODEL_FEATURE_SCHEMA_VERSION`); event

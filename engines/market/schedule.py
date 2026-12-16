@@ -149,6 +149,23 @@ class TradingSchedule:
     def is_open(self, timestamp: float) -> bool:
         return self._interval_at(timestamp) is not None
 
+    def is_open_between(self, start: float, end: float) -> bool:
+        """Whether any part of the UTC interval [start, end) is scheduled open."""
+        if float(end) <= float(start):
+            return False
+        offset = int(self.offset_minutes) * 60
+        first_day = int((float(start) + offset) // 86400)
+        last_day = int((float(end) - 1e-9 + offset) // 86400)
+        for day_number in range(first_day, last_day + 1):
+            weekday = datetime.fromtimestamp(
+                day_number * 86400, tz=timezone.utc
+            ).weekday()
+            base = day_number * 86400 - offset
+            for window_start, window_end in self.weekly[weekday]:
+                if base + window_start < end and base + window_end > start:
+                    return True
+        return False
+
     def seconds_to_close(self, timestamp: float) -> Optional[float]:
         found = self._interval_at(timestamp)
         if found is None:

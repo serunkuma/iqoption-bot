@@ -9,12 +9,34 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from engines.market.schedule import TradingSchedule
+from engines.risk.condition import (
+    ConditionRiskController,
+    cautious_policy_failures,
+)
+from engines.signal.event_driven.manual_decision import (
+    evaluate_candidate,
+    select_candidate_playbook,
+)
+from engines.signal.event_driven.playbook_matcher import (
+    PlaybookMatcher,
+    load_bundle,
+    load_matcher_policy,
+)
 from tools.manual import validation as validation_mod
+from tools.manual import v2_profiles as v2_profiles_mod
 from tools.manual.v2_profiles import (
     BREAKEVEN,
+    ASSETS,
+    SPLIT_DATES,
+    active_hour_breakdown,
     active_hours,
     bands_from_floor,
     fit_calibration,
+    lane_schedule,
+    load_search_policy,
+    prepare_v2_rows,
+    search_policy_path,
     simulate_v2,
     validate_profile_band_table,
 )
@@ -149,6 +171,253 @@ class SimulateV2Test(unittest.TestCase):
         self.assertEqual([100.0, 161.0], stamps)
         self.assertEqual(2, stats["decided"])
         self.assertEqual(2.0, stats["trades_per_hour"])
+
+
+class SharedDecisionParityTest(unittest.TestCase):
+    def _fixture_runtime_parts(self):
+        payload = _fixture_payload()
+        bundle = load_bundle("v2")
+        policy = load_matcher_policy()
+        matcher = PlaybookMatcher(
+            bundle,
+            policy,
+            mode="shadow",
+            profile_calibration=payload["calibration"],
+            probability_bands=payload["probability_bands"],
+        )
+        playbook = next(
+            pb
+            for pb in bundle.playbook["playbooks"]
+            if pb["id"] == "pb-e4-rotation-liquidity-sweep-reversal"
+        )
+        return payload, bundle, matcher, playbook
+
+    def test_runtime_matcher_and_shared_search_scoring_band_parity(self) -> None:
+        payload, bundle, matcher, playbook = self._fixture_runtime_parts()
+        row = _flat_row()
+        runtime = matcher.evaluate_row(row, payout=0.86)
+        shared = evaluate_candidate(
+            row,
+            playbook,
+            bundle.scorecard,
+            payload["calibration"],
+            payload["probability_bands"],
+            payout=0.86,
+        )
+        runtime_score = runtime["scorecard"]
+        self.assertEqual(runtime["playbook_id"], playbook["id"])
+        self.assertEqual(runtime_score["total_score"], shared["total_score"])
+        self.assertEqual(runtime_score["score_offset"], shared["score_offset"])
+        self.assertEqual(runtime_score["effective_score"], shared["effective_score"])
+        self.assertAlmostEqual(
+            runtime["rubric_probability"], shared["probability"], places=6
+        )
+        self.assertEqual(runtime["sizing"]["probability_band"], shared["band_id"])
+        self.assertEqual(runtime["sizing"]["admission"], shared["admission"])
+        self.assertEqual(runtime["sizing"]["raw_band_cap"], shared["band_cap"])
+        self.assertAlmostEqual(
+            runtime["scorecard"]["expected_value"], shared["expected_value"], places=6
+        )
+        self.assertAlmostEqual(
+            runtime["scorecard"]["edge"], shared["edge"], places=6
+        )
+
+    def test_prepare_playbook_selection_matches_runtime_matcher(self) -> None:
+        payload, bundle, matcher, _playbook = self._fixture_runtime_parts()
+        row = _flat_row()
+        row.update(
+            {
+                "asset": "XAUUSD_op",
+                "timestamp": 1796600000.0,
+                "day": "2026-12-07",
+                "split": "discovery",
+                "outcome": "win",
+            }
+        )
+        runtime = matcher.evaluate_row(row, payout=0.86)
+        prepared = prepare_v2_rows(
+            [row], bundle=bundle, policy=load_matcher_policy()
+        )
+        self.assertEqual(1, len(prepared))
+        self.assertEqual(runtime["playbook_id"], prepared[0]["_v2_playbook_id"])
+        self.assertEqual(
+            runtime["scorecard"]["total_score"], prepared[0]["_v2_total_score"]
+        )
+
+    def test_cautious_condition_failures_are_shared(self) -> None:
+        policy = {
+            "schema_version": "1.0.0",
+            "default": {"action": "allow"},
+            "conditions": {
+                "volatility.state=active": {
+                    "action": "cautious",
+                    "min_probability": 0.56,
+                    "min_score": 0.7,
+                }
+            },
+        }
+        controller = ConditionRiskController(policy)
+        result = controller.evaluate(
+            {"volatility.state": "active", "auction_state.label": "balance"},
+            probability=0.55,
+            score=0.65,
+        )
+        shared = cautious_policy_failures(
+            policy["conditions"]["volatility.state=active"],
+            probability=0.55,
+            score=0.65,
+            expected_value=None,
+        )
+        self.assertEqual(result["failures"], shared)
+        self.assertIn("condition_cautious", shared)
+
+
+class PerAssetPolicyAndHoursTest(unittest.TestCase):
+    def test_all_five_asset_policies_and_split_dates(self) -> None:
+        import pandas as pd
+
+        self.assertEqual(
+            set(ASSETS),
+            {"XAUUSD_op", "US2000_N", "USSPX500_N", "USOUSD_op", "DXY"},
+        )
+        for asset in ASSETS:
+            path = search_policy_path(asset)
+            self.assertTrue(path.is_file(), asset)
+            policy = load_search_policy(asset)
+            self.assertEqual(asset, policy["asset"])
+            self.assertFalse(policy["settings_json_write"])
+            self.assertTrue(policy["bands"]["fixed_canonical_ladder"])
+            self.assertEqual(BREAKEVEN, policy["bands"]["edge_low_1_floor"])
+            self.assertEqual(
+                "synthetic_tick_file",
+                policy["active_hour"]["coverage"]["discovery"]["source"],
+            )
+            self.assertEqual(
+                "tick_store",
+                policy["active_hour"]["coverage"]["live_validation"]["source"],
+            )
+            parquet = (
+                ROOT / "data" / "playbooks" / "v1" / "discovery" / f"{asset}.parquet"
+            )
+            frame = pd.read_parquet(parquet, columns=["split", "day"])
+            actual = {
+                split: sorted({str(day) for day in group["day"]})
+                for split, group in frame.groupby("split")
+            }
+            self.assertEqual(SPLIT_DATES[asset], actual, asset)
+
+    def test_active_hours_require_schedule_open_and_tick_coverage(self) -> None:
+        # Synthetic schedule: open only Monday 00:00-24:00 UTC.
+        schedule = TradingSchedule.from_mapping(
+            {
+                "timezone_offset_hours": 0,
+                "weekly": {"mon": [["00:00", "23:59"]]},
+            }
+        )
+        # 2026-12-07 is a Monday; 2026-12-08 is a Tuesday (closed).
+        rows = [
+            {"received_at_ms": 1796601600_000, "price": 1.0},  # Mon 00:00
+            {"received_at_ms": (1796605200_000), "price": 1.0},  # Mon 01:00
+            {"received_at_ms": 1796688000_000, "price": 1.0},  # Tue 00:00 closed
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            tick_path = Path(tmp) / "ticks.csv"
+            import pandas as pd
+
+            pd.DataFrame(rows).to_csv(tick_path, index=False)
+            policy = {
+                "splits": {"discovery": ["2026-12-07", "2026-12-08"]},
+                "active_hour": {
+                    "coverage": {
+                        "discovery": {
+                            "source": "synthetic_tick_file",
+                            "path": str(tick_path),
+                        }
+                    }
+                },
+            }
+            v2_profiles_mod._COVERAGE_BREAKDOWN_CACHE.clear()
+            with mock.patch.object(
+                v2_profiles_mod, "lane_schedule", return_value=schedule
+            ):
+                breakdown = active_hour_breakdown(
+                    "XAUUSD_op", "discovery", policy
+                )
+            self.assertEqual(3, breakdown["raw_hour_buckets"])
+            self.assertEqual(1, breakdown["schedule_closed_hours_excluded"])
+            self.assertEqual(2.0, breakdown["active_hours"])
+            self.assertEqual(3, breakdown["tick_count"])
+            self.assertEqual([], breakdown["files_missing"])
+            self.assertIn("missing_dates", breakdown)
+
+    def test_check_search_preflight_synthetic_ready(self) -> None:
+        import pandas as pd
+
+        rows = (
+            _synthetic_rows(30, split="discovery")
+            + _synthetic_rows(30, split="holdout")
+            + _synthetic_rows(30, split="live_validation")
+        )
+        policy_splits = {
+            "discovery": sorted({row["day"] for row in rows if row["split"] == "discovery"}),
+            "holdout": sorted({row["day"] for row in rows if row["split"] == "holdout"}),
+            "live_validation": sorted(
+                {row["day"] for row in rows if row["split"] == "live_validation"}
+            ),
+        }
+        all_dates = sorted({day for days in policy_splits.values() for day in days})
+        tick_rows = []
+        for day in all_dates:
+            base = pd.Timestamp(day, tz="UTC").timestamp()
+            for hour in (1, 2):
+                tick_rows.append(
+                    {"received_at_ms": (base + hour * 3600.0) * 1000.0, "price": 1.0}
+                )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parquet_path = root / "XAUUSD_op.parquet"
+            pd.DataFrame(rows).to_parquet(parquet_path, index=False)
+            tick_path = root / "ticks.csv"
+            pd.DataFrame(tick_rows).to_csv(tick_path, index=False)
+            policy = {
+                "schema_version": "1.0.0",
+                "asset": "XAUUSD_op",
+                "payout": 0.86,
+                "breakeven": BREAKEVEN,
+                "splits": policy_splits,
+                "active_hour": {
+                    "coverage": {
+                        split: {
+                            "source": "synthetic_tick_file",
+                            "path": str(tick_path),
+                        }
+                        for split in policy_splits
+                    }
+                },
+            }
+            policy_path = root / "search-policy.json"
+            policy_path.write_text(json.dumps(policy), encoding="utf-8")
+            schedule = TradingSchedule.from_mapping(
+                {
+                    "timezone_offset_hours": 0,
+                    "weekly": {
+                        day: [["00:00", "23:59"]]
+                        for day in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+                    },
+                }
+            )
+            v2_profiles_mod._COVERAGE_BREAKDOWN_CACHE.clear()
+            with mock.patch.object(
+                validation_mod, "load_search_policy", return_value=policy
+            ), mock.patch.object(
+                v2_profiles_mod, "lane_schedule", return_value=schedule
+            ):
+                report = validation_mod.check_search(
+                    "XAUUSD_op", parquet_path=parquet_path
+                )
+            self.assertTrue(report["ready"], report["reasons"])
+            self.assertGreater(report["discovery"]["raw_rows"], 0)
+            self.assertIn("max_oof_probability", report["discovery"])
 
 
 class SearchAndValidationTest(unittest.TestCase):

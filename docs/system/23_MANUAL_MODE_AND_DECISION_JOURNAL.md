@@ -138,13 +138,15 @@ Manual mode can be automated without mutating files during a run:
   drawdown/losing-streak breaches move that condition to wait; recovery uses
   the static shadow posterior-confidence rule. Only runtime condition-risk
   state changes; profile/calibration/wiring stay static.
-- Offline v2 profile search and validation (`tools manual search-profiles`,
-  `tools manual validate-profiles`) fit/select on discovery day-blocked OOF
-  only under hard tier constraints, freeze the profile before a single
-  report-only holdout/live evaluation, and leave promotion manual. Search
-  reports `profile_search.{json,md}`; validation reports
-  `profile_validation.{json,md}` and never mutates profiles. The current run
-  found all tiers infeasible under the no-below-break-even floor.
+- Offline v2 profile search and validation (`tools manual check-search`,
+  `tools manual search-profiles`, `tools manual validate-profiles`) use per-asset
+  policies and schedule-aware active hours from asset coverage sources. Search
+  fits/selects on discovery day-blocked OOF only under hard tier constraints,
+  freezes the profile before a single report-only holdout/live evaluation, and
+  leaves promotion manual. Validation never mutates profiles or settings;
+  search writes feasible profiles only. Main runtime and offline simulation share
+  pure scoring/band/veto/cooldown/cautious-condition helpers. Current preflight
+  is ready for all five assets; no new five-asset search has been run yet.
 - Every decision row records the static profile identity/hash plus
   `condition` (key, action, policy, condition drawdown/streak/shadow state).
 - No settings or calibration files are edited mid-run; a new profile requires

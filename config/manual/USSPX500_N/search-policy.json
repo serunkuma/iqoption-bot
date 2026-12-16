@@ -1,0 +1,213 @@
+{
+  "active_hour": {
+    "coverage": {
+      "discovery": {
+        "path": "data/history/assets/USSPX500_N/synthetic-5s-ticks.csv",
+        "source": "synthetic_tick_file"
+      },
+      "holdout": {
+        "path": "data/history/assets/USSPX500_N/synthetic-5s-ticks.csv",
+        "source": "synthetic_tick_file"
+      },
+      "live_validation": {
+        "root": "data/ticks/USSPX500_N",
+        "source": "tick_store"
+      }
+    },
+    "definition": "scheduled-open UTC hour with at least one tick",
+    "schedule_source": "settings.json lane schedule"
+  },
+  "asset": "USSPX500_N",
+  "bands": {
+    "canonical_ids": [
+      "below_breakeven",
+      "edge_low_1",
+      "edge_low_2",
+      "edge_low_3",
+      "edge_moderate_1",
+      "edge_moderate_2",
+      "edge_high_1",
+      "edge_high_2"
+    ],
+    "edge_low_1_floor": 0.537634,
+    "fixed_canonical_ladder": true,
+    "profile_thresholds_below_breakeven": false,
+    "thresholds": [
+      0.0,
+      0.537634,
+      0.555,
+      0.57,
+      0.585,
+      0.6,
+      0.62,
+      0.65
+    ]
+  },
+  "breakeven": 0.537634,
+  "calibration": {
+    "day_blocked_oof": true,
+    "family_offset_min_brier_gain": 0.001,
+    "family_offset_min_days": 3,
+    "family_offset_min_support": 200,
+    "family_offset_range": [
+      -3,
+      3
+    ],
+    "fit_split": "discovery",
+    "method": "score_beta_binomial_pava_plus_family_offsets",
+    "note": "Profile-local calibration; shared v2 scorecard/playbook stay neutral.",
+    "table_prior_strength": 20.0
+  },
+  "description": "Frozen v2 manual profile search policy for one asset: neutral shared scorecard, profile-local asset calibration, discovery-only day-blocked OOF selection, fixed canonical break-even band ladder, hard tier constraints, and schedule-aware active hours from the coverage source.",
+  "live_validation": {
+    "report_only": true,
+    "warning_min_decided": 30
+  },
+  "payout": 0.86,
+  "policy_id": "manual-profile-search-v2-USSPX500_N",
+  "policy_sha256": "344f38c66ec6be39cf216363fc552c89803bf47dbdca26247b5161dab321c6ec",
+  "profile_output": "config/manual/USSPX500_N/{conservative,balanced,aggressive}.json",
+  "schema_version": "1.0.0",
+  "search_grid": {
+    "condition_allow_thresholds": [
+      0.54,
+      0.53,
+      0.52,
+      0.51,
+      0.5
+    ],
+    "condition_cautious_thresholds": [
+      0.5,
+      0.48,
+      0.0
+    ],
+    "cooldowns": [
+      45.0,
+      60.0,
+      75.0
+    ],
+    "gate_indices": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "risk_budgets": [
+      [
+        3.0,
+        2
+      ],
+      [
+        3.0,
+        3
+      ],
+      [
+        5.0,
+        3
+      ],
+      [
+        5.0,
+        5
+      ],
+      [
+        8.0,
+        4
+      ],
+      [
+        8.0,
+        5
+      ],
+      [
+        12.0,
+        4
+      ],
+      [
+        12.0,
+        6
+      ],
+      [
+        20.0,
+        6
+      ],
+      [
+        22.0,
+        7
+      ],
+      [
+        35.0,
+        9
+      ]
+    ]
+  },
+  "selection": {
+    "allowed_families": [
+      "1:rotation",
+      "1:continuation",
+      "2:rotation",
+      "2:continuation",
+      "3:rotation",
+      "3:continuation",
+      "4:rotation",
+      "4:continuation",
+      "5:rotation",
+      "5:continuation"
+    ],
+    "families": "all_ten_fixed",
+    "ranking": [
+      "higher_oof_ev_wilson_lower_bound",
+      "lower_oof_max_drawdown",
+      "lower_oof_max_losing_streak",
+      "higher_active_trades_per_hour"
+    ],
+    "relax_on_infeasible": false,
+    "strict_tier_rate_ordering": true,
+    "weighted_penalty_objective": null
+  },
+  "settings_json_write": false,
+  "splits": {
+    "discovery": [
+      "2026-12-08",
+      "2026-12-09",
+      "2026-12-10",
+      "2026-12-11"
+    ],
+    "holdout": [
+      "2026-12-14"
+    ],
+    "live_validation": [
+      "2026-12-14"
+    ]
+  },
+  "tiers": {
+    "aggressive": {
+      "active_trades_per_hour": [
+        12.0,
+        24.0
+      ],
+      "max_discovery_oof_drawdown_usd": 35.0,
+      "max_discovery_oof_losing_streak": 9,
+      "min_discovery_oof_decided": 300,
+      "min_holdout_decided": 300
+    },
+    "balanced": {
+      "active_trades_per_hour": [
+        12.0,
+        18.0
+      ],
+      "max_discovery_oof_drawdown_usd": 22.0,
+      "max_discovery_oof_losing_streak": 7,
+      "min_discovery_oof_decided": 300,
+      "min_holdout_decided": 260
+    },
+    "conservative": {
+      "active_trades_per_hour": [
+        10.0,
+        15.0
+      ],
+      "max_discovery_oof_drawdown_usd": 12.0,
+      "max_discovery_oof_losing_streak": 5,
+      "min_discovery_oof_decided": 300,
+      "min_holdout_decided": 220
+    }
+  }
+}

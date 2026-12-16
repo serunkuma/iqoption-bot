@@ -809,6 +809,15 @@ def _parser() -> argparse.ArgumentParser:
     validate.add_argument("--payout", type=float, default=0.86)
     validate.add_argument("--no-write", action="store_true")
     validate.add_argument("--json", action="store_true")
+
+    check_search = sub.add_parser(
+        "check-search",
+        help="Read-only preflight for one asset manual-profile search",
+    )
+    check_search.add_argument("--asset", default="XAUUSD_op")
+    check_search.add_argument("--parquet", default=None)
+    check_search.add_argument("--payout", type=float, default=0.86)
+    check_search.add_argument("--json", action="store_true")
     return parser
 
 
@@ -819,11 +828,41 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (AttributeError, ValueError):
         pass
     args = _parser().parse_args(list(argv) if argv is not None else None)
+    if args.command == "check-search":
+        from tools.manual.validation import check_search
+        from tools.manual.v2_profiles import default_parquet_for
+
+        parquet = Path(args.parquet) if args.parquet else default_parquet_for(
+            str(args.asset)
+        )
+        if not parquet.is_absolute():
+            parquet = ROOT / parquet
+        report = check_search(
+            str(args.asset), parquet_path=parquet, payout=float(args.payout)
+        )
+        if args.json:
+            print(json.dumps(report, indent=2, sort_keys=True, default=str))
+        else:
+            print(
+                f"check-search {args.asset}: "
+                f"{'READY' if report.get('ready') else 'NOT READY'}"
+            )
+            for reason in report.get("reasons") or []:
+                print(f"  - {reason}")
+            disc = report.get("discovery") or {}
+            print(
+                f"  discovery rows={disc.get('raw_rows')} matched={disc.get('matched_rows')} "
+                f"active_hours={disc.get('active_hours')} "
+                f"oof_max_probability={disc.get('max_oof_probability')} "
+                f"above_breakeven={disc.get('oof_probability_above_breakeven_rows')}"
+            )
+        return 0
     if args.command == "validate-profiles":
         from tools.manual.validation import validate_profiles
+        from tools.manual.v2_profiles import default_parquet_for
 
-        parquet = Path(args.parquet) if args.parquet else (
-            ROOT / "data" / "playbooks" / "v1" / "discovery" / "XAUUSD_op.parquet"
+        parquet = Path(args.parquet) if args.parquet else default_parquet_for(
+            str(args.asset)
         )
         if not parquet.is_absolute():
             parquet = ROOT / parquet
@@ -836,10 +875,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.json:
             print(json.dumps(report, indent=2, sort_keys=True, default=str))
         else:
-            print(
-                "profile validation written: "
-                f"{ROOT / 'data' / 'analysis' / 'manual' / str(args.asset) / 'profile_validation.json'}"
-            )
+            if args.no_write:
+                print(
+                    "profile validation report (not written): "
+                    f"profiles={sorted((report.get('profiles') or {}).keys())}"
+                )
+            else:
+                print(
+                    "profile validation written: "
+                    f"{ROOT / 'data' / 'analysis' / 'manual' / str(args.asset) / 'profile_validation.json'}"
+                )
         return 0
     if args.command in ("fit-profiles", "offline-backtest", "fit-trained-risk", "search-profiles"):
         from tools.manual.offline import (
@@ -852,11 +897,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         try:
             if args.command in ("search-profiles", "fit-profiles"):
-                parquet = Path(args.parquet) if args.parquet else DEFAULT_PARQUET
+                from tools.manual.v2_profiles import default_parquet_for
+
+                asset_name = str(getattr(args, "asset", "XAUUSD_op") or "XAUUSD_op")
+                parquet = (
+                    Path(args.parquet)
+                    if args.parquet
+                    else default_parquet_for(asset_name)
+                )
                 if not parquet.is_absolute():
                     parquet = ROOT / parquet
                 report = search_profiles(
                     parquet,
+                    asset=asset_name,
                     payout=float(args.payout),
                     report_write=True,
                     write_profiles=not bool(args.no_write),

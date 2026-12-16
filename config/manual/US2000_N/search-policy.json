@@ -1,8 +1,23 @@
 {
   "active_hour": {
-    "definition": "scheduled-open UTC hour with at least one tick/candidate",
-    "implementation": "distinct UTC hour bucket of loaded split rows"
+    "coverage": {
+      "discovery": {
+        "path": "data/history/assets/US2000_N/synthetic-5s-ticks.csv",
+        "source": "synthetic_tick_file"
+      },
+      "holdout": {
+        "path": "data/history/assets/US2000_N/synthetic-5s-ticks.csv",
+        "source": "synthetic_tick_file"
+      },
+      "live_validation": {
+        "root": "data/ticks/US2000_N",
+        "source": "tick_store"
+      }
+    },
+    "definition": "scheduled-open UTC hour with at least one tick",
+    "schedule_source": "settings.json lane schedule"
   },
+  "asset": "US2000_N",
   "bands": {
     "canonical_ids": [
       "below_breakeven",
@@ -15,6 +30,7 @@
       "edge_high_2"
     ],
     "edge_low_1_floor": 0.537634,
+    "fixed_canonical_ladder": true,
     "profile_thresholds_below_breakeven": false,
     "thresholds": [
       0.0,
@@ -42,14 +58,15 @@
     "note": "Profile-local calibration; shared v2 scorecard/playbook stay neutral.",
     "table_prior_strength": 20.0
   },
-  "description": "Frozen v2 manual profile search policy: neutral shared scorecard, profile-local asset calibration, discovery-only day-blocked OOF selection, hard tier constraints, holdout/live evaluated once.",
+  "description": "Frozen v2 manual profile search policy for one asset: neutral shared scorecard, profile-local asset calibration, discovery-only day-blocked OOF selection, fixed canonical break-even band ladder, hard tier constraints, and schedule-aware active hours from the coverage source.",
   "live_validation": {
     "report_only": true,
     "warning_min_decided": 30
   },
   "payout": 0.86,
-  "policy_id": "manual-profile-search-v2",
-  "policy_sha256": "8236f37a417c06000923543c89be838bb5003072fcacc90e7ed454fcc3af3fcc",
+  "policy_id": "manual-profile-search-v2-US2000_N",
+  "policy_sha256": "89a06d3ff87f0e924ddea6c7a5f4fcff44ad4dd40dbd29d77d7fd6020758d58b",
+  "profile_output": "config/manual/US2000_N/{conservative,balanced,aggressive}.json",
   "schema_version": "1.0.0",
   "search_grid": {
     "condition_allow_thresholds": [
@@ -146,30 +163,21 @@
     "strict_tier_rate_ordering": true,
     "weighted_penalty_objective": null
   },
+  "settings_json_write": false,
   "splits": {
-    "discovery": {
-      "asset": "XAUUSD_op",
-      "dates_utc": [
-        "2026-12-07",
-        "2026-12-10"
-      ],
-      "selection": "day_blocked_out_of_fold_only"
-    },
-    "holdout": {
-      "dates_utc": [
-        "2026-12-11"
-      ],
-      "never_read_by_search": true,
-      "role": "single_validation_after_freeze_only"
-    },
-    "live_validation": {
-      "dates_utc": [
-        "2026-12-14",
-        "2026-12-15"
-      ],
-      "never_read_by_search": true,
-      "role": "report_only_after_freeze"
-    }
+    "discovery": [
+      "2026-12-07",
+      "2026-12-08",
+      "2026-12-09",
+      "2026-12-10"
+    ],
+    "holdout": [
+      "2026-12-11"
+    ],
+    "live_validation": [
+      "2026-12-14",
+      "2026-12-15"
+    ]
   },
   "tiers": {
     "aggressive": {
