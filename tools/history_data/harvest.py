@@ -63,18 +63,87 @@ def build_candle_request(
     }
 
 
+def _live_anchors(
+    records: Iterable[Mapping[str, Any]],
+) -> dict[tuple[str, int], list[tuple[int, int]]]:
+    """Latest candle ids seen in live chart frames, per ``(active_id, size)``.
+
+    ``candle-generated`` carries one subscribed size; ``candles-generated``
+    carries a map of every size for the chart. They give a valid anchor even
+    when no history response has arrived in this capture yet.
+    """
+
+    anchors: dict[tuple[str, int], list[tuple[int, int]]] = {}
+    for record in records:
+        if record.get("kind") != "frame" or record.get("direction") != "in":
+            continue
+        data = _parse_frame(record)
+        if data is None:
+            continue
+        name = data.get("name")
+        if name not in ("candle-generated", "candles-generated"):
+            continue
+        message = data.get("msg")
+        if not isinstance(message, Mapping):
+            continue
+        active_id = message.get("active_id")
+        if active_id is None:
+            continue
+        if name == "candle-generated":
+            raw_items: list[Mapping[str, Any]] = [message]
+        else:
+            nested = message.get("candles")
+            if not isinstance(nested, Mapping):
+                continue
+            raw_items = []
+            for size_key, raw in nested.items():
+                if not isinstance(raw, Mapping):
+                    continue
+                raw_items.append({"size": size_key, **raw})
+        for raw in raw_items:
+            try:
+                size = int(raw["size"])
+                candle_id = int(raw["id"])
+                start = int(raw["from"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            anchors.setdefault((str(active_id), size), []).append(
+                (candle_id, start)
+            )
+    return anchors
+
+
+def _registry_active_id(symbol: str) -> Optional[str]:
+    """Resolve ``symbol`` through the repo asset registry when no catalogue arrived."""
+
+    try:
+        from engines.market.assets import AssetRegistry, default_registry_path
+
+        root = Path(__file__).resolve().parents[2]
+        entry = AssetRegistry.load(default_registry_path(root)).find(symbol)
+    except Exception:
+        return None
+    return str(entry.active_id) if entry is not None else None
+
+
 def latest_state(path: Path | str, symbol: str) -> Optional[dict]:
     """Oldest and newest candle id for ``symbol`` in a capture."""
 
     parsed = parse_capture(path)
-    if not parsed.candles:
-        return None
     name_by_id, _ = resolve_names(parsed.records, symbol)
+    registry_id = _registry_active_id(symbol)
+
+    def matches(active_id: str, name: Optional[str]) -> bool:
+        if registry_id is not None:
+            return str(active_id) == registry_id
+        if name is not None:
+            return names_match(name, symbol)
+        return False
 
     best: Optional[dict] = None
     for (active_id, size), candles in parsed.candles.items():
         name = name_by_id.get(active_id)
-        if name is not None and not names_match(name, symbol):
+        if not matches(active_id, name):
             continue
         ids = [candle.candle_id for candle in candles if candle.candle_id]
         numeric = []
@@ -96,7 +165,39 @@ def latest_state(path: Path | str, symbol: str) -> Optional[dict]:
         }
         if best is None or candidate["candles"] > best["candles"]:
             best = candidate
-    return best
+    if best is not None:
+        return best
+
+    # No history response yet: fall back to the latest live chart candle so a
+    # backfill can start without reloading the page.
+    live = _live_anchors(parsed.records)
+    candidates: list[tuple[tuple[int, int, int], dict]] = []
+    for (active_id, size), points in live.items():
+        name = name_by_id.get(active_id)
+        if not matches(active_id, name):
+            continue
+        if not points:
+            continue
+        newest_id = max(candle_id for candle_id, _start in points)
+        earliest_start = min(start for _candle_id, start in points)
+        candidate = {
+            "asset": name or f"asset_{active_id}",
+            "active_id": active_id,
+            "size": size,
+            # The latest live bar may still be forming; page from it inclusive.
+            "oldest_id": newest_id + 1,
+            "newest_id": newest_id,
+            "oldest_start": earliest_start,
+            "candles": 0,
+            "source": "live",
+        }
+        # Prefer the 5s chart when the broker streams every size for an asset.
+        rank = (0 if size == 5 else 1, abs(size - 5), -len(points))
+        candidates.append((rank, candidate))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1]
 
 
 def response_summary(path: Path | str, request_id: int) -> Optional[dict]:

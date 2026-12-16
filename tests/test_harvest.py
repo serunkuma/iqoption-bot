@@ -320,6 +320,63 @@ class RequestTest(unittest.TestCase):
         self.write([{"kind": "session_start"}])
         self.assertIsNone(latest_state(self.frames, "BCHUSD_otc"))
 
+    def test_latest_state_falls_back_to_a_live_candle_frame(self) -> None:
+        payload = {
+            "name": "candle-generated",
+            "msg": {
+                "active_id": 2148,
+                "size": 5,
+                "id": 555,
+                "from": BASE,
+                "to": BASE + 5,
+            },
+        }
+        self.write(
+            [
+                catalogue_frame(),
+                {
+                    "kind": "frame",
+                    "direction": "in",
+                    "name": "candle-generated",
+                    "payload": json.dumps(payload),
+                },
+            ]
+        )
+        state = latest_state(self.frames, "BCHUSD_otc")
+        assert state is not None
+        self.assertEqual("2148", state["active_id"])
+        self.assertEqual(5, state["size"])
+        self.assertEqual(556, state["oldest_id"])
+        self.assertEqual(555, state["newest_id"])
+
+    def test_latest_state_prefers_the_5s_chart_from_nested_sizes(self) -> None:
+        payload = {
+            "name": "candles-generated",
+            "msg": {
+                "active_id": 2148,
+                "candles": {
+                    "1": {"id": 11, "from": BASE, "to": BASE + 1},
+                    "5": {"id": 77, "from": BASE, "to": BASE + 5},
+                    "60": {"id": 999, "from": BASE, "to": BASE + 60},
+                },
+            },
+        }
+        self.write(
+            [
+                catalogue_frame(),
+                {
+                    "kind": "frame",
+                    "direction": "in",
+                    "name": "candles-generated",
+                    "payload": json.dumps(payload),
+                },
+            ]
+        )
+        state = latest_state(self.frames, "BCHUSD_otc")
+        assert state is not None
+        self.assertEqual(5, state["size"])
+        self.assertEqual(78, state["oldest_id"])
+
     def test_response_summary_finds_our_request(self) -> None:
         self.write(
             [
@@ -386,6 +443,11 @@ class BackfillLoopTest(unittest.TestCase):
             self.empty_after = empty_after
             self.cap = cap
             self.sizes: list[int] = []
+
+        async def send_one(
+            self, message: dict, *, active_id: int | None = None, client_id: int | None = None
+        ) -> int:
+            return await self.send_all(message)
 
         async def send_all(self, message: dict) -> int:
             frame = message["frame"]

@@ -136,7 +136,61 @@
       "display_name": "US 500 index",
       "signal": {
         "engine": "event_driven",
-        "calibration_path": "config/event_driven.manual.json"
+        "calibration_path": "config/event_driven.usspx500.trained.json"
+      },
+      "schedule": {
+        "timezone_offset_hours": 3.0,
+        "entry_buffer_seconds": 60,
+        "weekly": {
+          "mon": [
+            [
+              "03:00",
+              "23:59"
+            ]
+          ],
+          "tue": [
+            [
+              "00:00",
+              "01:00"
+            ],
+            [
+              "02:00",
+              "23:59"
+            ]
+          ],
+          "wed": [
+            [
+              "00:00",
+              "01:00"
+            ],
+            [
+              "02:00",
+              "23:59"
+            ]
+          ],
+          "thu": [
+            [
+              "00:00",
+              "01:00"
+            ],
+            [
+              "02:00",
+              "23:59"
+            ]
+          ],
+          "fri": [
+            [
+              "00:00",
+              "01:00"
+            ],
+            [
+              "02:00",
+              "23:59"
+            ]
+          ],
+          "sat": [],
+          "sun": []
+        }
       }
     },
     {
@@ -145,7 +199,61 @@
       "display_name": "Crude Oil WTI",
       "signal": {
         "engine": "event_driven",
-        "calibration_path": "config/event_driven.manual.json"
+        "calibration_path": "config/event_driven.usoil.trained.json"
+      },
+      "schedule": {
+        "timezone_offset_hours": 3.0,
+        "entry_buffer_seconds": 60,
+        "weekly": {
+          "mon": [
+            [
+              "03:00",
+              "23:59"
+            ]
+          ],
+          "tue": [
+            [
+              "00:00",
+              "01:00"
+            ],
+            [
+              "02:00",
+              "23:59"
+            ]
+          ],
+          "wed": [
+            [
+              "00:00",
+              "01:00"
+            ],
+            [
+              "02:00",
+              "23:59"
+            ]
+          ],
+          "thu": [
+            [
+              "00:00",
+              "01:00"
+            ],
+            [
+              "02:00",
+              "23:59"
+            ]
+          ],
+          "fri": [
+            [
+              "00:00",
+              "01:00"
+            ],
+            [
+              "02:00",
+              "23:59"
+            ]
+          ],
+          "sat": [],
+          "sun": []
+        }
       }
     },
     {
@@ -154,7 +262,61 @@
       "display_name": "Dollar Index",
       "signal": {
         "engine": "event_driven",
-        "calibration_path": "config/event_driven.manual.json"
+        "calibration_path": "config/event_driven.dxy.trained.json"
+      },
+      "schedule": {
+        "timezone_offset_hours": 3.0,
+        "entry_buffer_seconds": 60,
+        "weekly": {
+          "mon": [
+            [
+              "03:00",
+              "23:59"
+            ]
+          ],
+          "tue": [
+            [
+              "00:00",
+              "01:00"
+            ],
+            [
+              "02:00",
+              "23:59"
+            ]
+          ],
+          "wed": [
+            [
+              "00:00",
+              "01:00"
+            ],
+            [
+              "02:00",
+              "23:59"
+            ]
+          ],
+          "thu": [
+            [
+              "00:00",
+              "01:00"
+            ],
+            [
+              "02:00",
+              "23:59"
+            ]
+          ],
+          "fri": [
+            [
+              "00:00",
+              "01:00"
+            ],
+            [
+              "02:00",
+              "23:59"
+            ]
+          ],
+          "sat": [],
+          "sun": []
+        }
       }
     }
   ],

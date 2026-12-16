@@ -236,8 +236,9 @@ async def _send_request(server: CaptureServer, symbol: str, count: int) -> Optio
         f"request  : active_id={state['active_id']} size={state['size']}s "
         f"from_id={from_id} -> to_id={to_id} (request_id={request_id})"
     )
-    sent = await server.send_all(
-        {"source": COMMAND_SOURCE, "action": "send", "frame": frame, "id": 1}
+    sent = await server.send_one(
+        {"source": COMMAND_SOURCE, "action": "send", "frame": frame, "id": 1},
+        active_id=int(state["active_id"]),
     )
     if sent == 0:
         print("request  : no extension connected; is the IQ page open?")
@@ -434,12 +435,15 @@ async def _backfill_loop(
     result = {"requests": 0, "candles": 0, "earliest": None, "stop": "", "batch": 0}
     loop = asyncio.get_running_loop()
 
-    # Wait for the page-load candles so we know the asset and the id space.
+    # Wait for page-load candles or a live chart frame so we know the id space.
     deadline = loop.time() + max(30.0, wait * 3)
-    while server.writer.candles == 0 and loop.time() < deadline:
+    state = None
+    while loop.time() < deadline:
+        state = latest_state(server.writer.path, symbol)
+        if state is not None:
+            break
         await asyncio.sleep(1.0)
 
-    state = latest_state(server.writer.path, symbol)
     if state is None:
         result["stop"] = "no candles for this symbol yet"
         return result
@@ -472,8 +476,9 @@ async def _backfill_loop(
             request_id=request_id,
             local_time=int(time.time() * 1000) % 1_000_000,
         )
-        sent = await server.send_all(
-            {"source": COMMAND_SOURCE, "action": "send", "frame": frame, "id": index + 1}
+        sent = await server.send_one(
+            {"source": COMMAND_SOURCE, "action": "send", "frame": frame, "id": index + 1},
+            active_id=int(state["active_id"]),
         )
         if sent == 0:
             result["stop"] = "extension disconnected"

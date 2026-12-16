@@ -60,11 +60,12 @@ a one-lane document. `asset` and `assets` together is an error.
 | `engine` | `cycle_driven` or `event_driven`; exactly one runs per lane |
 | `calibration_path` | That engine's overlay, e.g. `config/event_driven.us2000.trained.json` |
 
-The overlay is intentionally small: the default calibration supplies detector bands, weights, expiry, and the asset tick sizes. Several lanes may share one overlay —
-`config/event_driven.manual.json` carries the measured tick and pip sizes for
-`USSPX500_N`, `USOUSD_op`, and `DXY`. `US2000_N` and `XAUUSD_op` each have a
-dedicated trained overlay (`config/event_driven.us2000.trained.json`,
-`config/event_driven.xauusd.trained.json`). See [Signal Engines](21_SIGNAL_ENGINES.md).
+The overlay is intentionally small: the default calibration supplies detector bands, weights, expiry, and the asset tick sizes. Every configured lane now has its own trained overlay:
+`config/event_driven.us2000.trained.json`, `config/event_driven.xauusd.trained.json`,
+`config/event_driven.usspx500.trained.json`, `config/event_driven.usoil.trained.json`, and
+`config/event_driven.dxy.trained.json`. `config/event_driven.manual.json` remains the
+shared source for the measured tick and pip sizes of the non-traditional instruments
+(`USSPX500_N`, `USOUSD_op`, `DXY`). See [Signal Engines](21_SIGNAL_ENGINES.md).
 
 Every lane's overlay must define `min_tick_sizes` **and** `pip_sizes` for that lane's
 symbol, or the lane refuses to start. ```Min tick size``` is the observed price
