@@ -60,29 +60,25 @@ Every account uses the same lanes. `Settings.symbols`, `lane(symbol)`, `with_lan
 | `reentry_chain` | Set-level chain name (`none`, `chainA`..`chainG`) |
 | `signal_cooldown_seconds` | Set-level cooldown (default 60s when omitted by a calibration) |
 | `packages` | Trained set: `symbol -> manifest path`; every lane needs a manifest unless `calibration_path` is given |
-| `profiles_path` | Manual set: pointer to `config/manual/profiles.json` |
-| `scoring_path` | Manual set override; defaults to the registry's `scoring_path` |
-| `calibration_path` | Direct calibration file for legacy/rule/cycle sets (also allowed for manual without profiles) |
+| `profiles` | Manual set: `symbol -> pinned static profile path` (mirrors trained `packages`); resolved once per lane at startup |
+| `calibration_path` | Direct calibration file for legacy/rule/cycle sets |
 
 Committed sets:
 
 - `trained_v4`: `mode: trained`, `reentry_chain: chainG`, `signal_cooldown_seconds: 60`, paper-scope `packages` for all five lanes (`data/models/{asset}/v4.json`).
 - `trained_v4_live`: `mode: trained`, `reentry_chain: chainF`, `signal_cooldown_seconds: 60`, live-scope `packages` (`data/models/{asset}/v4-live.json`). A live account expects `promotion_scope: live` even under `--paper`; a demo account expects `paper`.
-- `manual`: `mode: manual`, `profiles_path: config/manual/profiles.json`.
+- `manual`: `mode: manual`, pinned static `profiles: {"XAUUSD_op": "config/manual/XAUUSD_op/gold-v1.json"}`.
 
 Manual configuration (`config/manual/`):
 
 | File | Contents |
 |---|---|
-| `profiles.json` | registry (`profiles` map, `default_profile`), `auto_route: true`, `hysteresis_seconds: 300`, `scoring_path: config/manual/scoring.json`, router rules |
-| `scoring.json` | shared manual base defaults (detector, base weights/caps, unfitted curve, cooldown) merged under each profile |
-| `balanced.json` | full fitted profile: weights, caps, fitted curve, score floors, data-selected cooldown, gate, all-family allowlist, per-profile probability bands and derivation metadata |
-| `trend_continuation.json` | full fitted profile restricted to continuation families; data-selected gate/cooldown, fitted weights/curve/floors/bands |
-| `range_rotation.json` | full fitted profile restricted to rotation families; data-selected gate/cooldown, fitted weights/curve/floors/bands |
+| `scoring.json` | shared offline base defaults (detector, base weights/caps, unfitted curve); not a runtime selector |
+| `XAUUSD_op/gold-v1.json` | the single pinned static gold profile: all ten families, fitted weights/caps/curve, score floors, context gate, cooldown 45s, derived probability bands, `condition_risk`, derivation metadata |
 
-The router routes by 1h structure (`breaking_*` -> `trend_continuation`, ready/no-break -> `range_rotation`, otherwise default `balanced`) with hysteresis; it was kept and auto-route is on. Manual tick sizes come from lanes; calibration files no longer carry per-asset tick maps.
+Manual profiles are **full static trading configurations**, not overlays: each pinned profile owns `weights`, `evidence_caps` (including the three 180s walk terms), the fitted score→probability `calibration` curve, `allowed_families`, data-derived `probability_bands` and `band_derivation`, score/probability floors, context gate, cooldown, and a static `condition_risk` envelope. There is **no registry, router, auto-route, hysteresis, or mid-run profile switching**; the pinned profile is loaded once and never swapped. Condition risk may change *runtime risk state* (`allow` / `cautious` / `wait`, drawdown/streak breach, shadow recovery) but never the profile, calibration, or wiring.
 
-Profiles are **full trading configurations**, not just overlays: each owns `weights`, `evidence_caps` (including the three 180s walk terms), the fitted score→probability `calibration` curve, `allowed_families`, data-derived `probability_bands` and `band_derivation`, score/probability floors, context gate, and cooldown. The current gold profiles were fitted and searched on `XAUUSD_op` discovery rows only (`tools manual fit-profiles --asset XAUUSD_op`), evaluated on holdout, and checked on live validation. Probability band thresholds are derived from discovery Wilson lower bounds at the payout break-even (`0.86` payout → `0.537634`); `edge_low` is fixed stake only, and moderate/high dynamic caps exist only where the discovery lower bound cleared. All three gold profiles remain experimental (no edge on holdout/live; no strict promotion). See `data/analysis/manual/XAUUSD_op/profile_fit.{json,md}` and `offline_backtest.{json,md}`.
+`condition_risk` keys are causal hierarchical conditions: `volatility.state`, then `+auction_state.label`, then `+walk_relation` (aligned/against/ranged). `wait` blocks new entries and records hypothetical 60s shadow outcomes; `cautious` raises score/probability floors, forces fixed-only stake (no ladder/dynamic amplification), and extends cooldown; `allow` trades normally. Realized condition drawdown/losing-streak breaches move a condition to wait; recovery requires a shadow posterior confidence threshold. The gold profile was fitted and searched on `XAUUSD_op` discovery rows only (`tools manual fit-profiles --asset XAUUSD_op`) and evaluated on holdout/live validation. Probability bands are derived from discovery Wilson lower bounds at the payout break-even (`0.86` payout → `0.537634`); `edge_low` is fixed stake only, moderate/high caps exist only where the discovery lower bound cleared. The gold profile remains experimental (no holdout/live edge; no strict promotion). See `data/analysis/manual/XAUUSD_op/profile_fit.{json,md}` and `offline_backtest.{json,md}`.
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools manual fit-profiles --asset XAUUSD_op

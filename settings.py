@@ -62,8 +62,6 @@ class SignalSettings:
     reentry_chain: Optional[str] = None
     signal_cooldown_seconds: Optional[float] = None
     trained_manifest: Optional[Path] = None
-    manual_profiles_path: Optional[Path] = None
-    manual_scoring_path: Optional[Path] = None
     signal_set: str = ""
 
 
@@ -244,37 +242,6 @@ class PlaybookSettings:
 
 
 @dataclass(frozen=True)
-class ManualSettings:
-    """Preloaded manual calibration profiles and deterministic selector."""
-
-    enabled: bool = False
-    profiles_path: Path = Path("config/manual/profiles.json")
-    active_profile: Optional[str] = None
-    auto_route: bool = False
-    hysteresis_seconds: float = 300.0
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.enabled, bool):
-            raise ValueError("manual.enabled must be a boolean")
-        if not isinstance(self.auto_route, bool):
-            raise ValueError("manual.auto_route must be a boolean")
-        path = Path(self.profiles_path)
-        if not str(path).strip():
-            raise ValueError("manual.profiles_path is required")
-        object.__setattr__(self, "profiles_path", path)
-        if self.active_profile is not None:
-            value = str(self.active_profile).strip()
-            object.__setattr__(self, "active_profile", value or None)
-        try:
-            hysteresis = float(self.hysteresis_seconds)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("manual.hysteresis_seconds must be numeric") from exc
-        if hysteresis < 0:
-            raise ValueError("manual.hysteresis_seconds must be non-negative")
-        object.__setattr__(self, "hysteresis_seconds", hysteresis)
-
-
-@dataclass(frozen=True)
 class SignalSetSettings:
     """Named signal configuration resolvable per lane."""
 
@@ -285,12 +252,9 @@ class SignalSetSettings:
     reentry_chain: Optional[str] = None
     signal_cooldown_seconds: Optional[float] = None
     packages: Mapping[str, Path] = field(default_factory=dict)
+    #: Manual profile pinned per asset symbol (mirrors trained ``packages``).
+    profiles: Mapping[str, Path] = field(default_factory=dict)
     calibration_path: Optional[Path] = None
-    profiles_path: Optional[Path] = None
-    scoring_path: Optional[Path] = None
-    active_profile: Optional[str] = None
-    auto_route: Optional[bool] = None
-    hysteresis_seconds: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -398,8 +362,6 @@ class Settings:
     source_path: Path
     #: Static matcher configuration; snapshotted at run start.
     playbook: PlaybookSettings = field(default_factory=PlaybookSettings)
-    #: Preloaded manual calibration profiles; static snapshot for the run.
-    manual: ManualSettings = field(default_factory=ManualSettings)
     #: Resolved account and signal-set metadata.
     account_name: str = ""
     account_kind: str = ""
@@ -498,19 +460,17 @@ class Settings:
                             f"{lane.asset.symbol}: {manifest}"
                         )
             elif signal.mode == "manual":
-                if signal.manual_profiles_path is not None:
-                    profiles = self.resolve(signal.manual_profiles_path)
-                    if not profiles.is_file():
-                        raise SettingsError(
-                            f"manual profiles registry is missing: {profiles}"
-                        )
-                if signal.calibration_path is not None:
-                    calibration = self.resolve(signal.calibration_path)
-                    if not calibration.is_file():
-                        raise SettingsError(
-                            f"signal calibration is missing for "
-                            f"{lane.asset.symbol}: {calibration}"
-                        )
+                if signal.calibration_path is None:
+                    raise SettingsError(
+                        f"manual signal set defines no pinned profile for "
+                        f"{lane.asset.symbol}"
+                    )
+                calibration = self.resolve(signal.calibration_path)
+                if not calibration.is_file():
+                    raise SettingsError(
+                        f"manual profile is missing for "
+                        f"{lane.asset.symbol}: {calibration}"
+                    )
             elif signal.calibration_path is not None:
                 calibration = self.resolve(signal.calibration_path)
                 if not calibration.is_file():
@@ -674,12 +634,8 @@ def _parse_signal_set(
         "reentry_chain",
         "signal_cooldown_seconds",
         "packages",
+        "profiles",
         "calibration_path",
-        "profiles_path",
-        "scoring_path",
-        "active_profile",
-        "auto_route",
-        "hysteresis_seconds",
     }
     unknown = set(raw) - allowed
     if unknown:
@@ -741,27 +697,22 @@ def _parse_signal_set(
                 f"trained signal set {name!r} is missing package manifests for: "
                 f"{', '.join(missing)}"
             )
-    profiles_raw = raw.get("profiles_path")
-    profiles_path = (
-        None
-        if profiles_raw is None or not str(profiles_raw).strip()
-        else storage_path_like(str(profiles_raw).strip(), root)
-    )
-    scoring_raw = raw.get("scoring_path")
-    scoring_path = (
-        None
-        if scoring_raw is None or not str(scoring_raw).strip()
-        else storage_path_like(str(scoring_raw).strip(), root)
-    )
-    if (
-        mode == "manual"
-        and engine == "event_driven"
-        and profiles_path is None
-        and calibration_path is None
-    ):
-        raise SettingsError(
-            f"manual signal set {name!r} requires profiles_path or calibration_path"
-        )
+    profiles_raw = raw.get("profiles")
+    profiles: dict[str, Path] = {}
+    if profiles_raw is not None:
+        profiles_map = _mapping(profiles_raw, f"signal_sets.{name}.profiles")
+        for symbol, value in profiles_map.items():
+            text = str(value or "").strip()
+            if not text:
+                raise SettingsError(
+                    f"signal_sets.{name}.profiles.{symbol} must be a profile path"
+                )
+            profiles[str(symbol)] = storage_path_like(text, root)
+    if mode == "manual" and engine == "event_driven" and calibration_path is None:
+        if not profiles:
+            raise SettingsError(
+                f"manual signal set {name!r} requires pinned profiles per asset"
+            )
     if (
         mode == "trained"
         and engine == "event_driven"
@@ -771,15 +722,6 @@ def _parse_signal_set(
         raise SettingsError(
             f"trained signal set {name!r} requires packages"
         )
-    active = raw.get("active_profile")
-    auto_route_raw = raw.get("auto_route")
-    auto_route = None if auto_route_raw is None else bool(auto_route_raw)
-    hysteresis_raw = raw.get("hysteresis_seconds")
-    hysteresis = (
-        None
-        if hysteresis_raw is None
-        else float(hysteresis_raw)
-    )
     return SignalSetSettings(
         name=name,
         engine=engine,
@@ -788,12 +730,8 @@ def _parse_signal_set(
         reentry_chain=reentry_chain,
         signal_cooldown_seconds=cooldown,
         packages=packages,
+        profiles=profiles,
         calibration_path=calibration_path,
-        profiles_path=profiles_path,
-        scoring_path=scoring_path,
-        active_profile=(str(active).strip() if active else None),
-        auto_route=auto_route,
-        hysteresis_seconds=hysteresis,
     )
 
 
@@ -1161,46 +1099,6 @@ def _parse_playbook(raw: Any, root: Path) -> PlaybookSettings:
         raise SettingsError(f"playbook: {exc}") from exc
 
 
-def _read_manual_registry(
-    profiles_path: Path, scoring_path: Optional[Path], root: Path
-) -> tuple[Optional[str], dict[str, Any], Optional[Path]]:
-    """Read the profile registry so the manual signal set resolves its default."""
-
-    try:
-        payload = json.loads(profiles_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise SettingsError(f"cannot read manual profiles {profiles_path}: {exc}") from exc
-    if not isinstance(payload, Mapping):
-        raise SettingsError("manual profiles registry must be a JSON object")
-    profiles = payload.get("profiles")
-    if not isinstance(profiles, Mapping) or not profiles:
-        raise SettingsError("manual profiles registry requires profiles")
-    default_profile = str(
-        (payload.get("router") or {}).get("default")
-        or payload.get("default_profile")
-        or ""
-    ).strip() or next(iter(profiles))
-    resolved_scoring = scoring_path
-    if resolved_scoring is None:
-        scoring_value = str(payload.get("scoring_path") or "").strip()
-        if scoring_value:
-            resolved_scoring = storage_path_like(scoring_value, root)
-    return default_profile, dict(payload), resolved_scoring
-
-
-def _manual_profile_path(
-    payload: Mapping[str, Any], profile_id: str, root: Path
-) -> Optional[Path]:
-    profiles = payload.get("profiles") if isinstance(payload.get("profiles"), Mapping) else {}
-    entry = profiles.get(profile_id)
-    if not isinstance(entry, Mapping):
-        return None
-    value = str(entry.get("calibration_path") or "").strip()
-    if not value:
-        return None
-    return storage_path_like(value, root)
-
-
 def _resolved_signal_settings(
     signal_set: SignalSetSettings,
     lane: AssetSettings,
@@ -1230,24 +1128,8 @@ def _resolved_signal_settings(
             signal_set=signal_set.name,
         )
     if signal_set.engine == "event_driven" and signal_set.mode == "manual":
-        profiles_path = signal_set.profiles_path
-        if profiles_path is None:
-            return SignalSettings(
-                engine=signal_set.engine,
-                calibration_path=signal_set.calibration_path,
-                mode="manual",
-                payout_floor=signal_set.payout_floor,
-                reentry_chain=signal_set.reentry_chain,
-                signal_cooldown_seconds=signal_set.signal_cooldown_seconds,
-                signal_set=signal_set.name,
-            )
-        default_profile, payload, scoring = _read_manual_registry(
-            profiles_path, signal_set.scoring_path, root
-        )
-        chosen = signal_set.active_profile or default_profile
-        calibration_path = _manual_profile_path(payload, chosen, root)
-        if calibration_path is None:
-            calibration_path = _manual_profile_path(payload, default_profile, root)
+        pinned = signal_set.profiles.get(lane.symbol)
+        calibration_path = pinned or signal_set.calibration_path
         return SignalSettings(
             engine=signal_set.engine,
             calibration_path=calibration_path,
@@ -1255,8 +1137,6 @@ def _resolved_signal_settings(
             payout_floor=signal_set.payout_floor,
             reentry_chain=signal_set.reentry_chain,
             signal_cooldown_seconds=signal_set.signal_cooldown_seconds,
-            manual_profiles_path=profiles_path,
-            manual_scoring_path=scoring,
             signal_set=signal_set.name,
         )
     return SignalSettings(
@@ -1267,44 +1147,6 @@ def _resolved_signal_settings(
         reentry_chain=signal_set.reentry_chain,
         signal_cooldown_seconds=signal_set.signal_cooldown_seconds,
         signal_set=signal_set.name,
-    )
-
-
-def _manual_settings_for(
-    signal_set: SignalSetSettings,
-    root: Path,
-) -> ManualSettings:
-    if not (
-        signal_set.engine == "event_driven"
-        and signal_set.mode == "manual"
-        and signal_set.profiles_path is not None
-    ):
-        return ManualSettings(
-            enabled=False, profiles_path=Path("config/manual/profiles.json")
-        )
-    default_profile, payload, _ = _read_manual_registry(
-        signal_set.profiles_path, signal_set.scoring_path, root
-    )
-    auto_route_raw = signal_set.auto_route
-    if auto_route_raw is None:
-        auto_route_raw = bool(payload.get("auto_route", False))
-    hysteresis_raw = signal_set.hysteresis_seconds
-    if hysteresis_raw is None:
-        router = payload.get("router") if isinstance(payload.get("router"), Mapping) else {}
-        hysteresis_raw = router.get("hysteresis_seconds", payload.get("hysteresis_seconds", 300.0))
-    active = signal_set.active_profile
-    if active is None:
-        active = payload.get("active_profile")
-        if active is not None and not str(active).strip():
-            active = None
-    if active is None and not auto_route_raw:
-        active = default_profile
-    return ManualSettings(
-        enabled=True,
-        profiles_path=signal_set.profiles_path,
-        active_profile=(str(active).strip() if active else None),
-        auto_route=bool(auto_route_raw),
-        hysteresis_seconds=float(hysteresis_raw),
     )
 
 
@@ -1530,8 +1372,6 @@ def load_settings(
             demo_journal_path = selected.journal_path
 
     playbook = _parse_playbook(payload.get("playbook"), root)
-    manual = _manual_settings_for(selected_set, root)
-
     storage_raw = _mapping(payload.get("storage"), "storage")
 
     def storage_path(key: str, default: str = "") -> Path:
@@ -1570,13 +1410,6 @@ def load_settings(
             calibration_files.append(signal.trained_manifest)
         if signal.calibration_path is not None:
             calibration_files.append(signal.calibration_path)
-    if resolved_lanes:
-        signal = resolved_lanes[0].signal
-        if signal.manual_profiles_path is not None:
-            calibration_files.append(signal.manual_profiles_path)
-        if signal.manual_scoring_path is not None:
-            calibration_files.append(signal.manual_scoring_path)
-
     effective_kill = selected.kill_switch_path or global_kill_switch
     return Settings(
         schema_version=int(schema_version),
@@ -1629,7 +1462,6 @@ def load_settings(
         repo_root=root,
         source_path=source_path,
         playbook=playbook,
-        manual=manual,
         account_name=selected.name,
         account_kind=selected.kind,
         signal_set_name=selected.signal_set,
@@ -1672,7 +1504,6 @@ __all__ = [
     "DynamicStakeSettings",
     "ExecutionSettings",
     "LaneSettings",
-    "ManualSettings",
     "MartingaleSettings",
     "PlaybookSettings",
     "ReportingSettings",

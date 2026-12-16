@@ -3,7 +3,7 @@
 Status: Current
 
 > How the operator runs manual mode safely: shadow logging, replay practice,
-> signal-only execution, automatic preloaded profiles, shared candidate
+> signal-only execution, pinned static profiles, shared candidate
 > competition, and the append-only decision journal.
 
 ---
@@ -61,7 +61,7 @@ Coexistence contracts:
 - **Manual/trained engine parity:** manual and trained paths share cooldown
   (`signal_cooldown_seconds` keyed by event/trigger), open-trade occupancy,
   context-card gate, and re-entry-chain gates. Manual mode additionally applies
-  the preloaded profile registry, the score floors, and the probability-band
+  the pinned static profile and its condition-risk envelope, the score floors, and the probability-band
   admission gate; trained mode keeps its package scoring.
 - **Candidate family compatibility:** existing v4 trained packages keep their
   legacy six-family universe (no event-2 continuation) unless their metadata
@@ -99,19 +99,19 @@ Coexistence contracts:
 - `--write` appends replay decisions to
   `data/decisions/replay/{run_id}/decisions.jsonl`.
 
-### Auto-manual and static profiles
+### Static per-asset pinned profiles
 
 Manual mode can be automated without mutating files during a run:
 
-- `config/manual/profiles.json` lists preloaded manual profiles
-  (`balanced`, `trend_continuation`, `range_rotation`), points at the shared
-  `config/manual/scoring.json` base defaults, and sets `auto_route: true` with
-  `hysteresis_seconds: 300`. Each profile file is a full fitted trading
-  configuration (weights, caps, fitted calibration curve, allowed family set,
-  score/probability floors, context gate, cooldown, per-profile derived
-  probability bands and derivation metadata).
-- Every profile is loaded (shared scoring merged with the profile file),
-  validated, and hashed at startup. Manual admission and sizing use the active
+- The manual signal set pins exactly one static profile per asset symbol
+  (`signal_sets.manual.profiles.<symbol> -> path`; gold uses
+  `config/manual/XAUUSD_op/gold-v1.json`). It is resolved once at startup,
+  validated, and hashed; there is **no registry, router, auto-route,
+  hysteresis, or mid-run profile switching**.
+- Each pinned profile is a full fitted trading configuration (weights, caps,
+  fitted calibration curve, allowed family set, score/probability floors,
+  context gate, cooldown, per-profile derived probability bands, and a static
+  `condition_risk` envelope). Manual admission and sizing use the active
   profile's `probability_bands`; the global matcher policy remains the fallback
   for non-manual paths.
 - The 180s tick walk contributes three scored evidence terms
@@ -119,19 +119,23 @@ Manual mode can be automated without mutating files during a run:
   hour-control `leader`/`spell` terms (copied into event features as optional
   `control_z_1h`/`spell_minutes`). A profile can still veto against-trend or
   missing walks through its context gate.
+- The static `condition_risk` envelope maps causal market conditions
+  (`volatility.state`, `+auction_state.label`, `+walk_relation`) to
+  `allow` / `cautious` / `wait`. Cautious raises floors, forces fixed stake
+  (no ladder/dynamic amplification), and extends cooldown; wait blocks entries
+  and records hypothetical 60s shadow outcomes. Realized condition
+  drawdown/losing-streak breaches move that condition to wait; recovery uses
+  the static shadow posterior-confidence rule. Only runtime condition-risk
+  state changes; profile/calibration/wiring stay static.
 - Offline profile fitting and split backtests (`tools manual fit-profiles`,
-  `tools manual offline-backtest`) fit only on discovery, derive bands from
-  discovery Wilson bounds, and report holdout / live-validation results with
-  strict promotion (holdout Wilson lower > break-even and live EV >= 0).
-- A manual signal set may fix `active_profile` or let `auto_route` select
-  deterministically from causal structure features with hysteresis (1h
-  break -> `trend_continuation`, ready/no-break -> `range_rotation`, default
-  `balanced`).
-- Selection/profile changes are journaled in `event_funnel` and every decision
-  row records `profile_id`, `calibration_sha256`, `registry_sha256`, and
-  `selection_reason`.
-- No settings or calibration files are edited mid-run; a new profile set
-  requires a new run.
+  `tools manual offline-backtest`) fit only on discovery, derive bands and
+  condition policies from discovery evidence, and report holdout /
+  live-validation results with strict promotion (holdout Wilson lower >
+  break-even and live EV >= 0).
+- Every decision row records the static profile identity/hash plus
+  `condition` (key, action, policy, condition drawdown/streak/shadow state).
+- No settings or calibration files are edited mid-run; a new profile requires
+  a new run.
 
 ---
 

@@ -137,9 +137,8 @@ Persisted per-account/per-asset ladder state lives in `data/trade/martingale-sta
 
 Manual configuration lives in `config/manual/`:
 
-- `profiles.json`: registry, `auto_route: true`, `hysteresis_seconds: 300`, `scoring_path: config/manual/scoring.json`, router rules.
-- `scoring.json`: shared weights, evidence caps, score floors `0.60 / 0.65 / 0.70` for levels 1/2/3, cooldown default 60s.
-- `balanced.json`, `trend_continuation.json`, `range_rotation.json`: gate and cooldown overlays (60s/45s/75s).
+- `scoring.json`: shared offline base defaults.
+- `XAUUSD_op/gold-v1.json`: the single pinned static gold manual profile (all ten families, fitted weights/caps/curve, derived probability bands, score floors, context gate, cooldown, and `condition_risk` allow/cautious/wait envelope). No router/auto-route/hysteresis or mid-run profile switching.
 
 To run manual mode, set an account's `signal_set` to `manual` (in `settings.json` or `settings.test.json`), then validate and run:
 

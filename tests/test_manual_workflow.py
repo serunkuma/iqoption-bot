@@ -15,14 +15,13 @@ from engines.events.reason_codes import (
     reason_codes_from_text,
 )
 from engines.execution.signal_only import SignalOnlyExecution
-from engines.signal.event_driven.manual_profiles import ManualProfileRouter
 from engines.signal.event_driven.trigger import (
     SIGNAL_CONFLICT_MIN_GAP,
     _select_clear_winner,
     TriggerEngine,
 )
 from engines.storage.decisions import DecisionJournal
-from settings import ManualSettings, load_settings
+from settings import load_settings
 from tests.event_helpers import decision_features, decision_levels, make_event
 from tests.paper_helpers import make_signal, write_settings
 from tests.test_event_package import EventPackageTest, FakePackage, snapshot_and_event
@@ -208,60 +207,6 @@ class CompetitionTest(unittest.TestCase):
             t.tearDown()
 
 
-class ManualProfileRouterTest(unittest.TestCase):
-    def test_preloaded_profiles_route_deterministically_and_honor_hysteresis(self) -> None:
-        settings = load_settings("settings.json", repo_root=ROOT)
-        settings = replace(
-            settings,
-            manual=ManualSettings(
-                enabled=True,
-                profiles_path=Path("config/manual/profiles.json"),
-                active_profile=None,
-                auto_route=True,
-                hysteresis_seconds=300.0,
-            ),
-        )
-        router = ManualProfileRouter.from_settings(settings)
-        assert router is not None
-        self.assertEqual(
-            {"balanced", "trend_continuation", "range_rotation"},
-            set(router.profiles),
-        )
-        trend_snapshot = SimpleNamespace(
-            structure=SimpleNamespace(
-                ready=True, break_state="breaking_up", break_direction=1, source="1h"
-            )
-        )
-        range_snapshot = SimpleNamespace(
-            structure=SimpleNamespace(
-                ready=True, break_state="none", break_direction=0, source="1h"
-            )
-        )
-        self.assertEqual("trend_continuation", router.route(trend_snapshot)[0])
-        self.assertEqual("range_rotation", router.route(range_snapshot)[0])
-        selected = router.select(
-            range_snapshot, current_profile=None, now=100.0, last_switch_at=None
-        )
-        self.assertEqual("range_rotation", selected.profile_id)
-        held = router.select(
-            trend_snapshot,
-            current_profile="range_rotation",
-            now=150.0,
-            last_switch_at=100.0,
-        )
-        self.assertFalse(held.changed)
-        self.assertEqual("range_rotation", held.profile_id)
-        self.assertEqual("hysteresis_hold", held.reason)
-        switched = router.select(
-            trend_snapshot,
-            current_profile="range_rotation",
-            now=500.0,
-            last_switch_at=100.0,
-        )
-        self.assertTrue(switched.changed)
-        self.assertEqual("trend_continuation", switched.profile_id)
-
-
 class SignalOnlyTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -297,16 +242,24 @@ class SignalOnlyTest(unittest.IsolatedAsyncioTestCase):
             execution={"stake": 1.0, "signal_only": True},
             manual={
                 "enabled": True,
-                "profiles_path": str(ROOT / "config" / "manual" / "profiles.json"),
-                "active_profile": "balanced",
-                "auto_route": False,
+                "profiles": {
+                    "BTCUSD_otc": str(
+                        ROOT / "config" / "manual" / "XAUUSD_op" / "gold-v1.json"
+                    )
+                },
             },
         )
         self.assertTrue(settings.execution.signal_only)
-        self.assertTrue(settings.manual.enabled)
+        self.assertEqual("manual", settings.signal_set_name)
+        self.assertEqual("manual", settings.signal.mode)
+        self.assertIsNotNone(settings.signal.calibration_path)
         payload = settings.to_dict()
         self.assertTrue(payload["execution"]["signal_only"])
-        self.assertIn("profiles_path", payload["manual"])
+        self.assertTrue(
+            str(payload["signal_sets"]["manual"]["profiles"]["BTCUSD_otc"])
+            .replace("\\", "/")
+            .endswith("config/manual/XAUUSD_op/gold-v1.json")
+        )
 
 
 class ManualToolFunctionsTest(unittest.TestCase):

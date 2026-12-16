@@ -136,29 +136,31 @@ class AccountResolutionTest(unittest.TestCase):
     def test_manual_signal_set_is_selectable_per_account(self) -> None:
         raw = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
         raw["accounts"]["demo"]["signal_set"] = "manual"
+        raw["accounts"]["demo"]["max_open_trades"] = 1
+        raw["lanes"] = [lane for lane in raw["lanes"] if lane["symbol"] == "XAUUSD_op"]
         raw["accounts"].pop("live1")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
             path.write_text(json.dumps(raw), encoding="utf-8")
             settings = load_settings(path, account="demo", repo_root=ROOT)
         self.assertEqual("manual", settings.signal_set_name)
-        self.assertTrue(settings.manual.enabled)
-        self.assertTrue(settings.manual.auto_route)
-        self.assertEqual(300.0, settings.manual.hysteresis_seconds)
+        self.assertEqual("manual", settings.signal.mode)
         self.assertEqual(
-            {"balanced", "trend_continuation", "range_rotation"},
-            {
-                path.stem
-                for path in (ROOT / "config" / "manual").glob("*.json")
-                if path.stem not in ("profiles", "scoring")
-            },
+            "config/manual/XAUUSD_op/gold-v1.json",
+            raw["signal_sets"]["manual"]["profiles"]["XAUUSD_op"],
+        )
+        self.assertEqual(
+            (ROOT / "config" / "manual" / "XAUUSD_op" / "gold-v1.json").resolve(),
+            settings.signal.calibration_path.resolve(),
         )
         settings.validate_for_mode()
-        lane = build_lane(settings.with_lane("US2000_N"))
+        lane = build_lane(settings.with_lane("XAUUSD_op"))
         self.assertEqual("manual", lane.calibration.mode)
+        self.assertEqual("gold-v1", lane.calibration.profile_id)
         self.assertIn("continuation", lane.calibration.weights[2])
-        self.assertAlmostEqual(0.01, lane.calibration.min_tick_size("US2000_N"))
-        self.assertAlmostEqual(1.0, lane.calibration.pip_size("US2000_N"))
+        self.assertTrue(lane.calibration.condition_risk.get("conditions"))
+        self.assertAlmostEqual(0.005, lane.calibration.min_tick_size("XAUUSD_op"))
+        self.assertAlmostEqual(0.1, lane.calibration.pip_size("XAUUSD_op"))
 
 
 class ProbabilityBandPolicyTest(unittest.TestCase):

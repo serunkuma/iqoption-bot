@@ -340,7 +340,9 @@
     "manual": {
       "engine": "event_driven",
       "mode": "manual",
-      "profiles_path": "config/manual/profiles.json"
+      "profiles": {
+        "XAUUSD_op": "config/manual/XAUUSD_op/gold-v1.json"
+      }
     }
   },
   "accounts": {

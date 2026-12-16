@@ -150,32 +150,17 @@ class CandidateFamilyCoexistenceTest(unittest.TestCase):
                 {(row["event_id"], row["reading"]) for row in rows2},
             )
 
-    def test_manual_profiles_calibrate_event2_continuation(self) -> None:
-        from engines.signal.event_driven.manual_profiles import ManualProfileRouter
-        from settings import ManualSettings
+    def test_manual_profile_calibrates_event2_continuation(self) -> None:
+        from tools.manual.offline import load_saved_profiles
 
         scoring = EventDrivenCalibration.load("config/manual/scoring.json")
         self.assertIn("continuation", scoring.weights[2])
-        router = ManualProfileRouter.from_settings(
-            SimpleNamespace(
-                manual=ManualSettings(
-                    enabled=True,
-                    profiles_path=Path("config/manual/profiles.json"),
-                    active_profile=None,
-                    auto_route=True,
-                    hysteresis_seconds=300.0,
-                ),
-                repo_root=ROOT,
-            )
-        )
-        self.assertIsNotNone(router)
-        assert router is not None
-        self.assertEqual(
-            {"balanced", "trend_continuation", "range_rotation"},
-            set(router.profiles),
-        )
-        for profile in router.profiles.values():
-            self.assertIn("continuation", profile.calibration.weights[2])
+        profiles = load_saved_profiles()
+        self.assertEqual({"XAUUSD_op"}, set(profiles))
+        profile = profiles["XAUUSD_op"]
+        self.assertEqual("gold-v1", profile.profile_id)
+        self.assertIn("continuation", profile.weights[2])
+        self.assertTrue(profile.condition_risk.get("conditions"))
 
 
 class ManualModeGateTest(unittest.TestCase):

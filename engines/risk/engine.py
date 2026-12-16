@@ -96,6 +96,15 @@ class RiskEngine:
             settings, asset=self.asset, store=store
         )
         self.policy_hash = self._snapshot_hash(settings)
+        self._last_condition_action: Optional[str] = None
+
+    @staticmethod
+    def _condition_from_signal(signal: Any) -> Dict[str, Any]:
+        context = getattr(signal, "context_snapshot", None)
+        if not isinstance(context, Mapping):
+            context = signal if isinstance(signal, Mapping) else {}
+        condition = context.get("condition") if isinstance(context, Mapping) else None
+        return dict(condition) if isinstance(condition, Mapping) else {}
 
     @staticmethod
     def _snapshot_hash(settings: Any) -> str:
@@ -174,6 +183,11 @@ class RiskEngine:
         return self.current_amount()
 
     def on_settlement(self, outcome: Any) -> str:
+        if self._last_condition_action == "cautious":
+            # Cautious conditions are fixed-only: never advance a ladder.
+            self._last_condition_action = None
+            return "condition_cautious_hold"
+        self._last_condition_action = None
         return str(self._stake_policy.on_settlement(outcome))
 
     def reset(self) -> None:
@@ -198,6 +212,41 @@ class RiskEngine:
         payout: Optional[float] = None,
         broker_max_stake: Optional[float] = None,
     ) -> RiskDecision:
+        condition = self._condition_from_signal(signal)
+        condition_action = str(condition.get("action") or "allow").strip().lower()
+        if condition_action == "wait":
+            self._last_condition_action = "wait"
+            return RiskDecision(
+                allowed=False,
+                reason="condition_wait",
+                stake_mode=self.stake_mode,
+                base_stake=self.base_stake,
+                stake=0.0,
+                multiplier=0.0,
+                level=1,
+                policy_hash=self.policy_hash,
+                cap_applied="condition_wait",
+                details={"condition": condition, "policy": self.snapshot()},
+            )
+        if condition_action == "cautious":
+            self._last_condition_action = "cautious"
+            return RiskDecision(
+                allowed=True,
+                reason="condition_cautious_fixed",
+                stake_mode="fixed",
+                base_stake=self.base_stake,
+                stake=self.base_stake,
+                multiplier=1.0,
+                level=1,
+                policy_hash=self.policy_hash,
+                cap_applied="condition_cautious_fixed",
+                details={
+                    "condition": condition,
+                    "policy": self.snapshot(),
+                    "note": "cautious condition forces base stake and disables ladder/dynamic amplification",
+                },
+            )
+        self._last_condition_action = "allow"
         if self._dynamic_enabled:
             return self._evaluate_dynamic(
                 signal,

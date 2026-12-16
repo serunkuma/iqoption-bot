@@ -74,19 +74,19 @@ def write_settings(
     signal_sets: dict[str, Any] = {}
     accounts_signal_set = "test"
     if manual_enabled:
-        manual_set: dict[str, Any] = {
+        profiles = dict(manual.get("profiles") or {})
+        if not profiles:
+            profile_path = str(
+                manual.get("profile_path")
+                or manual.get("calibration_path")
+                or "config/manual/XAUUSD_op/gold-v1.json"
+            )
+            profiles = {symbol: profile_path}
+        signal_sets["manual"] = {
             "engine": "event_driven",
             "mode": "manual",
-            "profiles_path": str(
-                manual.get("profiles_path", "config/manual/profiles.json")
-            ),
+            "profiles": profiles,
         }
-        for key in ("active_profile", "auto_route", "hysteresis_seconds"):
-            if manual.get(key) is not None:
-                manual_set[key] = manual[key]
-        if manual.get("scoring_path") is not None:
-            manual_set["scoring_path"] = manual["scoring_path"]
-        signal_sets["manual"] = manual_set
         accounts_signal_set = "manual"
     else:
         if signal_engine == "event_driven":

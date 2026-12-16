@@ -51,6 +51,10 @@ DECISION_REASON_CODES = (
     "matcher_error",
     "below_breakeven",
     "probability_unknown",
+    "condition_wait",
+    "condition_cautious",
+    "condition_risk_drawdown",
+    "condition_risk_losing_streak",
     "unscored",
 )
 
@@ -78,6 +82,12 @@ REASON_CODE_CATEGORIES = {
         "watch_status",
     ),
     "probability_band": ("below_breakeven", "probability_unknown"),
+    "condition_risk": (
+        "condition_wait",
+        "condition_cautious",
+        "condition_risk_drawdown",
+        "condition_risk_losing_streak",
+    ),
     "competition": ("signal_conflict", "no_clear_signal", "not_selected"),
     "execution": (
         "open_trade",
@@ -135,6 +145,14 @@ def reason_codes_from_text(reason: str, decision: str = "", vetoes: Sequence[str
         codes.append("below_breakeven")
     if "probability_unknown" in text:
         codes.append("probability_unknown")
+    if "condition_policy_wait" in text or "condition_wait" in text:
+        codes.append("condition_wait")
+    if "condition_cautious" in text:
+        codes.append("condition_cautious")
+    if "condition_risk_drawdown" in text:
+        codes.append("condition_risk_drawdown")
+    if "condition_risk_losing_streak" in text:
+        codes.append("condition_risk_losing_streak")
     if (
         "below_threshold" in text
         or "below_score" in text

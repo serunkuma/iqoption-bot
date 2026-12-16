@@ -126,12 +126,15 @@ class ManualToolTest(unittest.TestCase):
                 "test": {
                     "engine": "event_driven",
                     "mode": "manual",
-                    "calibration_path": str(
-                        Path(__file__).resolve().parents[1]
-                        / "config"
-                        / "manual"
-                        / "balanced.json"
-                    ),
+                    "profiles": {
+                        "EURUSD_otc": str(
+                            Path(__file__).resolve().parents[1]
+                            / "config"
+                            / "manual"
+                            / "XAUUSD_op"
+                            / "gold-v1.json"
+                        )
+                    },
                 }
             },
             "accounts": {

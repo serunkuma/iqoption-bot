@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from dataclasses import replace
@@ -38,7 +39,16 @@ from .playbook_matcher import (
     probability_admission,
     probability_bands_for_settings,
 )
-from .manual_profiles import ManualProfileRouter
+from engines.risk.condition import (
+    condition_entry,
+    condition_policy_view,
+    condition_wait_status,
+    new_condition_state,
+    record_realized_outcome,
+    record_shadow_outcome,
+    resolve_condition,
+    roll_condition_day,
+)
 from .reentry import CHAIN_NONE, ReentryPolicy
 from .trade_classification import (
     CANDIDATE_POLICY_FULL,
@@ -213,41 +223,53 @@ class TriggerEngine:
         self._global_probability_bands = probability_bands_for_settings(settings)
         self._probability_bands = self._bands_for(calibration)
         self.last_playbook_decision: Optional[dict[str, Any]] = None
-        self._manual_router: Optional[ManualProfileRouter] = None
-        self._manual_profile_meta: Optional[dict[str, Any]] = None
-        self._manual_profile_selected_at: Optional[float] = None
-        if (
-            settings is not None
-            and calibration.mode == "manual"
-            and getattr(getattr(settings, "manual", None), "enabled", False)
-        ):
-            router = ManualProfileRouter.from_settings(settings)
-            if router is not None:
-                active = getattr(settings.manual, "active_profile", None)
-                auto_route = bool(getattr(settings.manual, "auto_route", False))
-                if active is not None and active not in router.profiles:
-                    raise ValueError(
-                        f"manual.active_profile {active!r} is not in the profile registry"
-                    )
-                self._manual_router = router
-                if not auto_route:
-                    chosen = active or router.default_profile
-                    self._activate_manual_profile(
-                        chosen,
-                        reason="startup",
-                    )
+        # Static pinned profile metadata; never replaced during a run.
+        self._manual_profile_meta: Optional[dict[str, Any]] = (
+            self._static_profile_meta(calibration)
+            if calibration.mode == "manual"
+            else None
+        )
+        # Static condition-risk state for this run (runtime counters only).
+        self._condition_state = new_condition_state()
+        self._condition_shadow_pending: list[dict[str, Any]] = []
+
+    def _static_profile_meta(self, calibration: Any) -> Dict[str, Any]:
+        fit_meta = getattr(calibration, "fit_metadata", None) or {}
+        profile_id = (
+            getattr(calibration, "profile_id", None)
+            or fit_meta.get("profile_id")
+            or fit_meta.get("profile_spec")
+            or "manual-static"
+        )
+        meta: Dict[str, Any] = {
+            "profile_id": str(profile_id),
+            "static": True,
+            "selection_reason": "startup_pinned",
+        }
+        if isinstance(fit_meta, Mapping):
+            for key in ("asset", "source_split", "provenance", "payout", "breakeven"):
+                if fit_meta.get(key) is not None:
+                    meta[key] = fit_meta.get(key)
+        sources = getattr(calibration, "sources", ()) or ()
+        if sources:
+            path = Path(str(sources[-1]))
+            meta["calibration_path"] = str(path)
+            try:
+                meta["calibration_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                pass
+        return meta
 
     def update_from_context(self, tick: TickData, state: RuntimeState) -> None:
-        """Resolve a pending shadow-confirmation trade, if one is open."""
-
+        """Resolve hypothetical condition shadows, then the reentry shadow."""
+        tick_time = float(getattr(tick, "timestamp_ms", 0) or 0) / 1000.0
+        price = float(getattr(tick, "current_price", 0.0) or 0.0)
+        if tick_time > 0.0 and price > 0.0 and self._condition_shadow_pending:
+            self._resolve_condition_shadows(tick_time, price, state)
         position = self._shadow_position
         if position is None:
             return
-        tick_time = float(getattr(tick, "timestamp_ms", 0) or 0) / 1000.0
         if tick_time <= 0.0 or tick_time < float(position["expiry"]):
-            return
-        price = float(getattr(tick, "current_price", 0.0) or 0.0)
-        if price <= 0.0:
             return
         side = int(position["side"])
         entry = float(position["entry_price"])
@@ -258,6 +280,50 @@ class TriggerEngine:
         if confirmed:
             self._bump(state, "shadow:confirmed")
         return None
+
+    def _schedule_condition_shadow(self, *, evaluation: Any, key: str) -> None:
+        event = evaluation.event
+        timestamp = float(getattr(event, "timestamp", 0.0) or 0.0)
+        self._condition_shadow_pending.append(
+            {
+                "expiry": timestamp + EVENT_EXPIRY_SECONDS,
+                "entry_price": float(getattr(event, "price", 0.0) or 0.0),
+                "side": int(evaluation.direction),
+                "key": str(key),
+                "event_id": int(getattr(event, "event_id", 0) or 0),
+            }
+        )
+        if len(self._condition_shadow_pending) > 500:
+            self._condition_shadow_pending = self._condition_shadow_pending[-500:]
+
+    def _resolve_condition_shadows(
+        self, tick_time: float, price: float, state: RuntimeState
+    ) -> None:
+        remaining: list[dict[str, Any]] = []
+        for pending in self._condition_shadow_pending:
+            if float(pending.get("expiry", 0.0)) > tick_time:
+                remaining.append(pending)
+                continue
+            entry_price = float(pending.get("entry_price", 0.0) or 0.0)
+            side = int(pending.get("side", 0) or 0)
+            if entry_price <= 0.0 or side not in (-1, 1):
+                continue
+            if abs(price - entry_price) <= 1e-12:
+                outcome = "draw"
+            else:
+                win = (side > 0 and price > entry_price) or (
+                    side < 0 and price < entry_price
+                )
+                outcome = "win" if win else "loss"
+            condition = condition_entry(
+                self._condition_state, str(pending.get("key") or "default")
+            )
+            record_shadow_outcome(condition, outcome)
+            if outcome == "win":
+                self._bump(state, "condition_shadow:win")
+            elif outcome == "loss":
+                self._bump(state, "condition_shadow:loss")
+        self._condition_shadow_pending = remaining
 
     def reset_runtime_state(self) -> None:
         """Forget pre-gap market state after a feed stall/reload."""
@@ -271,8 +337,37 @@ class TriggerEngine:
             self._reentry_policy.reset_shadow_progress()
 
     def on_trade_settled(self, trade: Any) -> None:
-        """Update the re-entry chain from one settled real trade."""
-
+        """Update static condition-risk state, then the re-entry chain."""
+        context = getattr(trade, "signal_context", None) or {}
+        condition = context.get("condition") if isinstance(context, Mapping) else None
+        if isinstance(condition, Mapping):
+            key = str(condition.get("key") or "")
+            outcome = str(getattr(trade, "outcome", None) or "").lower()
+            if key and outcome in ("win", "loss", "draw"):
+                policy = (
+                    condition.get("policy")
+                    if isinstance(condition.get("policy"), Mapping)
+                    else {}
+                )
+                profit_raw = getattr(trade, "profit", None)
+                if profit_raw is None:
+                    stake = float(getattr(trade, "stake", 0.0) or 0.0)
+                    profit = stake if outcome == "win" else -stake if outcome == "loss" else 0.0
+                else:
+                    profit = float(profit_raw)
+                timestamp = float(
+                    getattr(trade, "settlement_time", 0.0)
+                    or getattr(trade, "entry_time", 0.0)
+                    or 0.0
+                )
+                entry = condition_entry(self._condition_state, key)
+                record_realized_outcome(
+                    entry,
+                    outcome,
+                    profit,
+                    timestamp=timestamp,
+                    policy=policy,
+                )
         if not self._reentry_policy.enabled:
             return
         outcome = str(getattr(trade, "outcome", None) or "").lower()
@@ -525,8 +620,11 @@ class TriggerEngine:
                 "reason": "Manual mode requires calibrated weights",
             }
             return None
-        self._select_manual_profile(snapshot, state)
 
+        roll_condition_day(
+            self._condition_state,
+            float(getattr(snapshot, "event_timestamp", 0.0) or 0.0),
+        )
         level = _martingale_level(state)
         # Compute the causal 180s tick walk once for the snapshot and let the
         # decision engine evaluate direction-specific walk evidence.
@@ -592,6 +690,55 @@ class TriggerEngine:
                     gate_failures = ["context_veto:context_card_unavailable"]
                 else:
                     gate_failures = list(gate.evaluate(card))
+            # Static condition-aware risk envelope evaluated on the causal card.
+            condition_risk = getattr(self.calibration, "condition_risk", None) or {}
+            resolved_condition = (
+                resolve_condition(card or {}, condition_risk)
+                if condition_risk
+                else {
+                    "key": "default",
+                    "facts": {},
+                    "action": "allow",
+                    "policy": {},
+                    "matched": False,
+                }
+            )
+            condition_policy = (
+                resolved_condition.get("policy")
+                if isinstance(resolved_condition.get("policy"), Mapping)
+                else {}
+            )
+            condition_key = str(resolved_condition.get("key") or "default")
+            condition_action = str(resolved_condition.get("action") or "allow")
+            condition_entry_state = condition_entry(self._condition_state, condition_key)
+            condition_waiting, condition_wait_reason, _ = condition_wait_status(
+                condition_entry_state, resolved_condition, condition_risk
+            )
+            condition_record = condition_policy_view(
+                resolved_condition, condition_entry_state, condition_action
+            )
+            if isinstance(card, dict):
+                card["condition_risk"] = condition_record
+            condition_failures: list[str] = []
+            if condition_waiting:
+                condition_failures.append(
+                    str(condition_wait_reason or "condition_wait")
+                )
+                if int(evaluation.direction) in (-1, 1):
+                    self._schedule_condition_shadow(
+                        evaluation=evaluation,
+                        key=condition_key,
+                    )
+            elif condition_action == "cautious":
+                min_score_condition = condition_policy.get("min_score")
+                if (
+                    min_score_condition is not None
+                    and (
+                        evaluation.score is None
+                        or float(evaluation.score) < float(min_score_condition)
+                    )
+                ):
+                    condition_failures.append("condition_cautious")
             matcher_failures: list[str] = []
             playbook_decision = None
             if card is not None and self.playbook_matcher is not None:
@@ -632,6 +779,20 @@ class TriggerEngine:
                     raw_probability = playbook_decision.get("probability_estimate")
                     if raw_probability is not None:
                         manual_probability = float(raw_probability)
+                if (
+                    not condition_waiting
+                    and condition_action == "cautious"
+                    and "condition_cautious" not in condition_failures
+                ):
+                    min_probability_condition = condition_policy.get(
+                        "min_probability"
+                    )
+                    if min_probability_condition is not None and (
+                        manual_probability is None
+                        or float(manual_probability)
+                        < float(min_probability_condition)
+                    ):
+                        condition_failures.append("condition_cautious")
                 band_id, admission = probability_admission(
                     manual_probability, self._probability_bands
                 )
@@ -644,7 +805,12 @@ class TriggerEngine:
                         if band_id != "unknown"
                         else "probability_unknown"
                     )
-            failures = gate_failures + matcher_failures + band_failures
+            failures = (
+                gate_failures
+                + condition_failures
+                + matcher_failures
+                + band_failures
+            )
             # Execution/availability gates shared with the trained path:
             # cooldown, open-trade occupancy, and re-entry chain/probation.
             if not failures and evaluation.decision is not None:
@@ -653,6 +819,11 @@ class TriggerEngine:
                 cooldown_seconds = float(
                     getattr(self.calibration, "signal_cooldown_seconds", 60.0)
                 )
+                if condition_action == "cautious" and not condition_waiting:
+                    cooldown_seconds *= max(
+                        0.0,
+                        float(condition_policy.get("cooldown_multiplier", 1.0) or 1.0),
+                    )
                 recent_key = (int(event.event_id), str(event.trigger_level))
                 last = self._recent.get(recent_key)
                 cooling = (
@@ -703,6 +874,15 @@ class TriggerEngine:
                 )
                 if gate_failures:
                     self._bump(state, "abstain:context_card")
+                elif any(
+                    item == "condition_policy_wait"
+                    or item.startswith("condition_risk_")
+                    or item == "condition_wait"
+                    for item in condition_failures
+                ):
+                    self._bump(state, "abstain:condition_wait")
+                elif "condition_cautious" in condition_failures:
+                    self._bump(state, "abstain:condition_cautious")
                 elif matcher_failures:
                     self._bump(state, "abstain:playbook")
                 elif "below_breakeven" in failures:
@@ -821,6 +1001,9 @@ class TriggerEngine:
             elif any("context_veto" in reason for reason in reasons):
                 rejection_gate = "context_card"
                 rejection_reason = "Candidates rejected by the context card gate"
+            elif any("condition" in reason for reason in reasons):
+                rejection_gate = "condition_risk"
+                rejection_reason = "Candidates paused or tightened by the condition risk envelope"
             elif any("below_breakeven" in reason for reason in reasons):
                 rejection_gate = "probability_band"
                 rejection_reason = "Candidates below the breakeven probability band"
@@ -903,6 +1086,10 @@ class TriggerEngine:
                 "playbook_decision"
             ) is not None:
                 details["playbook_decision"] = selected_card["playbook_decision"]
+            if isinstance(selected_card, dict) and selected_card.get(
+                "condition_risk"
+            ) is not None:
+                details["condition"] = selected_card["condition_risk"]
         return self._build_signal(
             event=decision.event,
             reading=decision.reading,
@@ -925,56 +1112,6 @@ class TriggerEngine:
             expiry_seconds=calibration.expiry_seconds,
             allowed_families=getattr(calibration, "allowed_families", ()),
         )
-
-    def _activate_manual_profile(self, profile_id: str, *, reason: str) -> None:
-        if self._manual_router is None:
-            return
-        profile = self._manual_router.profiles.get(profile_id)
-        if profile is None:
-            raise ValueError(f"unknown manual profile: {profile_id!r}")
-        self.calibration = profile.calibration
-        self.decision_engine = self._build_decision_engine(profile.calibration)
-        self._probability_bands = self._bands_for(profile.calibration)
-        # Keep calibration-derived state aligned when a profile changes.
-        self.detector = EventDetector(profile.calibration.detector)
-        new_chain = getattr(profile.calibration, "reentry_chain", CHAIN_NONE)
-        if self._reentry_policy.chain != new_chain:
-            self._reentry_policy = ReentryPolicy(new_chain)
-        self._manual_profile_meta = {
-            "profile_id": profile.profile_id,
-            "description": profile.description,
-            "calibration_path": str(profile.calibration_path),
-            "calibration_sha256": profile.calibration_sha256,
-            "registry_sha256": self._manual_router.registry_sha256,
-            "selection_reason": reason,
-        }
-
-    def _select_manual_profile(self, snapshot: "MarketSnapshot", state: RuntimeState) -> None:
-        if self._manual_router is None:
-            return
-        auto_route = bool(
-            getattr(getattr(self.settings, "manual", None), "auto_route", False)
-        )
-        current = (
-            self._manual_profile_meta or {}
-        ).get("profile_id")
-        if not auto_route and current is not None:
-            return
-        now = float(getattr(snapshot, "event_timestamp", 0.0) or 0.0)
-        selection = self._manual_router.select(
-            snapshot,
-            current_profile=current,
-            now=now,
-            last_switch_at=self._manual_profile_selected_at,
-        )
-        if current is None or selection.changed or selection.profile_id != current:
-            self._activate_manual_profile(selection.profile_id, reason=selection.reason)
-            self._manual_profile_selected_at = now
-            self._bump(state, f"profile:{selection.profile_id}")
-            self._bump(state, "profile_change" if selection.changed else "profile_initial")
-        elif selection.reason == "hysteresis_hold":
-            if self._manual_profile_meta is not None:
-                self._manual_profile_meta["selection_reason"] = "hysteresis_hold"
 
     def _context_policy(self) -> ContextCardPolicy:
         policy = getattr(self.calibration, "context_card_policy", None)
@@ -1157,6 +1294,11 @@ class TriggerEngine:
                     candidate_rank=rank_by_key.get(str(key)),
                     clear_winner=bool(competition.get("clear")) if admitted else None,
                     signal_conflict=bool(gate == "signal_conflict") if admitted else None,
+                    condition=(
+                        card.get("condition_risk")
+                        if isinstance(card, Mapping)
+                        else None
+                    ),
                     context_card=card or None,
                 )
             except Exception:

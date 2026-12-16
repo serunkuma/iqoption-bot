@@ -162,6 +162,7 @@ class DecisionJournal:
         candidate_rank: Optional[int] = None,
         clear_winner: Optional[bool] = None,
         signal_conflict: Optional[bool] = None,
+        condition: Optional[Mapping[str, Any]] = None,
         context_card: Optional[Mapping[str, Any]] = None,
         schedule_label: bool = True,
     ) -> Optional[str]:
@@ -221,6 +222,7 @@ class DecisionJournal:
             "candidate_rank": candidate_rank,
             "clear_winner": clear_winner,
             "signal_conflict": signal_conflict,
+            "condition": dict(condition or {}),
             "outcome": None,
             "label": None,
             "pnl": None,

@@ -25,9 +25,10 @@ state below.
     max 5 open trades, one per asset.
 - `settings.test.json` is a local gitignored full-copy sandbox selected by
   runner commands with `--test`; tools always read `settings.json`.
-- `config/manual/` contains `profiles.json` (`auto_route: true`, 300s
-  hysteresis, shared `scoring.json`), `scoring.json`, and the three gate/cooldown
-  overlays `balanced.json`, `trend_continuation.json`, `range_rotation.json`.
+- `config/manual/` contains `scoring.json` (shared offline base defaults) and
+  `XAUUSD_op/gold-v1.json`, the pinned static gold manual profile with
+  `condition_risk`. There is no registry, router, auto-route, hysteresis, or
+  mid-run profile switching.
 - `config/playbooks/v1/` is the frozen playbook/scorecard bundle;
   `config/playbooks/matcher-policy.json` holds the four probability bands,
   derived matcher features, vetoes, and sizing weights.

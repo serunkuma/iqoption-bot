@@ -9,8 +9,8 @@ Two engines exist, and exactly one is active per run:
 
 Signal configurations come from the account's named signal set in
 ``settings.json``. Trained sets inline their package manifests; manual sets
-point at the manual profile registry and its shared scoring file. Asset tick
-sizes live on the lanes and override the calibration fallback maps.
+pin one full static profile per asset symbol. Asset tick sizes live on the
+lanes and override the calibration fallback maps.
 """
 
 from __future__ import annotations
@@ -23,8 +23,6 @@ from engines.signal.cycle_driven.calibration import CycleDrivenCalibration
 from engines.signal.event_driven.calibration import (
     DEFAULT_CALIBRATION_PATH,
     EventDrivenCalibration,
-    _merge,
-    _read_mapping,
 )
 
 from settings import Settings, SettingsError, SignalSettings
@@ -51,18 +49,7 @@ def _resolve_event(settings: Settings) -> EventDrivenCalibration:
         calibration = _inline_trained_calibration(signal, manifest)
     elif signal.mode == "manual" and path is not None:
         try:
-            scoring = (
-                settings.resolve(signal.manual_scoring_path)
-                if signal.manual_scoring_path is not None
-                else None
-            )
-            if scoring is not None and scoring.is_file():
-                merged = _merge(_read_mapping(scoring), _read_mapping(path))
-                calibration = EventDrivenCalibration.from_mapping(
-                    merged, sources=(str(scoring), str(path))
-                )
-            else:
-                calibration = EventDrivenCalibration.load(str(path))
+            calibration = EventDrivenCalibration.load(str(path))
         except (OSError, ValueError) as exc:
             raise SettingsError(
                 f"invalid event calibration for {settings.asset.symbol}: {exc}"

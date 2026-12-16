@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 
+from engines.risk.condition import validate_condition_risk
+
 from .context_card import ContextCardPolicy, ManualContextGate
 from .decision import (
     CalibrationCurve,
@@ -63,6 +65,10 @@ class EventDrivenCalibration:
     probability_bands: Tuple[Mapping[str, Any], ...] = ()
     band_derivation: Mapping[str, Any] = field(default_factory=dict)
     fit_metadata: Mapping[str, Any] = field(default_factory=dict)
+    #: Static identity for a pinned manual profile (never switched mid-run).
+    profile_id: Optional[str] = None
+    #: Static condition-aware risk envelope (allow/cautious/wait per condition).
+    condition_risk: Mapping[str, Any] = field(default_factory=dict)
     sources: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
@@ -157,6 +163,14 @@ class EventDrivenCalibration:
             raise ValueError("event calibration band_derivation must be a mapping")
         if not isinstance(self.fit_metadata, Mapping):
             raise ValueError("event calibration fit_metadata must be a mapping")
+        object.__setattr__(
+            self,
+            "condition_risk",
+            validate_condition_risk(dict(self.condition_risk or {})),
+        )
+        if self.profile_id is not None:
+            profile_id = str(self.profile_id).strip()
+            object.__setattr__(self, "profile_id", profile_id or None)
         if self.mode == "trained" and not self.trained_manifest:
             raise ValueError("trained event calibration requires trained_manifest")
         if self.live_override and self.mode != "trained":
@@ -253,6 +267,8 @@ class EventDrivenCalibration:
             "probability_bands": [dict(band) for band in self.probability_bands],
             "band_derivation": dict(self.band_derivation),
             "fit_metadata": dict(self.fit_metadata),
+            "profile_id": self.profile_id,
+            "condition_risk": dict(self.condition_risk),
         }
 
     def with_overrides(self, overrides: Mapping[str, Any]) -> "EventDrivenCalibration":
@@ -329,6 +345,8 @@ class EventDrivenCalibration:
             "probability_bands",
             "band_derivation",
             "fit_metadata",
+            "profile_id",
+            "condition_risk",
         }
         unknown = set(config) - known
         if unknown:
@@ -437,6 +455,12 @@ class EventDrivenCalibration:
             ),
             band_derivation=dict(config.get("band_derivation") or {}),
             fit_metadata=dict(config.get("fit_metadata") or {}),
+            profile_id=(
+                str(config["profile_id"])
+                if config.get("profile_id") is not None
+                else None
+            ),
+            condition_risk=dict(config.get("condition_risk") or {}),
             sources=sources,
         )
 

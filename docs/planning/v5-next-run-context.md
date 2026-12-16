@@ -19,10 +19,11 @@ Status: Planning
   `trained_v4`, fixed $1, max 5 open); `live1` (bridge `8766`, pinned live
   balance, `trained_v4_live`, fixed $1, max 5 open, no martingale).
 - **Lanes:** `US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op`, `DXY`.
-- **Manual set:** `config/manual/profiles.json` (`auto_route: true`, 300s
-  hysteresis, shared `scoring.json`) and profile overlays
-  `balanced.json`, `trend_continuation.json`, `range_rotation.json`.
-  Select with `accounts.<name>.signal_set = "manual"`.
+- **Manual set:** `signal_sets.manual.profiles.<symbol> -> path`; gold pins
+  `config/manual/XAUUSD_op/gold-v1.json`, a static full profile with derived
+  bands and a `condition_risk` allow/cautious/wait envelope. No router,
+  auto-route, hysteresis, or mid-run profile switching. Select with
+  `accounts.<name>.signal_set = "manual"`.
 - **Manual admission:** the four bands in
   `config/playbooks/matcher-policy.json` are a hard gate: `below_breakeven` /
   unknown deny, `edge_low` fixed stake only, `edge_moderate` cap 1.5,
@@ -43,7 +44,7 @@ Status: Planning
 | `--settings settings.live.json` | `settings.json` account name (`live1`, `demo`); sandbox `--test` |
 | `--i-understand-live` | Removed by owner decision; live account command is explicit |
 | `settings.live.json`, `settings.demo.json`, `settings.manual.json` | Deleted; schema 5 `accounts` / `signal_sets` |
-| `config/event_driven.*.json`, `config/manual_profiles.json` | Deleted; `config/manual/{profiles,scoring,*.json}` + inline `signal_sets` |
+| `config/event_driven.*.json`, `config/manual_profiles.json`, `config/manual/profiles.json` | Deleted; pinned `config/manual/<asset>/<profile>.json` + inline `signal_sets` |
 | `manual_probability_bucket` (5-point) | `probability_band` (canonical four bands) |
 | Semi-auto approval queue / tournament mode | Signal-only execution + shared candidate competition/`signal_conflict` |
 

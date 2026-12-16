@@ -38,7 +38,7 @@ engines/
 runner.py                       <account> | check | asset-discover | replay
 settings.json                   lanes, signal_sets, accounts, execution, playbook, storage
 settings.test.json              local gitignored sandbox (--test)
-config/manual/                  profiles, scoring, gate/cooldown overlays
+config/manual/                  scoring base + pinned static profiles
 config/playbooks/               frozen v1 bundle + matcher policy (4 bands)
 ```
 
@@ -87,9 +87,9 @@ resolves its calibration:
 Rule and manual sets need **no artifact**. Trained sets resolve inline package
 manifests per lane and fail closed on a missing/mismatched package or scope.
 The committed trained sets are `trained_v4` (paper-scope packages per lane) and
-`trained_v4_live` (live-scope packages per lane); `manual` points at
-`config/manual/profiles.json`. See [Configuration](03_CONFIGURATION.md) and
-[Signal Engines](21_SIGNAL_ENGINES.md).
+`trained_v4_live` (live-scope packages per lane); `manual` pins one static
+per-asset profile (`signal_sets.manual.profiles.<symbol>`). See
+[Configuration](03_CONFIGURATION.md) and [Signal Engines](21_SIGNAL_ENGINES.md).
 
 ---
 

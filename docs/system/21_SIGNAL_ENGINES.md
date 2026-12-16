@@ -217,7 +217,7 @@ workflow and gates.
 
 Manual mode remains a decision layer over shared event candidates, not a
 separate engine. It is selected per account by setting `signal_set` to
-`manual` (the manual signal set points at `config/manual/profiles.json`). The
+`manual` pins `config/manual/XAUUSD_op/gold-v1.json` for gold). The
 manual decision is hard-gated by the canonical probability bands from
 `config/playbooks/matcher-policy.json`: `below_breakeven` or unknown probability
 denies; `edge_low` allows fixed stake only; `edge_moderate`/`edge_high` allow
@@ -238,14 +238,14 @@ candidate. An opposite-direction candidate inside the gap is `signal_conflict`;
 other in-gap competition is `no_clear_signal`; either means stay out with no
 signal.
 
-Manual profiles live in `config/manual/`: `profiles.json` (registry, router
-rules, `auto_route: true`, 300s hysteresis), shared `scoring.json` base
-defaults, and `balanced.json` / `trend_continuation.json` /
-`range_rotation.json` as full fitted profiles (weights, caps, fitted curve,
-allowed families, score/probability floors, gate, cooldown, per-profile
-data-derived probability bands). Manual admission/sizing use the active
-profile's bands. Profiles are preloaded and hashed at startup; the router
-selects deterministically from causal structure facts, all journaled. Every
+Manual profile images live in `config/manual/`: `scoring.json` shared offline
+base defaults and `XAUUSD_op/gold-v1.json`, a full pinned static profile
+(weights, caps, fitted curve, allowed families, score/probability floors, gate,
+cooldown, per-profile data-derived probability bands, and static
+`condition_risk`). There is no registry, router, auto-route, hysteresis, or
+mid-run switching. The profile is loaded once and hashed at startup; manual
+admission/sizing use its bands and condition policy (`allow` / `cautious` /
+`wait`, with runtime drawdown/streak and shadow-recovery state only). Every
 candidate decision is appended to the decision
 journal (`engines/storage/decisions.py`) with canonical reason codes, scores,
 `probability_band` (replacing the old 5-point bucket), playbook/model opinions,
