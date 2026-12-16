@@ -427,8 +427,20 @@ def cmd_scan(args: argparse.Namespace) -> int:
     policy = ContextCardPolicy()
     for asset in assets:
         folder = ASSET_HISTORY_FOLDER[asset]
-        pip_size = calibration.pip_size(asset)
-        min_tick = calibration.min_tick_size(asset)
+        lane_asset = next(
+            (lane.asset for lane in settings.lanes if lane.symbol == asset), None
+        )
+        if lane_asset is not None and lane_asset.pip_size is not None and lane_asset.min_tick_size is not None:
+            pip_size = float(lane_asset.pip_size)
+            min_tick = float(lane_asset.min_tick_size)
+        else:
+            try:
+                pip_size = calibration.pip_size(asset)
+                min_tick = calibration.min_tick_size(asset)
+            except ValueError as exc:
+                raise SystemExit(
+                    f"scan needs pip_size/min_tick_size for {asset} in settings lanes"
+                ) from exc
         schedule = schedules.get(asset)
         asset_rows: List[Dict[str, Any]] = []
         asset_stats: Dict[str, Any] = {}

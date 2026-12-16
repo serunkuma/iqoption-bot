@@ -21,7 +21,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .contract import EVENT_EXPIRY_SECONDS
 from .feature_schema import (
@@ -43,6 +43,9 @@ EVIDENCE_NAMES: Tuple[str, ...] = (
     "leader",
     "edge_hold",
     "spell",
+    "walk_alignment",
+    "walk_persistence",
+    "walk_footprint",
 )
 
 READING_ORDER: Tuple[str, ...] = ("rotation", "continuation")
@@ -72,6 +75,9 @@ class EvidenceCaps:
     leader: float = 2.00
     spell: float = 5.00
     edge_visits: float = 8.00
+    walk_alignment: float = 1.00
+    walk_persistence: float = 1.00
+    walk_footprint: float = 1.00
 
     def __post_init__(self) -> None:
         for name in self.__dataclass_fields__:
@@ -316,23 +322,30 @@ class WeightedDecisionEngine:
         weights: Mapping[int, Mapping[str, Mapping[str, float]]],
         curve: Optional[CalibrationCurve] = None,
         expiry_seconds: int = 60,
+        allowed_families: Sequence[str] = (),
     ) -> None:
         self.settings = settings
         self.caps = caps
         self.weights = _normalise_weights(weights)
         self.curve = curve or CalibrationCurve()
         self.expiry_seconds = int(expiry_seconds)
+        self.allowed_families = frozenset(
+            str(item).strip() for item in (allowed_families or ()) if str(item).strip()
+        )
 
     def evaluate_all(
         self,
         events: Iterable[EventSnapshot],
         level: int = 1,
+        walk_provider: Any = None,
     ) -> List["CandidateEvaluation"]:
         """Evaluate every candidate, admitted or not, for the ledger."""
         evaluations: List[CandidateEvaluation] = []
         for event in events:
             for reading in READINGS_BY_EVENT[event.event_id]:
-                evaluations.append(self._evaluate(event, reading, level))
+                evaluations.append(
+                    self._evaluate(event, reading, level, walk_provider=walk_provider)
+                )
         return evaluations
 
     @staticmethod
@@ -359,8 +372,9 @@ class WeightedDecisionEngine:
         self,
         events: Iterable[EventSnapshot],
         level: int = 1,
+        walk_provider: Any = None,
     ) -> Tuple[Optional[EventDecision], List[Dict[str, object]]]:
-        evaluations = self.evaluate_all(events, level)
+        evaluations = self.evaluate_all(events, level, walk_provider=walk_provider)
         diagnostics = [evaluation.diagnostic() for evaluation in evaluations]
         return self.select_from_evaluations(evaluations), diagnostics
 
@@ -369,6 +383,7 @@ class WeightedDecisionEngine:
         event: EventSnapshot,
         reading: str,
         level: int = 1,
+        walk_provider: Any = None,
     ) -> "CandidateEvaluation":
         levels = event.levels
         floor = self.settings.min_score_for(level)
@@ -382,22 +397,6 @@ class WeightedDecisionEngine:
                 calibrated=False,
                 admitted=False,
                 reason="levels_incomplete",
-                evidence=MappingProxyType({}),
-                level=level,
-                min_score=floor,
-            )
-
-        weights = self.weights.get(event.event_id, {}).get(reading)
-        if not weights:
-            return CandidateEvaluation(
-                event=event,
-                reading=reading,
-                direction=0,
-                score=None,
-                probability=None,
-                calibrated=False,
-                admitted=False,
-                reason="reading_not_calibrated",
                 evidence=MappingProxyType({}),
                 level=level,
                 min_score=floor,
@@ -423,7 +422,47 @@ class WeightedDecisionEngine:
                 min_score=floor,
             )
 
-        evidence = self._evidence(event, reading, direction)
+        family = f"{int(event.event_id)}:{reading}"
+        if self.allowed_families and family not in self.allowed_families:
+            return CandidateEvaluation(
+                event=event,
+                reading=reading,
+                direction=direction,
+                score=None,
+                probability=None,
+                calibrated=False,
+                admitted=False,
+                reason="family_not_allowed",
+                evidence=MappingProxyType({}),
+                level=level,
+                min_score=floor,
+            )
+
+        weights = self.weights.get(event.event_id, {}).get(reading)
+        if not weights:
+            return CandidateEvaluation(
+                event=event,
+                reading=reading,
+                direction=direction,
+                score=None,
+                probability=None,
+                calibrated=False,
+                admitted=False,
+                reason="reading_not_calibrated",
+                evidence=MappingProxyType({}),
+                level=level,
+                min_score=floor,
+            )
+
+        walk = None
+        if walk_provider is not None:
+            try:
+                walk = walk_provider(event, direction)
+            except Exception:
+                walk = None
+        evidence = compute_evidence(
+            event.features, reading, direction, self.caps, walk=walk
+        )
         score = _weighted_score(weights, evidence)
         if score is None:
             return CandidateEvaluation(
@@ -532,58 +571,9 @@ class WeightedDecisionEngine:
         event: EventSnapshot,
         reading: str,
         direction: int,
+        walk: Optional[Mapping[str, Any]] = None,
     ) -> Dict[str, float]:
-        caps = self.caps
-        features = event.features
-        evidence: Dict[str, float] = {}
-
-        outside = float(features["outside_value_3_atr"])
-        evidence["location"] = _ratio(abs(outside), caps.location)
-        evidence["acceptance"] = _ratio(
-            float(features["time_outside_value_8"]), caps.acceptance
-        )
-
-        push = float(features["roc_8"])
-        evidence["turn"] = _ratio(push * direction, caps.turn)
-
-        acceleration = features.get("accel_8")
-        drive_push = push * direction
-        if acceleration is not None:
-            drive_push += max(0.0, float(acceleration) * direction)
-        evidence["drive"] = _ratio(drive_push, caps.drive)
-
-        range_position = features.get("range_pos_8")
-        if range_position is not None:
-            evidence["rejection"] = _clamp01(
-                0.5 + direction * (float(range_position) - 0.5)
-            )
-
-        evidence["coiling"] = _clamp01(
-            (caps.coiling - float(features["range_3_atr"])) / caps.coiling
-        )
-
-        if reading == "rotation":
-            overlap = features.get("va_overlap_3v7")
-            if overlap is not None:
-                evidence["relation"] = _clamp01(float(overlap))
-        else:
-            migration = features.get("poc_migration_3v7")
-            if migration is not None:
-                evidence["relation"] = _ratio(
-                    max(0.0, float(migration) * direction), caps.relation
-                )
-
-        control = features.get("control_z_1h")
-        if control is not None:
-            evidence["leader"] = _ratio(float(control) * direction, caps.leader)
-            spell = features.get("spell_minutes")
-            if reading == "rotation" and spell is not None:
-                against = max(0.0, -float(control) * direction)
-                evidence["spell"] = _ratio(against, caps.leader) * _ratio(
-                    abs(float(spell)), caps.spell
-                )
-
-        return evidence
+        return compute_evidence(event.features, reading, direction, self.caps, walk=walk)
 
     def _target(
         self,
@@ -691,6 +681,106 @@ def _ratio(value: float, cap: float) -> float:
     return _clamp01(value / cap) if cap > 0 else 0.0
 
 
+def _opt_float(value: Any) -> Optional[float]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def compute_evidence(
+    features: Mapping[str, Any],
+    reading: str,
+    direction: int,
+    caps: EvidenceCaps,
+    *,
+    walk: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, float]:
+    """Compute the manual rubric's 0..1 evidence from features and the 180s walk.
+
+    Shared by runtime scoring and the offline manual-profile fitter so both
+    sides apply exactly the same missing-value and direction rules.
+    """
+    evidence: Dict[str, float] = {}
+
+    outside = _opt_float(features.get("outside_value_3_atr"))
+    if outside is not None:
+        evidence["location"] = _ratio(abs(outside), caps.location)
+    acceptance = _opt_float(features.get("time_outside_value_8"))
+    if acceptance is not None:
+        evidence["acceptance"] = _ratio(acceptance, caps.acceptance)
+
+    push = _opt_float(features.get("roc_8"))
+    if push is not None:
+        evidence["turn"] = _ratio(push * direction, caps.turn)
+        acceleration = _opt_float(features.get("accel_8"))
+        drive_push = push * direction
+        if acceleration is not None:
+            drive_push += max(0.0, acceleration * direction)
+        evidence["drive"] = _ratio(drive_push, caps.drive)
+
+    range_position = _opt_float(features.get("range_pos_8"))
+    if range_position is not None:
+        evidence["rejection"] = _clamp01(
+            0.5 + direction * (range_position - 0.5)
+        )
+
+    range_3 = _opt_float(features.get("range_3_atr"))
+    if range_3 is not None:
+        evidence["coiling"] = _clamp01((caps.coiling - range_3) / caps.coiling)
+
+    if reading == "rotation":
+        overlap = _opt_float(features.get("va_overlap_3v7"))
+        if overlap is not None:
+            evidence["relation"] = _clamp01(overlap)
+    else:
+        migration = _opt_float(features.get("poc_migration_3v7"))
+        if migration is not None:
+            evidence["relation"] = _ratio(
+                max(0.0, migration * direction), caps.relation
+            )
+
+    control = _opt_float(features.get("control_z_1h"))
+    if control is not None:
+        evidence["leader"] = _ratio(control * direction, caps.leader)
+        spell = _opt_float(features.get("spell_minutes"))
+        if reading == "rotation" and spell is not None:
+            against = max(0.0, -control * direction)
+            evidence["spell"] = _ratio(against, caps.leader) * _ratio(
+                abs(spell), caps.spell
+            )
+
+    if isinstance(walk, Mapping) and walk.get("available", True) is not False:
+        net = _opt_float(walk.get("net_move_atr3"))
+        if net is not None:
+            aligned_value = walk.get("aligned_with_side")
+            aligned = (
+                bool(aligned_value)
+                if aligned_value is not None
+                else net * direction > 0
+            )
+            evidence["walk_alignment"] = _ratio(
+                max(0.0, net * direction), caps.walk_alignment
+            )
+            persistence = _opt_float(walk.get("trend_persistence"))
+            if persistence is not None:
+                evidence["walk_persistence"] = (
+                    _clamp01(persistence)
+                    if aligned and net * direction > 0
+                    else 0.0
+                )
+            mfe = _opt_float(walk.get("max_favorable_excursion_atr3"))
+            mae = _opt_float(walk.get("max_adverse_excursion_atr3"))
+            if mfe is not None and mae is not None:
+                evidence["walk_footprint"] = _ratio(
+                    max(0.0, mfe - abs(mae)), caps.walk_footprint
+                )
+    return evidence
+
+
 def _clamp01(value: float) -> float:
     return max(0.0, min(1.0, float(value)))
 
@@ -703,4 +793,5 @@ __all__ = [
     "EventDecision",
     "EvidenceCaps",
     "WeightedDecisionEngine",
+    "compute_evidence",
 ]

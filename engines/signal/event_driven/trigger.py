@@ -16,6 +16,7 @@ from .context_card import (
     ContextCardPolicy,
     build_context_card,
     build_event_context,
+    collect_source_ticks,
 )
 from .contract import (
     EVENT_EXPIRY_SECONDS,
@@ -45,6 +46,7 @@ from .trade_classification import (
     candidate_readings,
 )
 from .features import EventFeatureBuilder, InsufficientFeatureData
+from .tick_walk import summarize_tick_walk
 from engines.signal.quality import normalize_quality
 
 if TYPE_CHECKING:
@@ -190,13 +192,7 @@ class TriggerEngine:
         self.feature_builder = EventFeatureBuilder()
         self.decision_engine: Optional[WeightedDecisionEngine] = None
         if calibration.mode == "manual":
-            self.decision_engine = WeightedDecisionEngine(
-                settings=calibration.decision,
-                caps=calibration.evidence_caps,
-                weights=calibration.weights,
-                curve=calibration.calibration,
-                expiry_seconds=calibration.expiry_seconds,
-            )
+            self.decision_engine = self._build_decision_engine(calibration)
         self._trained_engine: Optional[Any] = None
         self._trained_asset: Optional[str] = None
         self._package_engine: Optional[TrainedPackageEngine] = None
@@ -213,8 +209,9 @@ class TriggerEngine:
         self.playbook_matcher: Optional[PlaybookMatcher] = (
             build_playbook_matcher(settings) if settings is not None else None
         )
-        #: Canonical admission bands from the matcher policy, snapshotted.
-        self._probability_bands = probability_bands_for_settings(settings)
+        #: Last-resort band table; a manual profile may carry its own data-derived bands.
+        self._global_probability_bands = probability_bands_for_settings(settings)
+        self._probability_bands = self._bands_for(calibration)
         self.last_playbook_decision: Optional[dict[str, Any]] = None
         self._manual_router: Optional[ManualProfileRouter] = None
         self._manual_profile_meta: Optional[dict[str, Any]] = None
@@ -475,6 +472,47 @@ class TriggerEngine:
         )
         return signal
 
+    def _bands_for(self, calibration: Any) -> list[dict[str, Any]]:
+        own = getattr(calibration, "probability_bands", None)
+        if own:
+            return [dict(band) for band in own]
+        return self._global_probability_bands
+
+    def _override_playbook_band(
+        self,
+        decision: Optional[dict[str, Any]],
+        band_id: str,
+        admission: str,
+    ) -> None:
+        """Make manual sizing follow the active profile's derived bands."""
+        if not isinstance(decision, dict):
+            return
+        sizing_raw = decision.get("sizing")
+        if not isinstance(sizing_raw, Mapping):
+            return
+        sizing = dict(sizing_raw)
+        selected = next(
+            (
+                band
+                for band in self._probability_bands
+                if str(band.get("id") or "") == str(band_id)
+            ),
+            None,
+        )
+        cap = float(selected.get("cap", 1.0)) if selected is not None else 1.0
+        if admission == "deny":
+            cap = 1.0
+        sizing.update(
+            {
+                "band_id": band_id,
+                "probability_band": band_id,
+                "admission": admission,
+                "band_cap": cap,
+                "raw_band_cap": cap,
+            }
+        )
+        decision["sizing"] = sizing
+
     def _generate_manual_signal(
         self,
         events: list,
@@ -490,7 +528,34 @@ class TriggerEngine:
         self._select_manual_profile(snapshot, state)
 
         level = _martingale_level(state)
-        evaluations = self.decision_engine.evaluate_all(tuple(events), level=level)
+        # Compute the causal 180s tick walk once for the snapshot and let the
+        # decision engine evaluate direction-specific walk evidence.
+        source_ticks: list = []
+        try:
+            source_ticks = collect_source_ticks(getattr(snapshot, "source", None))
+        except Exception:
+            source_ticks = []
+        candle_context = getattr(snapshot, "candle_context", None)
+        snapshot_atr3 = getattr(candle_context, "atr_3", None)
+
+        def walk_provider(event: Any, direction: int) -> Optional[dict[str, Any]]:
+            if not source_ticks:
+                return None
+            levels = getattr(event, "levels", None) or {}
+            atr7 = levels.get("atr_7")
+            atr3 = snapshot_atr3 if snapshot_atr3 is not None else atr7
+            return summarize_tick_walk(
+                source_ticks,
+                trigger_time=float(getattr(event, "timestamp", 0.0) or 0.0),
+                side=direction,
+                atr3=atr3,
+                atr7=atr7,
+                window_seconds=180.0,
+            )
+
+        evaluations = self.decision_engine.evaluate_all(
+            tuple(events), level=level, walk_provider=walk_provider
+        )
         contexts = self._event_contexts(snapshot, events)
         gate = getattr(self.calibration, "context_card_gate", None)
         gated: list[CandidateEvaluation] = []
@@ -569,6 +634,9 @@ class TriggerEngine:
                         manual_probability = float(raw_probability)
                 band_id, admission = probability_admission(
                     manual_probability, self._probability_bands
+                )
+                self._override_playbook_band(
+                    playbook_decision, band_id, admission
                 )
                 if admission == "deny":
                     band_failures.append(
@@ -855,6 +923,7 @@ class TriggerEngine:
             weights=calibration.weights,
             curve=calibration.calibration,
             expiry_seconds=calibration.expiry_seconds,
+            allowed_families=getattr(calibration, "allowed_families", ()),
         )
 
     def _activate_manual_profile(self, profile_id: str, *, reason: str) -> None:
@@ -865,6 +934,7 @@ class TriggerEngine:
             raise ValueError(f"unknown manual profile: {profile_id!r}")
         self.calibration = profile.calibration
         self.decision_engine = self._build_decision_engine(profile.calibration)
+        self._probability_bands = self._bands_for(profile.calibration)
         # Keep calibration-derived state aligned when a profile changes.
         self.detector = EventDetector(profile.calibration.detector)
         new_chain = getattr(profile.calibration, "reentry_chain", CHAIN_NONE)

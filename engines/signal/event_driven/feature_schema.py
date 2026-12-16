@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Dict, FrozenSet, Mapping, Tuple
 
-FEATURE_SCHEMA_VERSION = "6.0.0"
+FEATURE_SCHEMA_VERSION = "6.1.0"
 
 FEATURE_NAMES: Tuple[str, ...] = (
     # Location against the C5-C7 auction.
@@ -40,6 +40,9 @@ FEATURE_NAMES: Tuple[str, ...] = (
     # Scale and timing.
     "atr_7_pct_price",
     "elapsed_8",
+    # Optional trailing-hour control gauge copied from the hour auction.
+    "control_z_1h",
+    "spell_minutes",
 )
 
 # Values that depend on a window that may not be warm yet. Everything else is
@@ -51,6 +54,8 @@ OPTIONAL_FEATURES: FrozenSet[str] = frozenset(
         "va_overlap_3v7",
         "poc_migration_3v7",
         "acceptance_time_ratio",
+        "control_z_1h",
+        "spell_minutes",
     }
 )
 

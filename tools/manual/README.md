@@ -34,7 +34,26 @@ is used; never opens the bridge or places orders.
 
 # export learning-loop dataset joining decision journal + context card + label
 .\.venv\Scripts\python.exe -m tools manual dataset --run latest --output data\event_datasets\manual\latest.jsonl
+
+# offline gold manual-profile fitting and split backtest (parquet only)
+.\.venv\Scripts\python.exe -m tools manual fit-profiles --asset XAUUSD_op
+.\.venv\Scripts\python.exe -m tools manual offline-backtest --asset XAUUSD_op
+
+# backtest one saved profile and print JSON
+.\.venv\Scripts\python.exe -m tools manual offline-backtest --asset XAUUSD_op --profile balanced --json
 ```
+
+`fit-profiles` reads a split-tagged discovery parquet (`data/playbooks/v1/discovery/{asset}.parquet`),
+derives evidence caps and non-negative evidence weights per family on discovery
+only, fits the score→probability calibration curve, derives per-profile
+probability bands from discovery Wilson bounds at the payout break-even, searches
+gate/cooldown combinations on discovery, and writes JSON/Markdown reports under
+`data/analysis/manual/{asset}/`. It rewrites the three profile files under
+`config/manual/` unless `--no-write` is passed. `offline-backtest` re-loads the
+saved profiles through the same merge/validation path as runtime and reports
+discovery, holdout, and live-validation stats (trades, win rate, EV, Wilson CI,
+drawdown, losing streak, reliability). Neither command opens the bridge or
+places orders.
 
 A candidate without a `context_card` (a run created before ledger schema 2) is
 reported as a legacy row rather than failing the tool.

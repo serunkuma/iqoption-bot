@@ -75,12 +75,19 @@ Manual configuration (`config/manual/`):
 | File | Contents |
 |---|---|
 | `profiles.json` | registry (`profiles` map, `default_profile`), `auto_route: true`, `hysteresis_seconds: 300`, `scoring_path: config/manual/scoring.json`, router rules |
-| `scoring.json` | full shared manual calibration: weights, evidence caps, score floors `0.60/0.65/0.70` by level, cooldown 60s, detector/calibration |
-| `balanced.json` | gate overlay (veto auction state `unclear`) + cooldown 60s |
-| `trend_continuation.json` | overlay adds volatility `dead` veto + cooldown 45s |
-| `range_rotation.json` | overlay adds `trend` auction veto, volatility `dead`, against-180s veto + cooldown 75s |
+| `scoring.json` | shared manual base defaults (detector, base weights/caps, unfitted curve, cooldown) merged under each profile |
+| `balanced.json` | full fitted profile: weights, caps, fitted curve, score floors, data-selected cooldown, gate, all-family allowlist, per-profile probability bands and derivation metadata |
+| `trend_continuation.json` | full fitted profile restricted to continuation families; data-selected gate/cooldown, fitted weights/curve/floors/bands |
+| `range_rotation.json` | full fitted profile restricted to rotation families; data-selected gate/cooldown, fitted weights/curve/floors/bands |
 
 The router routes by 1h structure (`breaking_*` -> `trend_continuation`, ready/no-break -> `range_rotation`, otherwise default `balanced`) with hysteresis; it was kept and auto-route is on. Manual tick sizes come from lanes; calibration files no longer carry per-asset tick maps.
+
+Profiles are **full trading configurations**, not just overlays: each owns `weights`, `evidence_caps` (including the three 180s walk terms), the fitted score→probability `calibration` curve, `allowed_families`, data-derived `probability_bands` and `band_derivation`, score/probability floors, context gate, and cooldown. The current gold profiles were fitted and searched on `XAUUSD_op` discovery rows only (`tools manual fit-profiles --asset XAUUSD_op`), evaluated on holdout, and checked on live validation. Probability band thresholds are derived from discovery Wilson lower bounds at the payout break-even (`0.86` payout → `0.537634`); `edge_low` is fixed stake only, and moderate/high dynamic caps exist only where the discovery lower bound cleared. All three gold profiles remain experimental (no edge on holdout/live; no strict promotion). See `data/analysis/manual/XAUUSD_op/profile_fit.{json,md}` and `offline_backtest.{json,md}`.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools manual fit-profiles --asset XAUUSD_op
+.\.venv\Scripts\python.exe -m tools manual offline-backtest --asset XAUUSD_op
+```
 
 ---
 

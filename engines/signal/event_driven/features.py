@@ -166,6 +166,13 @@ class EventFeatureBuilder:
             if value is not None:
                 features[name] = float(value)
 
+        # Copy the trailing-hour auction control gauge into the event feature
+        # vector so the manual ``leader`` and ``spell`` evidence terms are
+        # computable. Omitted (not zero-filled) until the hour window is ready.
+        if getattr(hour, "control_ready", False):
+            features["control_z_1h"] = float(hour.control_z)
+            features["spell_minutes"] = float(hour.spell_minutes)
+
         validate_market_feature_values(features)
 
         detector_levels = {

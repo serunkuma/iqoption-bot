@@ -760,6 +760,26 @@ def _parser() -> argparse.ArgumentParser:
     add_common(dataset)
     dataset.add_argument("--asset", default=None)
     dataset.add_argument("--output", default=None)
+
+    fit = sub.add_parser(
+        "fit-profiles",
+        help="Fit gold manual profiles from a discovery parquet (offline, data-derived)",
+    )
+    fit.add_argument("--asset", default="XAUUSD_op")
+    fit.add_argument("--parquet", default=None)
+    fit.add_argument("--payout", type=float, default=0.86)
+    fit.add_argument("--no-write", action="store_true", help="report only; do not rewrite profiles")
+    fit.add_argument("--json", action="store_true")
+
+    offline = sub.add_parser(
+        "offline-backtest",
+        help="Backtest saved manual profiles on a discovery parquet split-by-split",
+    )
+    offline.add_argument("--asset", default="XAUUSD_op")
+    offline.add_argument("--parquet", default=None)
+    offline.add_argument("--profile", action="append", default=None)
+    offline.add_argument("--payout", type=float, default=0.86)
+    offline.add_argument("--json", action="store_true")
     return parser
 
 
@@ -770,6 +790,45 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (AttributeError, ValueError):
         pass
     args = _parser().parse_args(list(argv) if argv is not None else None)
+    if args.command in ("fit-profiles", "offline-backtest"):
+        from tools.manual.offline import (
+            DEFAULT_PARQUET,
+            backtest_saved_profiles,
+            fit_profiles,
+        )
+
+        parquet = Path(args.parquet) if args.parquet else DEFAULT_PARQUET
+        if not parquet.is_absolute():
+            parquet = ROOT / parquet
+        try:
+            if args.command == "fit-profiles":
+                report = fit_profiles(
+                    parquet,
+                    payout=float(args.payout),
+                    write=not bool(args.no_write),
+                )
+                if args.json:
+                    print(json.dumps(report, indent=2, sort_keys=True, default=str))
+                else:
+                    from tools.manual.offline import render_fit_markdown
+
+                    print(render_fit_markdown(report))
+                return 0
+            report = backtest_saved_profiles(
+                parquet,
+                profile_ids=args.profile,
+                payout=float(args.payout),
+            )
+            if args.json:
+                print(json.dumps(report, indent=2, sort_keys=True, default=str))
+            else:
+                from tools.manual.offline import render_backtest_markdown
+
+                print(render_backtest_markdown(report))
+            return 0
+        except (OSError, ValueError) as exc:
+            print(f"manual: {exc}", file=sys.stderr)
+            return 2
     try:
         settings = load_settings("settings.json", repo_root=ROOT)
         run = _resolve_run(settings, args.run, args.mode)

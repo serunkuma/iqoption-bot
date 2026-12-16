@@ -103,12 +103,26 @@ Coexistence contracts:
 
 Manual mode can be automated without mutating files during a run:
 
-- `config/manual/profiles.json` lists preloaded manual calibration overlays
+- `config/manual/profiles.json` lists preloaded manual profiles
   (`balanced`, `trend_continuation`, `range_rotation`), points at the shared
-  `config/manual/scoring.json`, and sets `auto_route: true` with
-  `hysteresis_seconds: 300`.
-- Every profile is loaded (shared scoring merged with the profile overlay),
-  validated, and hashed at startup.
+  `config/manual/scoring.json` base defaults, and sets `auto_route: true` with
+  `hysteresis_seconds: 300`. Each profile file is a full fitted trading
+  configuration (weights, caps, fitted calibration curve, allowed family set,
+  score/probability floors, context gate, cooldown, per-profile derived
+  probability bands and derivation metadata).
+- Every profile is loaded (shared scoring merged with the profile file),
+  validated, and hashed at startup. Manual admission and sizing use the active
+  profile's `probability_bands`; the global matcher policy remains the fallback
+  for non-manual paths.
+- The 180s tick walk contributes three scored evidence terms
+  (`walk_alignment`, `walk_persistence`, `walk_footprint`) alongside the
+  hour-control `leader`/`spell` terms (copied into event features as optional
+  `control_z_1h`/`spell_minutes`). A profile can still veto against-trend or
+  missing walks through its context gate.
+- Offline profile fitting and split backtests (`tools manual fit-profiles`,
+  `tools manual offline-backtest`) fit only on discovery, derive bands from
+  discovery Wilson bounds, and report holdout / live-validation results with
+  strict promotion (holdout Wilson lower > break-even and live EV >= 0).
 - A manual signal set may fix `active_profile` or let `auto_route` select
   deterministically from causal structure features with hysteresis (1h
   break -> `trend_continuation`, ready/no-break -> `range_rotation`, default

@@ -239,11 +239,14 @@ other in-gap competition is `no_clear_signal`; either means stay out with no
 signal.
 
 Manual profiles live in `config/manual/`: `profiles.json` (registry, router
-rules, `auto_route: true`, 300s hysteresis), shared `scoring.json` (weights,
-caps, score floors), and `balanced.json` / `trend_continuation.json` /
-`range_rotation.json` (gate + cooldown overlays). Profiles are preloaded and
-hashed at startup; the router selects deterministically from causal structure
-facts, all journaled. Every candidate decision is appended to the decision
+rules, `auto_route: true`, 300s hysteresis), shared `scoring.json` base
+defaults, and `balanced.json` / `trend_continuation.json` /
+`range_rotation.json` as full fitted profiles (weights, caps, fitted curve,
+allowed families, score/probability floors, gate, cooldown, per-profile
+data-derived probability bands). Manual admission/sizing use the active
+profile's bands. Profiles are preloaded and hashed at startup; the router
+selects deterministically from causal structure facts, all journaled. Every
+candidate decision is appended to the decision
 journal (`engines/storage/decisions.py`) with canonical reason codes, scores,
 `probability_band` (replacing the old 5-point bucket), playbook/model opinions,
 active profile, candidate rank, `clear_winner`, and `signal_conflict`; see

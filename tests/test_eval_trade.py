@@ -87,7 +87,7 @@ def _candidate(
     ]
     return {
         "ledger_schema_version": 1,
-        "feature_schema_version": "6.0.0",
+        "feature_schema_version": "6.1.0",
         "candidate_id": candidate_id,
         "timestamp": timestamp,
         "asset": ASSET,

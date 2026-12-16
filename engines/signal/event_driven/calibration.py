@@ -23,6 +23,7 @@ from .decision import (
 )
 from .contract import EVENT_EXPIRY_SECONDS
 from .event_detector import EventDetectorConfig
+from .feature_schema import EVENT_TYPES, READINGS_BY_EVENT
 from .reentry import CHAIN_NONE, canonical_chain_name
 
 DEFAULT_CALIBRATION_PATH = Path(__file__).with_name("calibration.json")
@@ -56,6 +57,12 @@ class EventDrivenCalibration:
     reentry_chain: str = CHAIN_NONE
     context_card_policy: ContextCardPolicy = field(default_factory=ContextCardPolicy)
     context_card_gate: ManualContextGate = field(default_factory=ManualContextGate)
+    #: Optional family allowlist (``"{event_id}:{reading}"``); empty means all.
+    allowed_families: Tuple[str, ...] = ()
+    #: Per-profile, data-derived probability bands; empty uses the global policy.
+    probability_bands: Tuple[Mapping[str, Any], ...] = ()
+    band_derivation: Mapping[str, Any] = field(default_factory=dict)
+    fit_metadata: Mapping[str, Any] = field(default_factory=dict)
     sources: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
@@ -86,6 +93,70 @@ class EventDrivenCalibration:
             raise ValueError(
                 "manual event calibration requires non-empty weights"
             )
+        cleaned_families: list[str] = []
+        for raw_family in self.allowed_families or ():
+            family = str(raw_family).strip()
+            if ":" not in family:
+                raise ValueError(
+                    f"event calibration allowed_families entry must be event_id:reading, got {family!r}"
+                )
+            raw_event, reading = family.split(":", 1)
+            try:
+                event_id = int(raw_event)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid event id in allowed_families: {family!r}"
+                ) from exc
+            if event_id not in EVENT_TYPES or reading not in READINGS_BY_EVENT[event_id]:
+                raise ValueError(f"Unknown event family: {family!r}")
+            cleaned_families.append(f"{event_id}:{reading}")
+        object.__setattr__(self, "allowed_families", tuple(dict.fromkeys(cleaned_families)))
+        if self.probability_bands:
+            seen_ids: set[str] = set()
+            cleaned_bands: list[Dict[str, Any]] = []
+            for raw_band in self.probability_bands:
+                if not isinstance(raw_band, Mapping):
+                    raise ValueError("event calibration probability_bands entries must be objects")
+                band_id = str(raw_band.get("id") or "").strip()
+                if not band_id or band_id in seen_ids:
+                    raise ValueError("event calibration probability band requires a unique id")
+                seen_ids.add(band_id)
+                try:
+                    minimum = float(raw_band.get("min_probability"))
+                    cap = float(raw_band.get("cap", 1.0))
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        f"event calibration band {band_id!r} min_probability/cap must be numeric"
+                    ) from exc
+                if not math.isfinite(minimum) or not 0.0 <= minimum <= 1.0:
+                    raise ValueError(
+                        f"event calibration band {band_id!r} min_probability must be 0..1"
+                    )
+                if not math.isfinite(cap) or cap < 1.0:
+                    raise ValueError(
+                        f"event calibration band {band_id!r} cap must be >= 1.0"
+                    )
+                admission = str(raw_band.get("admission") or "").strip().lower()
+                if admission not in ("deny", "allow_fixed", "allow"):
+                    raise ValueError(
+                        f"event calibration band {band_id!r} admission must be deny/allow_fixed/allow"
+                    )
+                cleaned = dict(raw_band)
+                cleaned.update(
+                    {
+                        "id": band_id,
+                        "min_probability": minimum,
+                        "cap": cap,
+                        "admission": admission,
+                    }
+                )
+                cleaned_bands.append(cleaned)
+            cleaned_bands.sort(key=lambda item: item["min_probability"])
+            object.__setattr__(self, "probability_bands", tuple(cleaned_bands))
+        if not isinstance(self.band_derivation, Mapping):
+            raise ValueError("event calibration band_derivation must be a mapping")
+        if not isinstance(self.fit_metadata, Mapping):
+            raise ValueError("event calibration fit_metadata must be a mapping")
         if self.mode == "trained" and not self.trained_manifest:
             raise ValueError("trained event calibration requires trained_manifest")
         if self.live_override and self.mode != "trained":
@@ -178,6 +249,10 @@ class EventDrivenCalibration:
                 "policy": self.context_card_policy.to_dict(),
                 "gate": self.context_card_gate.to_dict(),
             },
+            "allowed_families": list(self.allowed_families),
+            "probability_bands": [dict(band) for band in self.probability_bands],
+            "band_derivation": dict(self.band_derivation),
+            "fit_metadata": dict(self.fit_metadata),
         }
 
     def with_overrides(self, overrides: Mapping[str, Any]) -> "EventDrivenCalibration":
@@ -250,6 +325,10 @@ class EventDrivenCalibration:
             "live_override_reason",
             "reentry_chain",
             "context_card",
+            "allowed_families",
+            "probability_bands",
+            "band_derivation",
+            "fit_metadata",
         }
         unknown = set(config) - known
         if unknown:
@@ -348,6 +427,16 @@ class EventDrivenCalibration:
             reentry_chain=canonical_chain_name(config.get("reentry_chain")),
             context_card_policy=context_card_policy,
             context_card_gate=context_card_gate,
+            allowed_families=tuple(
+                str(item)
+                for item in (config.get("allowed_families") or ())
+            ),
+            probability_bands=tuple(
+                dict(item)
+                for item in (config.get("probability_bands") or ())
+            ),
+            band_derivation=dict(config.get("band_derivation") or {}),
+            fit_metadata=dict(config.get("fit_metadata") or {}),
             sources=sources,
         )
 

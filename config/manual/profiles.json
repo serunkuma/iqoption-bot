@@ -7,15 +7,15 @@
   "profiles": {
     "balanced": {
       "calibration_path": "config/manual/balanced.json",
-      "description": "Default manual rubric overlay"
+      "description": "Data-fitted gold manual profile over all ten candidate families"
     },
     "trend_continuation": {
       "calibration_path": "config/manual/trend_continuation.json",
-      "description": "Allows trend continuation contexts with vetoes only for unclear/dead states"
+      "description": "Data-fitted gold manual profile restricted to continuation readings"
     },
     "range_rotation": {
       "calibration_path": "config/manual/range_rotation.json",
-      "description": "Favors range rotation and vetoes trend and against-180s rotation contexts"
+      "description": "Data-fitted gold manual profile restricted to rotation readings"
     }
   },
   "router": {
