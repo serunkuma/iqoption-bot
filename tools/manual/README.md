@@ -39,6 +39,9 @@ is used; never opens the bridge or places orders.
 .\.venv\Scripts\python.exe -m tools manual fit-profiles --asset XAUUSD_op
 .\.venv\Scripts\python.exe -m tools manual offline-backtest --asset XAUUSD_op
 
+# derive pinned trained risk profiles for every asset
+.\.venv\Scripts\python.exe -m tools manual fit-trained-risk --payout 0.86
+
 # backtest one saved profile and print JSON
 .\.venv\Scripts\python.exe -m tools manual offline-backtest --asset XAUUSD_op --profile balanced --json
 ```
@@ -59,6 +62,14 @@ the same validation path as runtime and reports discovery, holdout, and
 live-validation stats (trades, win rate, EV, Wilson CI, drawdown, losing
 streak, reliability, per-condition actions). Neither command opens the bridge
 or places orders.
+
+`fit-trained-risk` derives pinned `config/risk/{asset}/risk-v1.json`
+condition-risk profiles for trained lanes from each asset's discovery
+candidate outcomes and writes `data/analysis/manual/trained_risk/risk_profiles.{json,md}`.
+Trained `cautious` floors use probability + expected value. Trained signal
+sets must pin `risk_profiles.<symbol>`; missing/invalid profiles fail startup.
+The legacy non-package trained inference path fails closed when a pinned risk
+profile is present.
 
 A candidate without a `context_card` (a run created before ledger schema 2) is
 reported as a legacy row rather than failing the tool.

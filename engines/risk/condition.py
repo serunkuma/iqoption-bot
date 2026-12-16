@@ -171,6 +171,13 @@ def validate_condition_risk(raw: Any) -> Dict[str, Any]:
                         raise ValueError(
                             f"condition_risk policy {key!r} {field} must be 0..1"
                         )
+            value = policy.get("min_expected_value")
+            if value is not None:
+                number = _finite(value)
+                if number is None or not -1.0 <= number <= 10.0:
+                    raise ValueError(
+                        f"condition_risk policy {key!r} min_expected_value must be -1..10"
+                    )
             for field in ("cooldown_multiplier",):
                 value = policy.get(field)
                 if value is not None:
@@ -425,6 +432,188 @@ def record_realized_outcome(
     return None
 
 
+def load_risk_profile(path: "Path | str") -> Dict[str, Any]:
+    """Load and validate a pinned risk profile file (manual or trained)."""
+    from pathlib import Path
+
+    resolved = Path(path)
+    payload = json.loads(resolved.read_text(encoding="utf-8"))
+    if not isinstance(payload, Mapping):
+        raise ValueError(f"risk profile must be a JSON object: {resolved}")
+    # Accept either a wrapped risk profile or a bare condition_risk payload.
+    if "condition_risk" in payload:
+        raw_condition = payload.get("condition_risk")
+    else:
+        raw_condition = payload
+    condition_risk = validate_condition_risk(raw_condition)
+    result: Dict[str, Any] = {
+        "path": str(resolved),
+        "profile_id": str(payload.get("profile_id") or "risk-static"),
+        "asset": payload.get("asset"),
+        "condition_risk": condition_risk,
+        "fit_metadata": dict(payload.get("fit_metadata") or {}),
+    }
+    return result
+
+
+class ConditionRiskController:
+    """Shared static condition-risk controller for manual and trained signals."""
+
+    def __init__(self, condition_risk: Optional[Mapping[str, Any]]) -> None:
+        self.condition_risk: Dict[str, Any] = (
+            validate_condition_risk(dict(condition_risk or {}))
+            if condition_risk
+            else {}
+        )
+        self.state: Dict[str, Any] = new_condition_state()
+        self.shadow_pending: List[Dict[str, Any]] = []
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.condition_risk)
+
+    def roll(self, timestamp: float) -> None:
+        if self.enabled:
+            roll_condition_day(self.state, timestamp)
+
+    def evaluate(
+        self,
+        source: Mapping[str, Any],
+        *,
+        probability: Optional[float] = None,
+        expected_value: Optional[float] = None,
+        score: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        if not self.enabled:
+            return {
+                "key": "default",
+                "facts": {},
+                "action": "allow",
+                "policy": {},
+                "waiting": False,
+                "wait_reason": None,
+                "failures": [],
+                "record": None,
+            }
+        resolved = resolve_condition(source, self.condition_risk)
+        key = str(resolved.get("key") or "default")
+        policy = (
+            resolved.get("policy")
+            if isinstance(resolved.get("policy"), Mapping)
+            else {}
+        )
+        action = str(resolved.get("action") or "allow")
+        entry = condition_entry(self.state, key)
+        waiting, wait_reason, _ = condition_wait_status(
+            entry, resolved, self.condition_risk
+        )
+        failures: List[str] = []
+        if waiting:
+            failures.append(str(wait_reason or "condition_wait"))
+        elif action == "cautious":
+            min_score = _finite(policy.get("min_score"))
+            if min_score is not None and (score is None or float(score) < min_score):
+                failures.append("condition_cautious")
+            min_probability = _finite(policy.get("min_probability"))
+            if min_probability is not None and (
+                probability is None or float(probability) < min_probability
+            ):
+                failures.append("condition_cautious")
+            min_expected = _finite(policy.get("min_expected_value"))
+            if min_expected is not None and (
+                expected_value is None or float(expected_value) < min_expected
+            ):
+                failures.append("condition_cautious")
+            failures = list(dict.fromkeys(failures))
+        record = condition_policy_view(resolved, entry, action)
+        return {
+            "key": key,
+            "facts": dict(resolved.get("facts") or {}),
+            "action": action,
+            "policy": dict(policy),
+            "waiting": bool(waiting),
+            "wait_reason": wait_reason,
+            "failures": failures,
+            "record": record,
+        }
+
+    def schedule_shadow(
+        self,
+        *,
+        key: str,
+        event: Any,
+        direction: int,
+    ) -> None:
+        if not self.enabled or int(direction) not in (-1, 1):
+            return
+        timestamp = float(getattr(event, "timestamp", 0.0) or 0.0)
+        self.shadow_pending.append(
+            {
+                "expiry": timestamp + 60.0,
+                "entry_price": float(getattr(event, "price", 0.0) or 0.0),
+                "side": int(direction),
+                "key": str(key or "default"),
+                "event_id": int(getattr(event, "event_id", 0) or 0),
+            }
+        )
+        if len(self.shadow_pending) > 500:
+            self.shadow_pending = self.shadow_pending[-500:]
+
+    def resolve_shadows(self, tick_time: float, price: float) -> List[str]:
+        outcomes: List[str] = []
+        remaining: List[Dict[str, Any]] = []
+        for pending in self.shadow_pending:
+            if float(pending.get("expiry", 0.0)) > tick_time:
+                remaining.append(pending)
+                continue
+            entry_price = float(pending.get("entry_price", 0.0) or 0.0)
+            side = int(pending.get("side", 0) or 0)
+            if entry_price <= 0.0 or side not in (-1, 1):
+                continue
+            if abs(price - entry_price) <= 1e-12:
+                outcome = "draw"
+            else:
+                win = (side > 0 and price > entry_price) or (
+                    side < 0 and price < entry_price
+                )
+                outcome = "win" if win else "loss"
+            entry = condition_entry(
+                self.state, str(pending.get("key") or "default")
+            )
+            record_shadow_outcome(entry, outcome)
+            outcomes.append(outcome)
+        self.shadow_pending = remaining
+        return outcomes
+
+    def record_settlement(
+        self,
+        condition: Optional[Mapping[str, Any]],
+        *,
+        outcome: str,
+        profit: float,
+        timestamp: float,
+    ) -> Optional[str]:
+        if not self.enabled or not isinstance(condition, Mapping):
+            return None
+        key = str(condition.get("key") or "")
+        text = str(outcome or "").lower()
+        if not key or text not in ("win", "loss", "draw"):
+            return None
+        policy = (
+            condition.get("policy")
+            if isinstance(condition.get("policy"), Mapping)
+            else {}
+        )
+        entry = condition_entry(self.state, key)
+        return record_realized_outcome(
+            entry,
+            text,
+            float(profit),
+            timestamp=float(timestamp),
+            policy=policy,
+        )
+
+
 def condition_policy_view(
     resolved: Mapping[str, Any],
     entry: Mapping[str, Any],
@@ -456,11 +645,13 @@ __all__ = [
     "CONDITION_ACTIONS",
     "CONDITION_KEY_LEVELS",
     "CONDITION_RISK_SCHEMA_VERSION",
+    "ConditionRiskController",
     "condition_candidate_keys",
     "condition_entry",
     "condition_facts",
     "condition_policy_view",
     "condition_wait_status",
+    "load_risk_profile",
     "new_condition_state",
     "record_realized_outcome",
     "record_shadow_outcome",

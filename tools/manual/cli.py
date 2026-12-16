@@ -780,6 +780,15 @@ def _parser() -> argparse.ArgumentParser:
     offline.add_argument("--profile", action="append", default=None)
     offline.add_argument("--payout", type=float, default=0.86)
     offline.add_argument("--json", action="store_true")
+
+    trained_risk = sub.add_parser(
+        "fit-trained-risk",
+        help="Derive pinned condition-risk profiles for trained asset lanes (offline)",
+    )
+    trained_risk.add_argument("--asset", action="append", default=None)
+    trained_risk.add_argument("--payout", type=float, default=0.86)
+    trained_risk.add_argument("--no-write", action="store_true")
+    trained_risk.add_argument("--json", action="store_true")
     return parser
 
 
@@ -790,17 +799,32 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (AttributeError, ValueError):
         pass
     args = _parser().parse_args(list(argv) if argv is not None else None)
-    if args.command in ("fit-profiles", "offline-backtest"):
+    if args.command in ("fit-profiles", "offline-backtest", "fit-trained-risk"):
         from tools.manual.offline import (
             DEFAULT_PARQUET,
             backtest_saved_profiles,
             fit_profiles,
+            fit_trained_risk_profiles,
         )
 
-        parquet = Path(args.parquet) if args.parquet else DEFAULT_PARQUET
-        if not parquet.is_absolute():
-            parquet = ROOT / parquet
         try:
+            if args.command == "fit-trained-risk":
+                report = fit_trained_risk_profiles(
+                    assets=args.asset,
+                    payout=float(args.payout),
+                    write=not bool(args.no_write),
+                )
+                if args.json:
+                    print(json.dumps(report, indent=2, sort_keys=True, default=str))
+                else:
+                    print(
+                        f"trained risk profiles written for: "
+                        f"{', '.join(sorted(report['assets']))}"
+                    )
+                return 0
+            parquet = Path(args.parquet) if args.parquet else DEFAULT_PARQUET
+            if not parquet.is_absolute():
+                parquet = ROOT / parquet
             if args.command == "fit-profiles":
                 report = fit_profiles(
                     parquet,

@@ -39,16 +39,7 @@ from .playbook_matcher import (
     probability_admission,
     probability_bands_for_settings,
 )
-from engines.risk.condition import (
-    condition_entry,
-    condition_policy_view,
-    condition_wait_status,
-    new_condition_state,
-    record_realized_outcome,
-    record_shadow_outcome,
-    resolve_condition,
-    roll_condition_day,
-)
+from engines.risk.condition import ConditionRiskController
 from .reentry import CHAIN_NONE, ReentryPolicy
 from .trade_classification import (
     CANDIDATE_POLICY_FULL,
@@ -229,9 +220,10 @@ class TriggerEngine:
             if calibration.mode == "manual"
             else None
         )
-        # Static condition-risk state for this run (runtime counters only).
-        self._condition_state = new_condition_state()
-        self._condition_shadow_pending: list[dict[str, Any]] = []
+        # Shared static condition-risk controller/state for this trigger/run.
+        self._condition_controller = ConditionRiskController(
+            getattr(calibration, "condition_risk", None) or {}
+        )
 
     def _static_profile_meta(self, calibration: Any) -> Dict[str, Any]:
         fit_meta = getattr(calibration, "fit_metadata", None) or {}
@@ -264,8 +256,12 @@ class TriggerEngine:
         """Resolve hypothetical condition shadows, then the reentry shadow."""
         tick_time = float(getattr(tick, "timestamp_ms", 0) or 0) / 1000.0
         price = float(getattr(tick, "current_price", 0.0) or 0.0)
-        if tick_time > 0.0 and price > 0.0 and self._condition_shadow_pending:
-            self._resolve_condition_shadows(tick_time, price, state)
+        if tick_time > 0.0 and price > 0.0 and self._condition_controller.enabled:
+            for outcome in self._condition_controller.resolve_shadows(tick_time, price):
+                if outcome == "win":
+                    self._bump(state, "condition_shadow:win")
+                elif outcome == "loss":
+                    self._bump(state, "condition_shadow:loss")
         position = self._shadow_position
         if position is None:
             return
@@ -280,50 +276,6 @@ class TriggerEngine:
         if confirmed:
             self._bump(state, "shadow:confirmed")
         return None
-
-    def _schedule_condition_shadow(self, *, evaluation: Any, key: str) -> None:
-        event = evaluation.event
-        timestamp = float(getattr(event, "timestamp", 0.0) or 0.0)
-        self._condition_shadow_pending.append(
-            {
-                "expiry": timestamp + EVENT_EXPIRY_SECONDS,
-                "entry_price": float(getattr(event, "price", 0.0) or 0.0),
-                "side": int(evaluation.direction),
-                "key": str(key),
-                "event_id": int(getattr(event, "event_id", 0) or 0),
-            }
-        )
-        if len(self._condition_shadow_pending) > 500:
-            self._condition_shadow_pending = self._condition_shadow_pending[-500:]
-
-    def _resolve_condition_shadows(
-        self, tick_time: float, price: float, state: RuntimeState
-    ) -> None:
-        remaining: list[dict[str, Any]] = []
-        for pending in self._condition_shadow_pending:
-            if float(pending.get("expiry", 0.0)) > tick_time:
-                remaining.append(pending)
-                continue
-            entry_price = float(pending.get("entry_price", 0.0) or 0.0)
-            side = int(pending.get("side", 0) or 0)
-            if entry_price <= 0.0 or side not in (-1, 1):
-                continue
-            if abs(price - entry_price) <= 1e-12:
-                outcome = "draw"
-            else:
-                win = (side > 0 and price > entry_price) or (
-                    side < 0 and price < entry_price
-                )
-                outcome = "win" if win else "loss"
-            condition = condition_entry(
-                self._condition_state, str(pending.get("key") or "default")
-            )
-            record_shadow_outcome(condition, outcome)
-            if outcome == "win":
-                self._bump(state, "condition_shadow:win")
-            elif outcome == "loss":
-                self._bump(state, "condition_shadow:loss")
-        self._condition_shadow_pending = remaining
 
     def reset_runtime_state(self) -> None:
         """Forget pre-gap market state after a feed stall/reload."""
@@ -341,18 +293,18 @@ class TriggerEngine:
         context = getattr(trade, "signal_context", None) or {}
         condition = context.get("condition") if isinstance(context, Mapping) else None
         if isinstance(condition, Mapping):
-            key = str(condition.get("key") or "")
             outcome = str(getattr(trade, "outcome", None) or "").lower()
-            if key and outcome in ("win", "loss", "draw"):
-                policy = (
-                    condition.get("policy")
-                    if isinstance(condition.get("policy"), Mapping)
-                    else {}
-                )
+            if outcome in ("win", "loss", "draw"):
                 profit_raw = getattr(trade, "profit", None)
                 if profit_raw is None:
                     stake = float(getattr(trade, "stake", 0.0) or 0.0)
-                    profit = stake if outcome == "win" else -stake if outcome == "loss" else 0.0
+                    profit = (
+                        stake
+                        if outcome == "win"
+                        else -stake
+                        if outcome == "loss"
+                        else 0.0
+                    )
                 else:
                     profit = float(profit_raw)
                 timestamp = float(
@@ -360,13 +312,11 @@ class TriggerEngine:
                     or getattr(trade, "entry_time", 0.0)
                     or 0.0
                 )
-                entry = condition_entry(self._condition_state, key)
-                record_realized_outcome(
-                    entry,
-                    outcome,
-                    profit,
+                self._condition_controller.record_settlement(
+                    condition,
+                    outcome=outcome,
+                    profit=profit,
                     timestamp=timestamp,
-                    policy=policy,
                 )
         if not self._reentry_policy.enabled:
             return
@@ -497,6 +447,15 @@ class TriggerEngine:
             )
         if isinstance(engine, TrainedPackageEngine):
             return self._generate_package_signal(events, snapshot, state)
+        if self._condition_controller.enabled:
+            self.last_rejection = {
+                "gate": "trained_risk_profile_requires_package",
+                "reason": (
+                    "Legacy trained inference cannot apply the pinned condition "
+                    "risk profile; use a v4/v5 trained package"
+                ),
+            }
+            return None
         best: Optional[tuple] = None
         level = _martingale_level(state)
         floor = self.decision_engine.settings.min_score_for(level)
@@ -621,9 +580,8 @@ class TriggerEngine:
             }
             return None
 
-        roll_condition_day(
-            self._condition_state,
-            float(getattr(snapshot, "event_timestamp", 0.0) or 0.0),
+        self._condition_controller.roll(
+            float(getattr(snapshot, "event_timestamp", 0.0) or 0.0)
         )
         level = _martingale_level(state)
         # Compute the causal 180s tick walk once for the snapshot and let the
@@ -690,55 +648,34 @@ class TriggerEngine:
                     gate_failures = ["context_veto:context_card_unavailable"]
                 else:
                     gate_failures = list(gate.evaluate(card))
-            # Static condition-aware risk envelope evaluated on the causal card.
-            condition_risk = getattr(self.calibration, "condition_risk", None) or {}
-            resolved_condition = (
-                resolve_condition(card or {}, condition_risk)
-                if condition_risk
-                else {
-                    "key": "default",
-                    "facts": {},
-                    "action": "allow",
-                    "policy": {},
-                    "matched": False,
-                }
+            # Shared static condition-risk envelope on the causal card.
+            condition_result = self._condition_controller.evaluate(
+                card or {},
+                probability=(
+                    evaluation.probability if evaluation.calibrated else None
+                ),
+                score=evaluation.score,
             )
+            condition_action = str(condition_result.get("action") or "allow")
             condition_policy = (
-                resolved_condition.get("policy")
-                if isinstance(resolved_condition.get("policy"), Mapping)
+                condition_result.get("policy")
+                if isinstance(condition_result.get("policy"), Mapping)
                 else {}
             )
-            condition_key = str(resolved_condition.get("key") or "default")
-            condition_action = str(resolved_condition.get("action") or "allow")
-            condition_entry_state = condition_entry(self._condition_state, condition_key)
-            condition_waiting, condition_wait_reason, _ = condition_wait_status(
-                condition_entry_state, resolved_condition, condition_risk
-            )
-            condition_record = condition_policy_view(
-                resolved_condition, condition_entry_state, condition_action
-            )
-            if isinstance(card, dict):
+            condition_key = str(condition_result.get("key") or "default")
+            condition_waiting = bool(condition_result.get("waiting"))
+            condition_record = condition_result.get("record")
+            if isinstance(card, dict) and condition_record is not None:
                 card["condition_risk"] = condition_record
-            condition_failures: list[str] = []
-            if condition_waiting:
-                condition_failures.append(
-                    str(condition_wait_reason or "condition_wait")
+            if condition_waiting and int(evaluation.direction) in (-1, 1):
+                self._condition_controller.schedule_shadow(
+                    key=condition_key,
+                    event=evaluation.event,
+                    direction=int(evaluation.direction),
                 )
-                if int(evaluation.direction) in (-1, 1):
-                    self._schedule_condition_shadow(
-                        evaluation=evaluation,
-                        key=condition_key,
-                    )
-            elif condition_action == "cautious":
-                min_score_condition = condition_policy.get("min_score")
-                if (
-                    min_score_condition is not None
-                    and (
-                        evaluation.score is None
-                        or float(evaluation.score) < float(min_score_condition)
-                    )
-                ):
-                    condition_failures.append("condition_cautious")
+            condition_failures: list[str] = list(
+                condition_result.get("failures") or []
+            )
             matcher_failures: list[str] = []
             playbook_decision = None
             if card is not None and self.playbook_matcher is not None:
@@ -779,20 +716,20 @@ class TriggerEngine:
                     raw_probability = playbook_decision.get("probability_estimate")
                     if raw_probability is not None:
                         manual_probability = float(raw_probability)
-                if (
-                    not condition_waiting
-                    and condition_action == "cautious"
-                    and "condition_cautious" not in condition_failures
-                ):
-                    min_probability_condition = condition_policy.get(
-                        "min_probability"
+                if not condition_waiting and condition_action == "cautious":
+                    condition_result = self._condition_controller.evaluate(
+                        card or {},
+                        probability=manual_probability,
+                        score=evaluation.score,
                     )
-                    if min_probability_condition is not None and (
-                        manual_probability is None
-                        or float(manual_probability)
-                        < float(min_probability_condition)
+                    condition_failures = list(
+                        condition_result.get("failures") or []
+                    )
+                    if (
+                        isinstance(card, dict)
+                        and condition_result.get("record") is not None
                     ):
-                        condition_failures.append("condition_cautious")
+                        card["condition_risk"] = condition_result["record"]
                 band_id, admission = probability_admission(
                     manual_probability, self._probability_bands
                 )
@@ -1432,6 +1369,9 @@ class TriggerEngine:
         engine = self._package_engine
         if engine is None:
             return None
+        self._condition_controller.roll(
+            float(getattr(snapshot, "event_timestamp", 0.0) or 0.0)
+        )
         if not getattr(snapshot.readiness, "tick_profiles_ready", False):
             self.last_rejection = {
                 "gate": "trained_core_warming",
@@ -1657,6 +1597,67 @@ class TriggerEngine:
                 },
             )
             card_by_item[id(item)] = card
+            condition_result = self._condition_controller.evaluate(
+                card or {},
+                probability=float(item["probability"]),
+                expected_value=float(item["expected_value"]),
+                score=float(item["probability"]),
+            )
+            condition_action = str(condition_result.get("action") or "allow")
+            condition_policy = (
+                condition_result.get("policy")
+                if isinstance(condition_result.get("policy"), Mapping)
+                else {}
+            )
+            condition_key = str(condition_result.get("key") or "default")
+            condition_waiting = bool(condition_result.get("waiting"))
+            condition_record = condition_result.get("record")
+            if isinstance(card, dict) and condition_record is not None:
+                card["condition_risk"] = condition_record
+            if condition_waiting:
+                self._condition_controller.schedule_shadow(
+                    key=condition_key,
+                    event=item["event"],
+                    direction=int(item["direction"]),
+                )
+            condition_failures = list(condition_result.get("failures") or [])
+            if item["action"] == "place" and condition_failures:
+                item["action"] = "skip_condition"
+                reason = str(condition_failures[0])
+                item["reason"] = reason
+                decision = None
+                if "condition_cautious" in condition_failures:
+                    self._bump(state, "abstain:condition_cautious")
+                else:
+                    self._bump(state, "abstain:condition_wait")
+                if isinstance(card, dict):
+                    trained_opinion = (card.get("model_opinion") or {}).get("trained")
+                    if isinstance(trained_opinion, dict):
+                        trained_opinion["admitted"] = False
+                        trained_opinion["reason"] = reason
+            elif (
+                item["action"] == "place"
+                and condition_action == "cautious"
+                and not condition_waiting
+            ):
+                multiplier = max(
+                    0.0, float(condition_policy.get("cooldown_multiplier", 1.0) or 1.0)
+                )
+                now = float(item["event"].timestamp)
+                last = self._recent.get(item["key"])
+                if last is not None and now - float(last) < cooldown * multiplier:
+                    item["action"] = "skip_condition"
+                    reason = "condition_cautious"
+                    item["reason"] = reason
+                    decision = None
+                    self._bump(state, "abstain:condition_cautious")
+                    if isinstance(card, dict):
+                        trained_opinion = (card.get("model_opinion") or {}).get(
+                            "trained"
+                        )
+                        if isinstance(trained_opinion, dict):
+                            trained_opinion["admitted"] = False
+                            trained_opinion["reason"] = reason
             context_gate = getattr(self.calibration, "context_card_gate", None)
             if (
                 context_gate is not None
@@ -1774,10 +1775,12 @@ class TriggerEngine:
                         if item["action"] == "shadow"
                         else "open_trade"
                         if item["action"] == "skip_open"
+                        else item.get("reason")
+                        if item["action"] == "skip_condition"
                         else "cooldown"
                         if item.get("cooling")
                         else item.get("reason")
-                        if item["action"] == "skip_context"
+                        if item["action"] in ("skip_context", "skip_playbook")
                         else "below_threshold"
                     ),
                     "context_card": card,
@@ -1890,6 +1893,20 @@ class TriggerEngine:
                     "gate": "shadow_probation",
                     "reason": "Shadow confirmation trade is still open",
                 }
+            elif any(item["action"] == "skip_condition" for item in candidates):
+                condition_reasons = [
+                    str(item.get("reason") or "condition_wait")
+                    for item in candidates
+                    if item["action"] == "skip_condition"
+                ]
+                if any("condition_cautious" in text for text in condition_reasons):
+                    self._bump(state, "abstain:condition_cautious")
+                else:
+                    self._bump(state, "abstain:condition_wait")
+                self.last_rejection = {
+                    "gate": "condition_risk",
+                    "reason": "Candidates paused or tightened by the condition risk envelope",
+                }
             elif any(item["action"] == "skip_context" for item in candidates):
                 self._bump(state, "abstain:context_card")
                 self.last_rejection = {
@@ -1973,6 +1990,16 @@ class TriggerEngine:
                 **(
                     {"context_card": card_by_item.get(id(best))}
                     if card_by_item.get(id(best)) is not None
+                    else {}
+                ),
+                **(
+                    {
+                        "condition": (
+                            card_by_item.get(id(best)) or {}
+                        ).get("condition_risk")
+                    }
+                    if (card_by_item.get(id(best)) or {}).get("condition_risk")
+                    is not None
                     else {}
                 ),
                 **(

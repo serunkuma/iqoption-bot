@@ -19,6 +19,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Union
 
+from engines.risk.condition import load_risk_profile
 from engines.signal.cycle_driven.calibration import CycleDrivenCalibration
 from engines.signal.event_driven.calibration import (
     DEFAULT_CALIBRATION_PATH,
@@ -72,6 +73,17 @@ def _resolve_event(settings: Settings) -> EventDrivenCalibration:
             calibration,
             trained_manifest=str(manifest_path),
         )
+    if signal.risk_profile_path is not None:
+        risk_path = settings.resolve(signal.risk_profile_path)
+        try:
+            risk_payload = load_risk_profile(risk_path)
+        except (OSError, ValueError) as exc:
+            raise SettingsError(
+                f"invalid trained risk profile for {settings.asset.symbol}: {exc}"
+            ) from exc
+        condition_risk = dict(risk_payload["condition_risk"])
+        condition_risk.setdefault("profile_id", risk_payload["profile_id"])
+        calibration = replace(calibration, condition_risk=condition_risk)
     calibration = _apply_lane_tick_sizes(calibration, settings)
     asset = settings.asset.symbol
     try:

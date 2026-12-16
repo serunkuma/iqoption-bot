@@ -98,6 +98,16 @@ def write_settings(
             "mode": signal_mode,
             "calibration_path": signal_calibration,
         }
+        if signal_mode == "trained":
+            signal_sets["test"]["risk_profiles"] = {
+                symbol: str(
+                    Path(__file__).resolve().parents[1]
+                    / "config"
+                    / "risk"
+                    / "XAUUSD_op"
+                    / "risk-v1.json"
+                )
+            }
         if signal_override.get("reentry_chain") is not None:
             signal_sets["test"]["reentry_chain"] = signal_override["reentry_chain"]
         if signal_override.get("signal_cooldown_seconds") is not None:

@@ -616,6 +616,7 @@ def derive_condition_policy(
     max_losing_streak_budget: int = 5,
     shadow_confidence: float = 0.80,
     min_shadow_trades: int = 8,
+    include_score: bool = True,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Build the static condition-risk envelope from discovery outcomes only."""
     breakeven = 1.0 / (1.0 + payout)
@@ -695,9 +696,14 @@ def derive_condition_policy(
             if action == "cautious":
                 cautious_probability = min(0.99, round(breakeven + 0.01, 6))
                 policy["min_probability"] = cautious_probability
-                policy["min_score"] = round(
-                    _score_floor_for_probability(curve, cautious_probability), 6
-                )
+                if include_score:
+                    policy["min_score"] = round(
+                        _score_floor_for_probability(curve, cautious_probability), 6
+                    )
+                else:
+                    policy["min_expected_value"] = round(
+                        cautious_probability * (1.0 + payout) - 1.0, 6
+                    )
                 policy["cooldown_multiplier"] = 2.0
             else:
                 policy["cooldown_multiplier"] = 1.0
@@ -1476,6 +1482,127 @@ def fit_profiles(
             render_fit_markdown(results), encoding="utf-8"
         )
     return results
+
+
+RISK_CONFIG_ROOT = ROOT / "config" / "risk"
+
+
+def risk_profile_path_for(asset: str, profile_id: str = "risk-v1") -> Path:
+    return RISK_CONFIG_ROOT / str(asset) / f"{profile_id}.json"
+
+
+def fit_trained_risk_profiles(
+    *,
+    assets: Optional[Sequence[str]] = None,
+    payout: float = PAYOUT,
+    write: bool = True,
+    min_support: int = 200,
+) -> Dict[str, Any]:
+    """Derive pinned condition-risk profiles for trained asset lanes.
+
+    The policy is derived from discovery candidate outcomes for the asset and
+    uses trained-style cautious floors (probability + expected value) rather
+    than the manual score curve. Package-specific out-of-sample refinement is
+    recorded in the report metadata for v5 promotion work.
+    """
+    import pandas as pd
+
+    wanted = list(assets or ("US2000_N", "XAUUSD_op", "USSPX500_N", "USOUSD_op", "DXY"))
+    report: Dict[str, Any] = {
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "payout": payout,
+        "assets": {},
+    }
+    for asset in wanted:
+        parquet_path = DEFAULT_PARQUET.parent / f"{asset}.parquet"
+        if not parquet_path.is_file():
+            raise ValueError(f"discovery parquet not found for {asset}: {parquet_path}")
+        frame = pd.read_parquet(parquet_path)
+        records = frame.to_dict("records")
+        discovery = [row for row in records if row.get("split") == "discovery"]
+        if not discovery:
+            raise ValueError(f"parquet has no discovery rows for {asset}")
+        caps = derive_caps(discovery)
+        prepared = prepare_rows(discovery, caps=caps)
+        curve = CalibrationCurve()
+        condition_risk, metrics = derive_condition_policy(
+            prepared,
+            curve,
+            {},
+            payout=payout,
+            min_support=min_support,
+            include_score=False,
+        )
+        condition_risk["profile_id"] = f"{asset}-risk-v1"
+        condition_risk["asset"] = asset
+        action_counts = dict(
+            Counter(
+                policy.get("action", "allow")
+                for policy in (condition_risk.get("conditions") or {}).values()
+            )
+        )
+        fit_metadata = {
+            "asset": asset,
+            "profile_id": f"{asset}-risk-v1",
+            "source_parquet": str(parquet_path),
+            "source_split": "discovery",
+            "provenance": "synthetic_5s",
+            "payout": payout,
+            "breakeven": round(1.0 / (1.0 + payout), 6),
+            "condition_action_counts": action_counts,
+            "condition_risk_scenarios": len(metrics),
+            "derivation": "all_candidate_discovery_conditions",
+            "note": (
+                "Trained risk profile derived from discovery candidate outcomes; "
+                "refine with out-of-sample v5 package decisions at promotion time."
+            ),
+        }
+        path = risk_profile_path_for(asset)
+        if write:
+            payload = {
+                "schema_version": "1.0.0",
+                "profile_id": f"{asset}-risk-v1",
+                "asset": asset,
+                "condition_risk": condition_risk,
+                "fit_metadata": fit_metadata,
+            }
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps(payload, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+        report["assets"][asset] = {
+            "risk_profile_path": str(path),
+            "asset": asset,
+            "profile_id": f"{asset}-risk-v1",
+            "condition_action_counts": action_counts,
+            "condition_metrics": metrics,
+            "fit_metadata": fit_metadata,
+        }
+    report_dir = ANALYSIS_ROOT / "trained_risk"
+    report_dir.mkdir(parents=True, exist_ok=True)
+    (report_dir / "risk_profiles.json").write_text(
+        json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    lines = [
+        "# Trained risk profiles",
+        "",
+        f"Payout {payout} / breakeven {round(1.0 / (1.0 + payout), 6)}.",
+        "Derived from discovery candidate outcomes per asset; cautious floors use probability + expected value.",
+        "",
+        "| Asset | Wait | Cautious | Allow | Scenarios |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for asset, entry in report["assets"].items():
+        counts = entry["condition_action_counts"]
+        lines.append(
+            f"| {asset} | {counts.get('wait', 0)} | {counts.get('cautious', 0)} | "
+            f"{counts.get('allow', 0)} | {len(entry['condition_metrics'])} |"
+        )
+    (report_dir / "risk_profiles.md").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8"
+    )
+    return report
 
 
 def render_fit_markdown(results: Mapping[str, Any]) -> str:

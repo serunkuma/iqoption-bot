@@ -61,13 +61,16 @@ Every account uses the same lanes. `Settings.symbols`, `lane(symbol)`, `with_lan
 | `signal_cooldown_seconds` | Set-level cooldown (default 60s when omitted by a calibration) |
 | `packages` | Trained set: `symbol -> manifest path`; every lane needs a manifest unless `calibration_path` is given |
 | `profiles` | Manual set: `symbol -> pinned static profile path` (mirrors trained `packages`); resolved once per lane at startup |
+| `risk_profiles` | Trained set: `symbol -> pinned static risk profile path` (`condition_risk` envelope); required for every event-driven trained lane |
 | `calibration_path` | Direct calibration file for legacy/rule/cycle sets |
 
 Committed sets:
 
-- `trained_v4`: `mode: trained`, `reentry_chain: chainG`, `signal_cooldown_seconds: 60`, paper-scope `packages` for all five lanes (`data/models/{asset}/v4.json`).
-- `trained_v4_live`: `mode: trained`, `reentry_chain: chainF`, `signal_cooldown_seconds: 60`, live-scope `packages` (`data/models/{asset}/v4-live.json`). A live account expects `promotion_scope: live` even under `--paper`; a demo account expects `paper`.
+- `trained_v4`: `mode: trained`, `reentry_chain: chainG`, `signal_cooldown_seconds: 60`, paper-scope `packages` for all five lanes (`data/models/{asset}/v4.json`) plus `risk_profiles` (`config/risk/{asset}/risk-v1.json`).
+- `trained_v4_live`: `mode: trained`, `reentry_chain: chainF`, `signal_cooldown_seconds: 60`, live-scope `packages` (`data/models/{asset}/v4-live.json`) plus the same pinned `risk_profiles`. A live account expects `promotion_scope: live` even under `--paper`; a demo account expects `paper`.
 - `manual`: `mode: manual`, pinned static `profiles: {"XAUUSD_op": "config/manual/XAUUSD_op/gold-v1.json"}`.
+
+Trained risk profiles (`config/risk/{asset}/risk-v1.json`) are pinned per asset in `signal_sets.<trained>.risk_profiles`; every event-driven trained lane requires one and fails closed at startup if missing/invalid. They carry the same `condition_risk` schema used by manual profiles: hierarchical `volatility.state` / `+auction_state.label` / `+walk_relation` conditions with `allow` / `cautious` / `wait`, condition drawdown/streak limits, and shadow recovery. Trained `cautious` policies use probability + expected-value floors (no manual score curve) and force fixed stake / no ladder or dynamic amplification. `tools manual fit-trained-risk` derives these profiles from discovery candidate outcomes (`data/analysis/manual/trained_risk/risk_profiles.{json,md}`); refine them with out-of-sample v5 package decisions at promotion time.
 
 Manual configuration (`config/manual/`):
 

@@ -321,6 +321,13 @@
         "USSPX500_N": "data/models/USSPX500_N/v4.json",
         "USOUSD_op": "data/models/USOUSD_op/v4.json",
         "DXY": "data/models/DXY/v4.json"
+      },
+      "risk_profiles": {
+        "US2000_N": "config/risk/US2000_N/risk-v1.json",
+        "XAUUSD_op": "config/risk/XAUUSD_op/risk-v1.json",
+        "USSPX500_N": "config/risk/USSPX500_N/risk-v1.json",
+        "USOUSD_op": "config/risk/USOUSD_op/risk-v1.json",
+        "DXY": "config/risk/DXY/risk-v1.json"
       }
     },
     "trained_v4_live": {
@@ -335,6 +342,13 @@
         "USSPX500_N": "data/models/USSPX500_N/v4-live.json",
         "USOUSD_op": "data/models/USOUSD_op/v4-live.json",
         "DXY": "data/models/DXY/v4-live.json"
+      },
+      "risk_profiles": {
+        "US2000_N": "config/risk/US2000_N/risk-v1.json",
+        "XAUUSD_op": "config/risk/XAUUSD_op/risk-v1.json",
+        "USSPX500_N": "config/risk/USSPX500_N/risk-v1.json",
+        "USOUSD_op": "config/risk/USOUSD_op/risk-v1.json",
+        "DXY": "config/risk/DXY/risk-v1.json"
       }
     },
     "manual": {

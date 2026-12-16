@@ -29,6 +29,12 @@ state below.
   `XAUUSD_op/gold-v1.json`, the pinned static gold manual profile with
   `condition_risk`. There is no registry, router, auto-route, hysteresis, or
   mid-run profile switching.
+- `config/risk/{asset}/risk-v1.json` holds pinned trained risk profiles
+  (`condition_risk`); `signal_sets.trained_v4` / `trained_v4_live` require
+  `risk_profiles.<symbol>` for every lane. Manual and trained share
+  `ConditionRiskController`; v5 promotion should derive trained profiles from
+  package out-of-sample decisions (`tools manual fit-trained-risk` currently
+  derives discovery candidate profiles).
 - `config/playbooks/v1/` is the frozen playbook/scorecard bundle;
   `config/playbooks/matcher-policy.json` holds the four probability bands,
   derived matcher features, vetoes, and sizing weights.

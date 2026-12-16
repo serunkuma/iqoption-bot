@@ -62,6 +62,8 @@ class SignalSettings:
     reentry_chain: Optional[str] = None
     signal_cooldown_seconds: Optional[float] = None
     trained_manifest: Optional[Path] = None
+    #: Pinned static risk profile for trained event-driven lanes.
+    risk_profile_path: Optional[Path] = None
     signal_set: str = ""
 
 
@@ -254,6 +256,8 @@ class SignalSetSettings:
     packages: Mapping[str, Path] = field(default_factory=dict)
     #: Manual profile pinned per asset symbol (mirrors trained ``packages``).
     profiles: Mapping[str, Path] = field(default_factory=dict)
+    #: Trained risk profiles pinned per asset symbol (condition_risk envelopes).
+    risk_profiles: Mapping[str, Path] = field(default_factory=dict)
     calibration_path: Optional[Path] = None
 
 
@@ -459,6 +463,16 @@ class Settings:
                             f"trained package manifest is missing for "
                             f"{lane.asset.symbol}: {manifest}"
                         )
+                if signal.risk_profile_path is None:
+                    raise SettingsError(
+                        f"trained lane {lane.asset.symbol} has no pinned risk profile"
+                    )
+                risk_profile = self.resolve(signal.risk_profile_path)
+                if not risk_profile.is_file():
+                    raise SettingsError(
+                        f"trained risk profile is missing for "
+                        f"{lane.asset.symbol}: {risk_profile}"
+                    )
             elif signal.mode == "manual":
                 if signal.calibration_path is None:
                     raise SettingsError(
@@ -635,6 +649,7 @@ def _parse_signal_set(
         "signal_cooldown_seconds",
         "packages",
         "profiles",
+        "risk_profiles",
         "calibration_path",
     }
     unknown = set(raw) - allowed
@@ -713,6 +728,24 @@ def _parse_signal_set(
             raise SettingsError(
                 f"manual signal set {name!r} requires pinned profiles per asset"
             )
+    risk_profiles_raw = raw.get("risk_profiles")
+    risk_profiles: dict[str, Path] = {}
+    if risk_profiles_raw is not None:
+        risk_map = _mapping(risk_profiles_raw, f"signal_sets.{name}.risk_profiles")
+        for symbol, value in risk_map.items():
+            text = str(value or "").strip()
+            if not text:
+                raise SettingsError(
+                    f"signal_sets.{name}.risk_profiles.{symbol} must be a profile path"
+                )
+            risk_profiles[str(symbol)] = storage_path_like(text, root)
+    if mode == "trained" and engine == "event_driven":
+        missing_risk = [symbol for symbol in lane_symbols if symbol not in risk_profiles]
+        if missing_risk:
+            raise SettingsError(
+                f"trained signal set {name!r} is missing pinned risk_profiles for: "
+                f"{', '.join(missing_risk)}"
+            )
     if (
         mode == "trained"
         and engine == "event_driven"
@@ -731,6 +764,7 @@ def _parse_signal_set(
         signal_cooldown_seconds=cooldown,
         packages=packages,
         profiles=profiles,
+        risk_profiles=risk_profiles,
         calibration_path=calibration_path,
     )
 
@@ -1115,6 +1149,7 @@ def _resolved_signal_settings(
                 reentry_chain=signal_set.reentry_chain,
                 signal_cooldown_seconds=signal_set.signal_cooldown_seconds,
                 trained_manifest=manifest,
+                risk_profile_path=signal_set.risk_profiles.get(lane.symbol),
                 signal_set=signal_set.name,
             )
         return SignalSettings(
@@ -1125,6 +1160,7 @@ def _resolved_signal_settings(
             reentry_chain=signal_set.reentry_chain,
             signal_cooldown_seconds=signal_set.signal_cooldown_seconds,
             trained_manifest=manifest,
+            risk_profile_path=signal_set.risk_profiles.get(lane.symbol),
             signal_set=signal_set.name,
         )
     if signal_set.engine == "event_driven" and signal_set.mode == "manual":
@@ -1408,6 +1444,8 @@ def load_settings(
         signal = lane.signal
         if signal.trained_manifest is not None:
             calibration_files.append(signal.trained_manifest)
+        if signal.risk_profile_path is not None:
+            calibration_files.append(signal.risk_profile_path)
         if signal.calibration_path is not None:
             calibration_files.append(signal.calibration_path)
     effective_kill = selected.kill_switch_path or global_kill_switch

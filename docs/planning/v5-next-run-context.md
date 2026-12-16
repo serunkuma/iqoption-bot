@@ -24,6 +24,12 @@ Status: Planning
   bands and a `condition_risk` allow/cautious/wait envelope. No router,
   auto-route, hysteresis, or mid-run profile switching. Select with
   `accounts.<name>.signal_set = "manual"`.
+- **Trained risk profiles:** `signal_sets.trained_v4`/`trained_v4_live`
+  pin `risk_profiles.<symbol> -> config/risk/{asset}/risk-v1.json` (required
+  for every lane). These carry the same `condition_risk` schema as manual
+  profiles; trained cautious uses probability/expected-value floors, fixed-only
+  stake and no ladder progression. `ConditionRiskController` is shared by both
+  modes; journal rows record `condition`.
 - **Manual admission:** the four bands in
   `config/playbooks/matcher-policy.json` are a hard gate: `below_breakeven` /
   unknown deny, `edge_low` fixed stake only, `edge_moderate` cap 1.5,

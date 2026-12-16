@@ -24,7 +24,7 @@ active per process.
 
 ```json
 "signal_sets": {
-  "my_set": {"engine": "event_driven", "mode": "trained", "packages": {"US2000_N": "data/models/US2000_N/v4.json"}}
+  "my_set": {"engine": "event_driven", "mode": "trained", "packages": {"US2000_N": "data/models/US2000_N/v4.json"}, "risk_profiles": {"US2000_N": "config/risk/US2000_N/risk-v1.json"}}
 },
 "accounts": {
   "demo": {"kind": "demo", "balance_id": 108121381, "bridge_port": 8767, "signal_set": "my_set", ...}
@@ -238,18 +238,36 @@ candidate. An opposite-direction candidate inside the gap is `signal_conflict`;
 other in-gap competition is `no_clear_signal`; either means stay out with no
 signal.
 
-Manual profile images live in `config/manual/`: `scoring.json` shared offline
-base defaults and `XAUUSD_op/gold-v1.json`, a full pinned static profile
-(weights, caps, fitted curve, allowed families, score/probability floors, gate,
-cooldown, per-profile data-derived probability bands, and static
-`condition_risk`). There is no registry, router, auto-route, hysteresis, or
-mid-run switching. The profile is loaded once and hashed at startup; manual
-admission/sizing use its bands and condition policy (`allow` / `cautious` /
-`wait`, with runtime drawdown/streak and shadow-recovery state only). Every
-candidate decision is appended to the decision
-journal (`engines/storage/decisions.py`) with canonical reason codes, scores,
-`probability_band` (replacing the old 5-point bucket), playbook/model opinions,
-active profile, candidate rank, `clear_winner`, and `signal_conflict`; see
+Manual and trained event-driven lanes share `ConditionRiskController`
+(`engines/risk/condition.py`). Manual profiles embed `condition_risk`; trained
+signal sets pin a per-asset risk profile (`signal_sets.<trained>.risk_profiles.<symbol>`,
+default `config/risk/{asset}/risk-v1.json`), validated and loaded once. Both
+paths apply the same condition `allow`/`cautious`/`wait` actions, shadow-outcome
+tracking, realized condition drawdown/losing-streak breaches, and shadow
+posterior-confidence recovery. Trained `cautious` uses probability and
+expected-value floors (no manual score curve), forces fixed stake and disables
+martingale/dynamic amplification; `RiskEngine` reads the signal's condition
+block. Journal rows carry the condition record. Legacy non-package trained
+inference fails closed when a pinned risk profile is present. No risk/profile
+switching exists mid-run.
+
+Manual profiles are pinned static configurations in `config/manual/`:
+`scoring.json` shared offline base defaults and
+`XAUUSD_op/gold-v1.json` (all ten families, weights/caps/curve, derived
+probability bands, score floors, gate, cooldown, static `condition_risk`).
+There is no registry, router, auto-route, hysteresis, or mid-run switching.
+Manual admission/sizing use the pinned profile's bands and condition policy.
+
+`filters` and `directional` models remain path-feature contracts
+(`FILTER_FEATURE_SCHEMA_VERSION` / `PATH_MODEL_FEATURE_SCHEMA_VERSION`); event
+features may include optional hour-control terms without invalidating v4
+packages. v5 promotion should refine trained risk profiles from out-of-sample
+package decisions; current pinned risk profiles are derived from discovery
+candidate outcomes by `tools manual fit-trained-risk`. Every candidate decision
+is appended to the decision journal (`engines/storage/decisions.py`) with
+canonical reason codes, scores, `probability_band` (replacing the old 5-point
+bucket), playbook/model opinions, static profile/risk identity, candidate rank,
+`clear_winner`, and `signal_conflict`; see
 [Manual Mode and Decision Journal](23_MANUAL_MODE_AND_DECISION_JOURNAL.md) and
 [V5 Model Build Playbook](24_V5_MODEL_BUILD_PLAYBOOK.md).
 
