@@ -48,14 +48,14 @@ class SignalCooldownTest(unittest.TestCase):
         )
         self.assertEqual(60.0, manual_scoring.get("signal_cooldown_seconds"))
         profile_payload = json.loads(
-            Path("config", "manual", "XAUUSD_op", "gold-v1.json").read_text(
+            Path("config", "manual", "XAUUSD_op", "balanced.json").read_text(
                 encoding="utf-8"
             )
         )
         cooldown = profile_payload.get("signal_cooldown_seconds")
         self.assertIsInstance(cooldown, (int, float))
         self.assertIn(float(cooldown), (45.0, 60.0, 75.0))
-        self.assertEqual("gold-v1", profile_payload.get("profile_id"))
+        self.assertEqual("balanced", profile_payload.get("profile_id"))
 
     def test_simulate_placements_uses_sixty_second_default(self) -> None:
         rows = [

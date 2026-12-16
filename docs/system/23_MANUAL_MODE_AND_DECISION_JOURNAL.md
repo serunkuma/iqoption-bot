@@ -105,7 +105,7 @@ Manual mode can be automated without mutating files during a run:
 
 - The manual signal set pins exactly one static profile per asset symbol
   (`signal_sets.manual.profiles.<symbol> -> path`; gold uses
-  `config/manual/XAUUSD_op/gold-v1.json`). It is resolved once at startup,
+  `config/manual/XAUUSD_op/balanced.json`). It is resolved once at startup,
   validated, and hashed; there is **no registry, router, auto-route,
   hysteresis, or mid-run profile switching**.
 - Each pinned profile is a full fitted trading configuration (weights, caps,
@@ -127,11 +127,11 @@ Manual mode can be automated without mutating files during a run:
   drawdown/losing-streak breaches move that condition to wait; recovery uses
   the static shadow posterior-confidence rule. Only runtime condition-risk
   state changes; profile/calibration/wiring stay static.
-- Offline profile fitting and split backtests (`tools manual fit-profiles`,
-  `tools manual offline-backtest`) fit only on discovery, derive bands and
-  condition policies from discovery evidence, and report holdout /
-  live-validation results with strict promotion (holdout Wilson lower >
-  break-even and live EV >= 0).
+- Offline profile search and split backtests (`tools manual search-profiles`,
+  `tools manual offline-backtest`) fit on discovery only (model variants,
+  condition actions, probability floors, gates, cooldowns, risk budgets),
+  select conservative/balanced/aggressive candidates, evaluate holdout/live
+  without tuning, and leave promotion manual.
 - Every decision row records the static profile identity/hash plus
   `condition` (key, action, policy, condition drawdown/streak/shadow state).
 - No settings or calibration files are edited mid-run; a new profile requires

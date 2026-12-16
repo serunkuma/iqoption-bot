@@ -19,10 +19,11 @@ Status: Planning
   `trained_v4`, fixed $1, max 5 open); `live1` (bridge `8766`, pinned live
   balance, `trained_v4_live`, fixed $1, max 5 open, no martingale).
 - **Lanes:** `US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op`, `DXY`.
-- **Manual set:** `signal_sets.manual.profiles.<symbol> -> path`; gold pins
-  `config/manual/XAUUSD_op/gold-v1.json`, a static full profile with derived
-  bands and a `condition_risk` allow/cautious/wait envelope. No router,
-  auto-route, hysteresis, or mid-run profile switching. Select with
+- **Manual set:** `signal_sets.manual.profiles.<symbol> -> path`; gold has
+  searched candidates `config/manual/XAUUSD_op/{conservative,balanced,aggressive}.json`
+  and currently pins `balanced.json`, a static full profile with profile
+  probability bands and a `condition_risk` allow/cautious/wait envelope. No
+  router, auto-route, hysteresis, or mid-run profile switching. Select with
   `accounts.<name>.signal_set = "manual"`.
 - **Trained risk profiles:** `signal_sets.trained_v4`/`trained_v4_live`
   pin `risk_profiles.<symbol> -> config/risk/{asset}/risk-v1.json` (required

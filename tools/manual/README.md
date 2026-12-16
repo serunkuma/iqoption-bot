@@ -35,8 +35,8 @@ is used; never opens the bridge or places orders.
 # export learning-loop dataset joining decision journal + context card + label
 .\.venv\Scripts\python.exe -m tools manual dataset --run latest --output data\event_datasets\manual\latest.jsonl
 
-# offline gold manual-profile fitting and split backtest (parquet only)
-.\.venv\Scripts\python.exe -m tools manual fit-profiles --asset XAUUSD_op
+# search conservative/balanced/aggressive manual profiles (discovery fit, holdout/live reported)
+.\.venv\Scripts\python.exe -m tools manual search-profiles --asset XAUUSD_op
 .\.venv\Scripts\python.exe -m tools manual offline-backtest --asset XAUUSD_op
 
 # derive pinned trained risk profiles for every asset
@@ -46,18 +46,15 @@ is used; never opens the bridge or places orders.
 .\.venv\Scripts\python.exe -m tools manual offline-backtest --asset XAUUSD_op --profile balanced --json
 ```
 
-`fit-profiles` reads a split-tagged discovery parquet (`data/playbooks/v1/discovery/{asset}.parquet`),
-derives evidence caps and non-negative evidence weights per family on discovery
-only, fits the score→probability calibration curve, derives probability bands
-and a `condition_risk` envelope (hierarchical `volatility.state` /
-`auction_state.label` / `walk_relation` conditions mapped to `allow` /
-`cautious` / `wait`, with condition drawdown/streak limits and shadow-recovery
-rules) from discovery evidence, searches gate/cooldown combinations with the
-envelope active, and writes JSON/Markdown reports under
-`data/analysis/manual/{asset}/`. It rewrites the single pinned static profile
-at `config/manual/{asset}/gold-v1.json` unless `--no-write` is passed; the
-profile is pinned per asset in `signal_sets.manual.profiles.<symbol>` and is
-never switched mid-run. `offline-backtest` re-loads the pinned profile through
+`search-profiles` (and the legacy `fit-profiles` alias) reads a split-tagged
+discovery parquet (`data/playbooks/v1/discovery/{asset}.parquet`), fits model
+variants on discovery only, searches condition action thresholds, probability
+floors, context gates, cooldowns, and condition-risk budgets, selects
+conservative/balanced/aggressive profiles, and writes JSON/Markdown reports
+under `data/analysis/manual/{asset}/`. It writes
+`config/manual/{asset}/{conservative,balanced,aggressive}.json` unless
+`--no-write` is passed; the account pins one chosen profile statically in
+`signal_sets.manual.profiles.<symbol>` (currently `balanced.json`). `offline-backtest` re-loads the pinned profile through
 the same validation path as runtime and reports discovery, holdout, and
 live-validation stats (trades, win rate, EV, Wilson CI, drawdown, losing
 streak, reliability, per-condition actions). Neither command opens the bridge

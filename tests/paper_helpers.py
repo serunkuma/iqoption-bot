@@ -79,7 +79,7 @@ def write_settings(
             profile_path = str(
                 manual.get("profile_path")
                 or manual.get("calibration_path")
-                or "config/manual/XAUUSD_op/gold-v1.json"
+                or "config/manual/XAUUSD_op/balanced.json"
             )
             profiles = {symbol: profile_path}
         signal_sets["manual"] = {

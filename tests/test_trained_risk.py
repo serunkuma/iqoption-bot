@@ -226,7 +226,7 @@ class TrainedRiskTest(unittest.TestCase):
                         / "config"
                         / "manual"
                         / "XAUUSD_op"
-                        / "gold-v1.json"
+                        / "balanced.json"
                     )
                 },
             },

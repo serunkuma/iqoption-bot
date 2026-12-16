@@ -789,6 +789,16 @@ def _parser() -> argparse.ArgumentParser:
     trained_risk.add_argument("--payout", type=float, default=0.86)
     trained_risk.add_argument("--no-write", action="store_true")
     trained_risk.add_argument("--json", action="store_true")
+
+    search = sub.add_parser(
+        "search-profiles",
+        help="Search three tiered manual profiles (conservative/balanced/aggressive) on discovery",
+    )
+    search.add_argument("--asset", default="XAUUSD_op")
+    search.add_argument("--parquet", default=None)
+    search.add_argument("--payout", type=float, default=0.86)
+    search.add_argument("--no-write", action="store_true")
+    search.add_argument("--json", action="store_true")
     return parser
 
 
@@ -799,15 +809,34 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (AttributeError, ValueError):
         pass
     args = _parser().parse_args(list(argv) if argv is not None else None)
-    if args.command in ("fit-profiles", "offline-backtest", "fit-trained-risk"):
+    if args.command in ("fit-profiles", "offline-backtest", "fit-trained-risk", "search-profiles"):
         from tools.manual.offline import (
             DEFAULT_PARQUET,
             backtest_saved_profiles,
             fit_profiles,
             fit_trained_risk_profiles,
         )
+        from tools.manual.search import search_profiles
 
         try:
+            if args.command in ("search-profiles", "fit-profiles"):
+                parquet = Path(args.parquet) if args.parquet else DEFAULT_PARQUET
+                if not parquet.is_absolute():
+                    parquet = ROOT / parquet
+                report = search_profiles(
+                    parquet,
+                    payout=float(args.payout),
+                    report_write=True,
+                    write_profiles=not bool(args.no_write),
+                )
+                if args.json:
+                    print(json.dumps(report, indent=2, sort_keys=True, default=str))
+                else:
+                    print(
+                        "profile search written: "
+                        f"{report['written_profiles'] if report.get('written_profiles') else 'report only'}"
+                    )
+                return 0
             if args.command == "fit-trained-risk":
                 report = fit_trained_risk_profiles(
                     assets=args.asset,

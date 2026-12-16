@@ -26,8 +26,9 @@ state below.
 - `settings.test.json` is a local gitignored full-copy sandbox selected by
   runner commands with `--test`; tools always read `settings.json`.
 - `config/manual/` contains `scoring.json` (shared offline base defaults) and
-  `XAUUSD_op/gold-v1.json`, the pinned static gold manual profile with
-  `condition_risk`. There is no registry, router, auto-route, hysteresis, or
+  `XAUUSD_op/{conservative,balanced,aggressive}.json`, three searched
+  all-family static gold manual profiles with `condition_risk`; `balanced.json`
+  is currently pinned. There is no registry, router, auto-route, hysteresis, or
   mid-run profile switching.
 - `config/risk/{asset}/risk-v1.json` holds pinned trained risk profiles
   (`condition_risk`); `signal_sets.trained_v4` / `trained_v4_live` require

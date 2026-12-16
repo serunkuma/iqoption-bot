@@ -158,7 +158,7 @@ class CandidateFamilyCoexistenceTest(unittest.TestCase):
         profiles = load_saved_profiles()
         self.assertEqual({"XAUUSD_op"}, set(profiles))
         profile = profiles["XAUUSD_op"]
-        self.assertEqual("gold-v1", profile.profile_id)
+        self.assertEqual("balanced", profile.profile_id)
         self.assertIn("continuation", profile.weights[2])
         self.assertTrue(profile.condition_risk.get("conditions"))
 

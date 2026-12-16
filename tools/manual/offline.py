@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
@@ -152,7 +152,21 @@ def _p90(values: Sequence[float], fallback: float) -> float:
     return value if math.isfinite(value) and value > 1e-9 else float(fallback)
 
 
-def derive_caps(discovery_rows: Sequence[Mapping[str, Any]]) -> EvidenceCaps:
+def _p_quantile(
+    values: Sequence[float], quantile: float, fallback: float
+) -> float:
+    if not values:
+        return float(fallback)
+    ordered = sorted(values)
+    q = max(0.0, min(1.0, float(quantile)))
+    index = min(len(ordered) - 1, int(round(q * (len(ordered) - 1))))
+    value = float(ordered[index])
+    return value if math.isfinite(value) and value > 1e-9 else float(fallback)
+
+
+def derive_caps(
+    discovery_rows: Sequence[Mapping[str, Any]], *, quantile: float = 0.90
+) -> EvidenceCaps:
     """Derive evidence scales from discovery-only raw measurements."""
     defaults = EvidenceCaps()
     buckets: Dict[str, List[float]] = defaultdict(list)
@@ -210,19 +224,22 @@ def derive_caps(discovery_rows: Sequence[Mapping[str, Any]]) -> EvidenceCaps:
             footprint = max(0.0, mfe - abs(mae))
             if footprint > 0:
                 buckets["walk_footprint"].append(footprint)
+    def q(values: Sequence[float], fallback: float) -> float:
+        return _p_quantile(values, quantile, fallback)
+
     caps = {
-        "location": _p90(buckets["location"], defaults.location),
-        "acceptance": _p90(buckets["acceptance"], defaults.acceptance),
-        "turn": _p90(buckets["turn"], defaults.turn),
-        "drive": _p90(buckets["drive"], defaults.drive),
-        "coiling": _p90(buckets["coiling"], defaults.coiling),
-        "relation": _p90(buckets["relation"], defaults.relation),
-        "leader": _p90(buckets["leader"], defaults.leader),
-        "spell": _p90(buckets["spell"], defaults.spell),
+        "location": q(buckets["location"], defaults.location),
+        "acceptance": q(buckets["acceptance"], defaults.acceptance),
+        "turn": q(buckets["turn"], defaults.turn),
+        "drive": q(buckets["drive"], defaults.drive),
+        "coiling": q(buckets["coiling"], defaults.coiling),
+        "relation": q(buckets["relation"], defaults.relation),
+        "leader": q(buckets["leader"], defaults.leader),
+        "spell": q(buckets["spell"], defaults.spell),
         "edge_visits": defaults.edge_visits,
-        "walk_alignment": _p90(buckets["walk_alignment"], defaults.walk_alignment),
+        "walk_alignment": q(buckets["walk_alignment"], defaults.walk_alignment),
         "walk_persistence": 1.0,
-        "walk_footprint": _p90(buckets["walk_footprint"], defaults.walk_footprint),
+        "walk_footprint": q(buckets["walk_footprint"], defaults.walk_footprint),
     }
     return EvidenceCaps(**caps)
 
@@ -360,6 +377,8 @@ def fit_weights(
     *,
     caps: EvidenceCaps,
     min_family_rows: int = 120,
+    l2: float = 0.05,
+    pooled: bool = False,
 ) -> Dict[str, Dict[str, float]]:
     """Fit non-negative evidence weights per event family on discovery only."""
     prepared = [
@@ -372,7 +391,7 @@ def fit_weights(
         for row in prepared
     ]
     pooled_labels = [1 if row.get("outcome") == "win" else 0 for row in prepared]
-    pooled = _fit_nonnegative_logistic(pooled_matrix, pooled_labels)
+    pooled = _fit_nonnegative_logistic(pooled_matrix, pooled_labels, l2=l2)
     if pooled is None:
         uniform = 1.0 / len(EVIDENCE_NAMES)
         pooled_weights = {name: uniform for name in EVIDENCE_NAMES}
@@ -385,14 +404,14 @@ def fit_weights(
     output: Dict[str, Dict[str, float]] = {}
     for family, rows in sorted(families.items()):
         labels = [1 if row.get("outcome") == "win" else 0 for row in rows]
-        if len(rows) < min_family_rows or len(set(labels)) < 2:
+        if pooled or len(rows) < min_family_rows or len(set(labels)) < 2:
             output[family] = dict(pooled_weights)
             continue
         matrix = [
             [float(row["_evidence"].get(name, 0.0)) for name in EVIDENCE_NAMES]
             for row in rows
         ]
-        fitted = _fit_nonnegative_logistic(matrix, labels)
+        fitted = _fit_nonnegative_logistic(matrix, labels, l2=l2)
         if fitted is None:
             output[family] = dict(pooled_weights)
         else:
@@ -914,37 +933,28 @@ def simulate_profile(
         last_entry: Optional[float] = None
         last_key: Dict[Tuple[int, str], float] = {}
         condition_state = new_condition_state()
-        pending_shadow: List[Dict[str, Any]] = []
-        pending_realized: List[Dict[str, Any]] = []
+        pending_shadow: deque = deque()
+        pending_realized: deque = deque()
 
         def _process_due(timestamp: float) -> None:
-            nonlocal pending_shadow, pending_realized
-            still_shadow: List[Dict[str, Any]] = []
-            for pending in pending_shadow:
-                if float(pending["expiry"]) <= timestamp:
-                    entry = condition_entry(condition_state, pending["key"])
-                    record_shadow_outcome(entry, pending["outcome"])
-                    bucket = condition_stats[pending["key"]]
-                    bucket["shadow_trades"] += 1
-                    if pending["outcome"] == "win":
-                        bucket["shadow_wins"] += 1
-                else:
-                    still_shadow.append(pending)
-            pending_shadow = still_shadow
-            still_realized: List[Dict[str, Any]] = []
-            for pending in pending_realized:
-                if float(pending["expiry"]) <= timestamp:
-                    entry = condition_entry(condition_state, pending["key"])
-                    record_realized_outcome(
-                        entry,
-                        pending["outcome"],
-                        pending["profit"],
-                        timestamp=timestamp,
-                        policy=pending["policy"],
-                    )
-                else:
-                    still_realized.append(pending)
-            pending_realized = still_realized
+            while pending_shadow and float(pending_shadow[0]["expiry"]) <= timestamp:
+                pending = pending_shadow.popleft()
+                entry = condition_entry(condition_state, pending["key"])
+                record_shadow_outcome(entry, pending["outcome"])
+                bucket = condition_stats[pending["key"]]
+                bucket["shadow_trades"] += 1
+                if pending["outcome"] == "win":
+                    bucket["shadow_wins"] += 1
+            while pending_realized and float(pending_realized[0]["expiry"]) <= timestamp:
+                pending = pending_realized.popleft()
+                entry = condition_entry(condition_state, pending["key"])
+                record_realized_outcome(
+                    entry,
+                    pending["outcome"],
+                    pending["profit"],
+                    timestamp=timestamp,
+                    policy=pending["policy"],
+                )
 
         for row in ordered:
             timestamp = float(row.get("timestamp") or 0.0)
@@ -1135,7 +1145,7 @@ def brier(labels: Sequence[int], probabilities: Sequence[float]) -> Optional[flo
 # Profile search and materialisation
 
 
-PROFILE_ID = "gold-v1"
+PROFILE_ID = "balanced"
 PROFILE_DESCRIPTION = (
     "Static data-fitted gold manual profile covering all ten event families "
     "with a condition-aware risk envelope (allow/cautious/wait)."

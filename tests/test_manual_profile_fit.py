@@ -266,7 +266,7 @@ class RuntimeProfileTest(unittest.TestCase):
             frozenset(profile.allowed_families),
             trigger.decision_engine.allowed_families,
         )
-        self.assertEqual("gold-v1", trigger._manual_profile_meta["profile_id"])
+        self.assertEqual("balanced", trigger._manual_profile_meta["profile_id"])
         self.assertNotEqual(
             [dict(band) for band in profile.probability_bands],
             trigger._global_probability_bands,
@@ -285,14 +285,14 @@ class RuntimeProfileTest(unittest.TestCase):
             self.assertFalse(hasattr(trigger, "_select_manual_profile"))
             self.assertFalse(hasattr(trigger, "_activate_manual_profile"))
             self.assertIs(before, trigger.calibration)
-            self.assertEqual("gold-v1", trigger._manual_profile_meta["profile_id"])
+            self.assertEqual("balanced", trigger._manual_profile_meta["profile_id"])
 
     def test_saved_profiles_load_as_full_fitted_profiles(self) -> None:
         profiles = load_saved_profiles()
         self.assertEqual({"XAUUSD_op"}, set(profiles))
         for symbol, calibration in profiles.items():
             self.assertEqual("manual", calibration.mode)
-            self.assertEqual("gold-v1", calibration.profile_id)
+            self.assertEqual("balanced", calibration.profile_id)
             self.assertTrue(calibration.calibration.fitted, symbol)
             self.assertGreater(calibration.calibration.slope, 0.0)
             self.assertEqual(12, len(calibration.evidence_caps.__dataclass_fields__))
@@ -515,7 +515,10 @@ class ConditionRiskTest(unittest.TestCase):
         snapshot, event = snapshot_and_event()
         profile = load_saved_profiles()["XAUUSD_op"]
         calibration = profile.with_overrides(
-            {"decision": {"min_score_by_level": {1: 0.0, 2: 0.0, 3: 0.0}}}
+            {
+                "decision": {"min_score_by_level": {1: 0.0, 2: 0.0, 3: 0.0}},
+                "context_card": {"gate": {"enabled": False}},
+            }
         )
         calibration = replace(
             calibration,

@@ -217,7 +217,7 @@ workflow and gates.
 
 Manual mode remains a decision layer over shared event candidates, not a
 separate engine. It is selected per account by setting `signal_set` to
-`manual` pins `config/manual/XAUUSD_op/gold-v1.json` for gold). The
+`manual` pins `config/manual/XAUUSD_op/balanced.json` for gold). The
 manual decision is hard-gated by the canonical probability bands from
 `config/playbooks/matcher-policy.json`: `below_breakeven` or unknown probability
 denies; `edge_low` allows fixed stake only; `edge_moderate`/`edge_high` allow
@@ -253,10 +253,12 @@ switching exists mid-run.
 
 Manual profiles are pinned static configurations in `config/manual/`:
 `scoring.json` shared offline base defaults and
-`XAUUSD_op/gold-v1.json` (all ten families, weights/caps/curve, derived
-probability bands, score floors, gate, cooldown, static `condition_risk`).
-There is no registry, router, auto-route, hysteresis, or mid-run switching.
-Manual admission/sizing use the pinned profile's bands and condition policy.
+`XAUUSD_op/{conservative,balanced,aggressive}.json`, three full all-family
+profiles (weights/caps/curve, probability bands, score floors, gate, cooldown,
+static `condition_risk`). `balanced.json` is currently pinned; switching tier is
+a startup edit of `signal_sets.manual.profiles.XAUUSD_op`, never a mid-run
+switch. Manual admission/sizing use the pinned profile's bands and condition
+policy.
 
 `filters` and `directional` models remain path-feature contracts
 (`FILTER_FEATURE_SCHEMA_VERSION` / `PATH_MODEL_FEATURE_SCHEMA_VERSION`); event

@@ -146,17 +146,17 @@ class AccountResolutionTest(unittest.TestCase):
         self.assertEqual("manual", settings.signal_set_name)
         self.assertEqual("manual", settings.signal.mode)
         self.assertEqual(
-            "config/manual/XAUUSD_op/gold-v1.json",
+            "config/manual/XAUUSD_op/balanced.json",
             raw["signal_sets"]["manual"]["profiles"]["XAUUSD_op"],
         )
         self.assertEqual(
-            (ROOT / "config" / "manual" / "XAUUSD_op" / "gold-v1.json").resolve(),
+            (ROOT / "config" / "manual" / "XAUUSD_op" / "balanced.json").resolve(),
             settings.signal.calibration_path.resolve(),
         )
         settings.validate_for_mode()
         lane = build_lane(settings.with_lane("XAUUSD_op"))
         self.assertEqual("manual", lane.calibration.mode)
-        self.assertEqual("gold-v1", lane.calibration.profile_id)
+        self.assertEqual("balanced", lane.calibration.profile_id)
         self.assertIn("continuation", lane.calibration.weights[2])
         self.assertTrue(lane.calibration.condition_risk.get("conditions"))
         self.assertAlmostEqual(0.005, lane.calibration.min_tick_size("XAUUSD_op"))
