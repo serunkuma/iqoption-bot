@@ -36,7 +36,7 @@ from iqoption_api import (
     Rejected,
     Timeout,
 )
-from engines.risk.stake import build_stake_policy
+from engines.risk.engine import RiskEngine
 from iqoption_api.models import Order
 from settings import Settings
 
@@ -81,9 +81,11 @@ class BlitzExecutionEngine:
         # One portfolio per process; a lone engine (tests, tools) gets its own.
         self.portfolio = portfolio or Portfolio(settings, live_ledger=live_ledger)
         self._live_ledger = live_ledger or self.portfolio.live_ledger
-        self.stake_policy = build_stake_policy(
+        self.risk_engine = RiskEngine(
             settings, asset=getattr(settings.asset, "symbol", None)
         )
+        # Backwards-compatible name: the risk engine exposes the stake policy surface.
+        self.stake_policy = self.risk_engine
         self.min_payout = int(
             min_payout if min_payout is not None else settings.execution.min_payout
         )
@@ -115,12 +117,12 @@ class BlitzExecutionEngine:
                 f"balance {self._balance.id} is a demo balance; the live lane "
                 "requires a real account"
             )
-        required_stake = float(self.stake_policy.current_amount())
+        required_stake = float(self.risk_engine.current_amount())
         if float(self._balance.amount) < required_stake:
             level = int(getattr(self.stake_policy, "current_level", 1))
             raise IQOptionError(
                 f"balance {self._balance.id} holds {self._balance.amount:g}, "
-                f"below the required martingale level {level} stake "
+                f"below the required {self.risk_engine.stake_mode} level {level} stake "
                 f"{required_stake:g}; refusing to start"
                 if getattr(self.settings.execution, "martingale", None)
                 and self.settings.execution.martingale.enabled
@@ -310,6 +312,8 @@ class BlitzExecutionEngine:
         signal: Signal,
         tick_time: float,
         price: float,
+        *,
+        risk_decision: Optional[Any] = None,
     ) -> Optional[TradeRecord]:
         if self._active is not None:
             self._event("order_skipped", reason="open_trade")
@@ -370,8 +374,26 @@ class BlitzExecutionEngine:
                     age=round(float(payout_age or 0.0), 1),
                 )
                 return None
-        stake = float(self.stake_policy.current_amount())
-        level = int(getattr(self.stake_policy, "current_level", 1))
+        if risk_decision is None:
+            risk_decision = self.risk_engine.evaluate(
+                signal,
+                playbook_decision=(signal.context_snapshot or {}).get(
+                    "playbook_decision"
+                ),
+                balance=(
+                    float(self._balance.amount) if self._balance is not None else None
+                ),
+                payout=float(payout_percent) / 100.0,
+            )
+        if not risk_decision.allowed:
+            self._event(
+                "order_skipped",
+                reason=risk_decision.reason,
+                risk_decision=risk_decision.to_dict(),
+            )
+            return None
+        stake = float(risk_decision.stake)
+        level = int(risk_decision.level)
         decision = self._guard.check(
             now=float(tick_time),
             stake=stake,
@@ -395,6 +417,8 @@ class BlitzExecutionEngine:
             direction=direction,
             stake=stake,
             martingale_level=level,
+            stake_mode=risk_decision.stake_mode,
+            risk_decision=risk_decision.to_dict(),
             payout=payout_percent,
             duration=duration,
             signal_entry=float(signal.entry_price),
@@ -447,7 +471,10 @@ class BlitzExecutionEngine:
             raw=dict(order.raw),
             martingale_level=level,
             signal_context=_signal_context(
-                signal, duration, martingale_level=level
+                signal,
+                duration,
+                martingale_level=level,
+                risk_decision=risk_decision.to_dict(),
             ),
         )
         self._active = trade
@@ -706,6 +733,11 @@ class BlitzExecutionEngine:
             "guard": self._guard.to_dict(),
             "portfolio": self.portfolio.status(),
             "stake_policy": self.stake_policy.snapshot(),
+            "risk_engine": {
+                "stake_mode": self.risk_engine.stake_mode,
+                "base_stake": self.risk_engine.base_stake,
+                "policy_hash": self.risk_engine.policy_hash,
+            },
             "account": {
                 "id": self._balance.id if self._balance is not None else self.balance_id,
                 "type": self._balance.type if self._balance is not None else None,
@@ -768,10 +800,15 @@ class BlitzExecutionEngine:
 
 
 def _signal_context(
-    signal: Signal, duration: int, *, martingale_level: int = 1
+    signal: Signal,
+    duration: int,
+    *,
+    martingale_level: int = 1,
+    risk_decision: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     context = {
         "martingale_level": int(martingale_level),
+        "risk_decision": dict(risk_decision) if risk_decision is not None else None,
         "signal_timestamp": float(signal.timestamp),
         "signal_expires_at": float(signal.signal_expires_at or 0.0),
         "duration_seconds": duration,

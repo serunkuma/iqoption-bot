@@ -1009,6 +1009,46 @@ def render_context_card_markdown(card: Mapping[str, Any]) -> str:
             f"EV {_fmt_num(trained.get('expected_value'), 4)}, "
             f"admitted={trained.get('admitted')}, reason={trained.get('reason')} |"
         )
+    decision = card.get("playbook_decision")
+    if isinstance(decision, Mapping) and decision:
+        scorecard = decision.get("scorecard") or {}
+        sizing = decision.get("sizing") or {}
+        risk = decision.get("risk_expectancy") or {}
+        lines.append("")
+        lines.append(
+            f"**Playbook decision:** `{decision.get('playbook_id') or 'none'}` "
+            f"status={decision.get('status')} confidence={decision.get('confidence')} "
+            f"decision={decision.get('decision')} eligible={decision.get('eligible')} "
+            f"score={scorecard.get('total_score')}/{scorecard.get('min_total')} "
+            f"reason={decision.get('reason')}"
+        )
+        if decision.get("vetoes"):
+            lines.append(f"- Vetoes: {', '.join(str(v) for v in decision.get('vetoes') or [])}")
+        if scorecard.get("axes"):
+            axis_bits = [
+                f"{axis_id}={int((axis_data or {}).get('score', 0))}/"
+                f"{int((axis_data or {}).get('max_score', 0))}"
+                for axis_id, axis_data in scorecard["axes"].items()
+            ]
+            lines.append("- Axis scores: " + ", ".join(axis_bits))
+        if risk:
+            lines.append(
+                f"- Risk/expectancy: p={risk.get('probability_used')} "
+                f"({risk.get('probability_source')}) edge={risk.get('edge')} "
+                f"EV={risk.get('expected_value')} band={risk.get('probability_band')} "
+                f"cap={risk.get('band_cap')} conviction={risk.get('conviction')}"
+            )
+        setup = decision.get("setup") or {}
+        trigger = decision.get("trigger") or {}
+        invalidation = decision.get("invalidation") or {}
+        if setup or trigger or invalidation:
+            lines.append(
+                f"- Setup/trigger/invalidation: {setup.get('auction_state')} / "
+                f"{trigger.get('trigger_level')} / {invalidation.get('text') or 'n/a'} "
+                f"(clarity={invalidation.get('clarity')})"
+            )
+        if decision.get("investigate"):
+            lines.append("- **Investigate:** manual/model strong disagreement flagged")
     if card.get("missing_sections"):
         lines.append("")
         lines.append(f"Missing/partial sections: {', '.join(card.get('missing_sections') or [])}")

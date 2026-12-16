@@ -1,0 +1,99 @@
+{
+  "schema_version": "1.0.0",
+  "policy_id": "iq-matcher-policy",
+  "policy_version": "1",
+  "description": "Matcher-policy overlay: derived discretionary features, extra vetoes, conviction weights and probability-band caps. The scorecard and frozen playbook are never edited by this policy.",
+  "probability_bands": [
+    {
+      "id": "below_breakeven",
+      "min_probability": 0.0,
+      "cap": 1.0
+    },
+    {
+      "id": "edge_low",
+      "min_probability": 0.5376,
+      "cap": 1.25
+    },
+    {
+      "id": "edge_moderate",
+      "min_probability": 0.58,
+      "cap": 1.5
+    },
+    {
+      "id": "edge_high",
+      "min_probability": 0.62,
+      "cap": 2.0
+    }
+  ],
+  "conviction_weights": {
+    "score_margin": 0.3,
+    "weighted_axis_score": 0.25,
+    "probability_edge": 0.25,
+    "alignment": 0.2
+  },
+  "sizing_axis_weights": {
+    "location": 0.18,
+    "context": 0.2,
+    "trigger": 0.22,
+    "structure": 0.12,
+    "volatility_session": 0.08,
+    "risk_expectancy": 0.12,
+    "path_180s": 0.08
+  },
+  "probability_edge_target": 0.65,
+  "model_manual_disagreement_threshold": 0.15,
+  "model_manual_disagreement_action": "flag",
+  "discretionary": {
+    "middle_of_range": {
+      "range_pos_low": 0.25,
+      "range_pos_high": 0.75,
+      "abs_net_move_atr3_below": 0.5
+    },
+    "trend_net_move_atr3": 0.5,
+    "strong_trend_net_move_atr3": 1.0,
+    "always_in_net_move_atr3": 0.75
+  },
+  "vetoes": [
+    {
+      "id": "news_window",
+      "field": "news_window",
+      "op": "is_true"
+    },
+    {
+      "id": "middle_of_range_no_invalidation",
+      "when": {
+        "all": [
+          {
+            "field": "location.available",
+            "op": "is_true"
+          },
+          {
+            "field": "location.range_pos_8",
+            "op": "between",
+            "value": [
+              0.25,
+              0.75
+            ]
+          },
+          {
+            "field": "tick_walk_180s.abs_net_move_atr3",
+            "op": "lt",
+            "value": 0.5
+          },
+          {
+            "field": "structure.failed_breakout",
+            "op": "is_false"
+          },
+          {
+            "field": "auction_state.label",
+            "op": "not_in",
+            "value": [
+              "rejection",
+              "balance"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

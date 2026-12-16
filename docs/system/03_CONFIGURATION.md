@@ -116,6 +116,7 @@ to `ws://127.0.0.1:<port>`).
 | `payout_refresh_seconds` | `30.0` | Non-negative; `0` disables the refresh |
 | `payout_max_age_seconds` | `90.0` | Positive; a stale quote is re-requested before an order |
 | `martingale` | disabled | Optional recovery ladder: `enabled` (bool, default `false`), `payout_rate` (default `0.86`, must not exceed the effective payout floor), `max_level` (positive int, default `3`; any depth), `amounts` (`level_1..level_N`, positive and strictly increasing; `level_1 == stake`), `on_bust` (`reset` default or `halt`), `halt_scope` (`lane` default or `account`, used when `on_bust=halt`). A draw keeps the current level/streak. When enabled, lane stake overrides must equal `level_1` |
+| `dynamic_stake` | disabled | Optional conviction-scaled stake (mutually exclusive with `martingale`): `enabled`, `max_multiplier` (>= 1, default 2.0), `max_stake` (optional, >= stake), `max_stake_pct_balance` (0..1, 0 disables), `stake_step` (positive, default 0.01). Base stake is the minimum; requires `playbook.enabled` |
 
 Paper mode fails closed when `payout` is `null`, because profit and breakeven are
 undefined without it. Demo mode ignores `payout` and uses the broker quote; it
@@ -123,6 +124,21 @@ fails closed when the quote is below `min_payout`.
 
 `tools martingale calc|set|show|reset` owns the ladder arithmetic, settings
 edits, and persisted per-asset streak state. See [tools/martingale/README.md](../../tools/martingale/README.md).
+
+## `playbook`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Enable the runtime playbook matcher; false means mode `off` |
+| `version` | `v1` | Frozen bundle under `config/playbooks/{version}/`, hash-verified |
+| `mode` | `off` | `off`, `shadow` (log decisions only), or `enforce` (gate signals) |
+| `policy_path` | `config/playbooks/matcher-policy.json` | Separate matcher-policy overlay (derived features, extra vetoes, sizing bands/conviction) |
+| `scorecard_path` | `null` | Optional separate scorecard override; pinned by hash in decisions |
+| `allow_statuses` | `["validated"]` | Playbook statuses permitted to pass under `enforce`; `watch` remains shadow-only by default |
+
+Settings, matcher policy, scorecard, and frozen bundle are snapshotted at run
+start and never change mid-run. Dynamic stake reads the matcher decision, so
+`execution.dynamic_stake.enabled` requires `playbook.enabled`.
 
 ---
 

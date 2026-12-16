@@ -133,6 +133,92 @@ class MartingaleSettings:
 
 
 @dataclass(frozen=True)
+class DynamicStakeSettings:
+    """Conviction-scaled stake policy (disabled by default; base is the floor)."""
+
+    enabled: bool = False
+    max_multiplier: float = 2.0
+    max_stake: Optional[float] = None
+    max_stake_pct_balance: float = 0.0
+    stake_step: float = 0.01
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.enabled, bool):
+            raise ValueError("dynamic_stake.enabled must be a boolean")
+        try:
+            multiplier = float(self.max_multiplier)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("dynamic_stake.max_multiplier must be numeric") from exc
+        if multiplier < 1.0:
+            raise ValueError("dynamic_stake.max_multiplier must be >= 1.0")
+        object.__setattr__(self, "max_multiplier", multiplier)
+        if self.max_stake is not None:
+            try:
+                max_stake = float(self.max_stake)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("dynamic_stake.max_stake must be numeric") from exc
+            if max_stake <= 0:
+                raise ValueError("dynamic_stake.max_stake must be positive")
+            object.__setattr__(self, "max_stake", max_stake)
+        try:
+            percentage = float(self.max_stake_pct_balance)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "dynamic_stake.max_stake_pct_balance must be numeric"
+            ) from exc
+        if not 0.0 <= percentage <= 1.0:
+            raise ValueError(
+                "dynamic_stake.max_stake_pct_balance must be between 0 and 1"
+            )
+        object.__setattr__(self, "max_stake_pct_balance", percentage)
+        try:
+            step = float(self.stake_step)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("dynamic_stake.stake_step must be numeric") from exc
+        if step <= 0:
+            raise ValueError("dynamic_stake.stake_step must be positive")
+        object.__setattr__(self, "stake_step", step)
+
+
+@dataclass(frozen=True)
+class PlaybookSettings:
+    """Static matcher configuration snapshotted at run start."""
+
+    enabled: bool = False
+    version: str = "v1"
+    mode: str = "off"
+    policy_path: Path = Path("config/playbooks/matcher-policy.json")
+    scorecard_path: Optional[Path] = None
+    allow_statuses: Tuple[str, ...] = ("validated",)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.enabled, bool):
+            raise ValueError("playbook.enabled must be a boolean")
+        mode = str(self.mode or "off").strip().lower()
+        if mode not in ("off", "shadow", "enforce"):
+            raise ValueError("playbook.mode must be 'off', 'shadow', or 'enforce'")
+        if self.enabled and mode == "off":
+            raise ValueError("playbook.enabled requires mode 'shadow' or 'enforce'")
+        if not self.enabled:
+            mode = "off"
+        object.__setattr__(self, "mode", mode)
+        version = str(self.version or "").strip()
+        if not version:
+            raise ValueError("playbook.version is required")
+        object.__setattr__(self, "version", version)
+        statuses = tuple(str(item).strip().lower() for item in self.allow_statuses)
+        if not statuses or any(
+            item not in ("validated", "watch", "excluded") for item in statuses
+        ):
+            raise ValueError(
+                "playbook.allow_statuses must contain validated/watch/excluded"
+            )
+        object.__setattr__(self, "allow_statuses", statuses)
+        if self.scorecard_path is not None:
+            object.__setattr__(self, "scorecard_path", Path(self.scorecard_path))
+
+
+@dataclass(frozen=True)
 class ExecutionSettings:
     stake: float
     payout: Optional[float]
@@ -157,6 +243,18 @@ class ExecutionSettings:
     max_open_trades_per_asset: int = 1
     #: Optional payout-aware recovery ladder; disabled keeps fixed stake.
     martingale: MartingaleSettings = field(default_factory=MartingaleSettings)
+    #: Optional conviction-scaled stake; mutually exclusive with martingale.
+    dynamic_stake: DynamicStakeSettings = field(
+        default_factory=DynamicStakeSettings
+    )
+
+    @property
+    def stake_mode(self) -> str:
+        if self.dynamic_stake.enabled:
+            return "dynamic"
+        if self.martingale.enabled:
+            return "martingale"
+        return "fixed"
 
 
 @dataclass(frozen=True)
@@ -198,6 +296,8 @@ class Settings:
     reporting: ReportingSettings
     repo_root: Path
     source_path: Path
+    #: Static matcher configuration; snapshotted at run start.
+    playbook: PlaybookSettings = field(default_factory=PlaybookSettings)
 
     def resolve(self, value: str | Path) -> Path:
         path = Path(value)
@@ -339,6 +439,12 @@ class Settings:
                 payload["execution"][key] = str(value)
         for key, value in payload["storage"].items():
             payload["storage"][key] = str(value)
+        playbook = payload.get("playbook")
+        if isinstance(playbook, dict):
+            for key in ("policy_path", "scorecard_path"):
+                value = playbook.get(key)
+                if value is not None:
+                    playbook[key] = str(value)
         return payload
 
 
@@ -599,6 +705,17 @@ def load_settings(
         "execution.payout_max_age_seconds",
     )
     martingale = _parse_martingale(execution_raw.get("martingale"))
+    dynamic_stake = _parse_dynamic_stake(execution_raw.get("dynamic_stake"))
+    if martingale.enabled and dynamic_stake.enabled:
+        raise SettingsError(
+            "execution.martingale and execution.dynamic_stake are mutually "
+            "exclusive; enable at most one stake mode"
+        )
+    if dynamic_stake.enabled and dynamic_stake.max_stake is not None:
+        if float(dynamic_stake.max_stake) + 1e-9 < float(stake):
+            raise SettingsError(
+                "execution.dynamic_stake.max_stake must be at least execution.stake"
+            )
     if martingale.amounts:
         if abs(float(martingale.amounts[0]) - float(stake)) > 1e-9:
             raise SettingsError(
@@ -625,6 +742,8 @@ def load_settings(
                     f"{lane.symbol!r} stake {lane_stake:g} differs from "
                     f"level_1 {float(martingale.amounts[0]):g}"
                 )
+
+    playbook = _parse_playbook(payload.get("playbook"), root)
 
     storage_raw = _mapping(payload.get("storage"), "storage")
     def storage_path(key: str, default: str = "") -> Path:
@@ -685,6 +804,7 @@ def load_settings(
             demo_journal_path=storage_path_like(demo_journal_value, root),
             max_open_trades_per_asset=max_per_asset,
             martingale=martingale,
+            dynamic_stake=dynamic_stake,
         ),
         storage=StorageSettings(
             data_root=storage_path("data_root"),
@@ -705,6 +825,7 @@ def load_settings(
         ),
         repo_root=root,
         source_path=source_path,
+        playbook=playbook,
     )
 
 
@@ -804,6 +925,96 @@ def _parse_martingale(raw: Any) -> MartingaleSettings:
         )
     except ValueError as exc:
         raise SettingsError(f"execution.martingale: {exc}") from exc
+
+
+def _parse_dynamic_stake(raw: Any) -> DynamicStakeSettings:
+    if raw is None:
+        return DynamicStakeSettings()
+    if not isinstance(raw, Mapping):
+        raise SettingsError("execution.dynamic_stake must be an object")
+    allowed = {
+        "enabled",
+        "max_multiplier",
+        "max_stake",
+        "max_stake_pct_balance",
+        "stake_step",
+    }
+    unknown = set(raw) - allowed
+    if unknown:
+        raise SettingsError(
+            f"unknown execution.dynamic_stake keys: {sorted(unknown)}"
+        )
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise SettingsError("execution.dynamic_stake.enabled must be a boolean")
+    try:
+        return DynamicStakeSettings(
+            enabled=enabled,
+            max_multiplier=float(raw.get("max_multiplier", 2.0)),
+            max_stake=(
+                None
+                if raw.get("max_stake") is None
+                else float(raw.get("max_stake"))
+            ),
+            max_stake_pct_balance=float(
+                raw.get("max_stake_pct_balance", 0.0)
+            ),
+            stake_step=float(raw.get("stake_step", 0.01)),
+        )
+    except (TypeError, ValueError) as exc:
+        raise SettingsError(f"execution.dynamic_stake: {exc}") from exc
+
+
+def _parse_playbook(raw: Any, root: Path) -> PlaybookSettings:
+    if raw is None:
+        return PlaybookSettings()
+    if not isinstance(raw, Mapping):
+        raise SettingsError("playbook must be an object")
+    allowed = {
+        "enabled",
+        "version",
+        "mode",
+        "policy_path",
+        "scorecard_path",
+        "allow_statuses",
+    }
+    unknown = set(raw) - allowed
+    if unknown:
+        raise SettingsError(f"unknown playbook keys: {sorted(unknown)}")
+    enabled = raw.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise SettingsError("playbook.enabled must be a boolean")
+    mode = str(raw.get("mode", "shadow" if enabled else "off")).strip().lower()
+    version = str(raw.get("version", "v1")).strip()
+    policy_value = str(
+        raw.get("policy_path", "config/playbooks/matcher-policy.json")
+    ).strip()
+    if not policy_value:
+        raise SettingsError("playbook.policy_path is required")
+    scorecard_raw = raw.get("scorecard_path")
+    scorecard_value = None
+    if scorecard_raw is not None:
+        scorecard_value = str(scorecard_raw).strip()
+        if not scorecard_value:
+            raise SettingsError("playbook.scorecard_path must be non-empty")
+    statuses_raw = raw.get("allow_statuses", ["validated"])
+    if isinstance(statuses_raw, str) or not isinstance(statuses_raw, (list, tuple)):
+        raise SettingsError("playbook.allow_statuses must be a list")
+    try:
+        return PlaybookSettings(
+            enabled=enabled,
+            version=version,
+            mode=mode,
+            policy_path=storage_path_like(policy_value, root),
+            scorecard_path=(
+                None
+                if scorecard_value is None
+                else storage_path_like(scorecard_value, root)
+            ),
+            allow_statuses=tuple(str(item) for item in statuses_raw),
+        )
+    except ValueError as exc:
+        raise SettingsError(f"playbook: {exc}") from exc
 
 
 def storage_path_like(value: str, root: Path) -> Path:

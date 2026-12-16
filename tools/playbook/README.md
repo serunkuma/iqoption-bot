@@ -1,9 +1,9 @@
 # playbook
 
 Build a versioned, static, asset-agnostic event playbook and its initial manual
-scorecard from historical tick data. The frozen bundle is a data document, not
-a runtime matcher: the playbook matcher is built separately and must not edit a
-frozen version.
+scorecard from historical tick data. The runtime matcher
+(`engines/signal/event_driven/playbook_matcher.py`) reads the frozen bundle
+read-only plus a separate matcher policy and must never edit a frozen version.
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools playbook <command> [args]
@@ -23,6 +23,7 @@ frozen version.
 | `data/playbooks/{version}/draft_playbook.json` | Draft entries with discovery evidence |
 | `data/playbooks/{version}/draft_scorecard.json` | Discovery-calibrated manual scorecard |
 | `data/playbooks/{version}/validation.{md,json}` | Gate results and per-split evidence |
+| `data/playbooks/{version}/matcher_evaluation.{md,json}` | Runtime matcher decisions, vetoes, sizing bands, and fixed-vs-dynamic sizing simulation |
 | `config/playbooks/{version}/playbook.json` | Frozen playbook |
 | `config/playbooks/{version}/scorecard.json` | Frozen initial manual scorecard |
 | `config/playbooks/{version}/manifest.json` | Frozen bundle metadata and SHA-256 hashes |
@@ -155,6 +156,71 @@ Outcomes:
 
 Every frozen playbook carries its status, confidence, evidence, missed gates,
 scorecard reference, invalidation, and required evidence.
+
+---
+
+## Runtime matcher and matcher policy
+
+The runtime matcher lives in `engines/signal/event_driven/playbook_matcher.py`
+and is loaded from the frozen bundle plus a separate static matcher policy
+(`config/playbooks/matcher-policy.json`). It never edits the frozen playbook or
+scorecard.
+
+```powershell
+# evaluate a candidate ledger file/run or a discovery parquet
+.\.venv\Scripts\python.exe -m tools playbook match --version v1 --input data\playbooks\v1\discovery\US2000_N.parquet --limit 5
+
+# evaluate decisions, veto frequencies, sizing bands and fixed-vs-dynamic stake replay
+.\.venv\Scripts\python.exe -m tools playbook evaluate-matcher --version v1 --write
+```
+
+`match` accepts a ledger `candidates.jsonl`, a candidate JSON/JSONL file, a
+discovery parquet, or a run directory. `evaluate-matcher` reads the discovery
+parquets split by `discovery`, `holdout`, and `live_validation`, applies the
+matcher policy, and writes `data/playbooks/{version}/matcher_evaluation.{json,md}`.
+
+Matcher-policy owns:
+
+- derived discretionary features (`trend_vs_range`, `always_in`,
+  `countertrend_risk`, tide/wave/ripple alignment, invalidation clarity,
+  reading appropriateness)
+- extra vetoes (`middle_of_range_no_invalidation`, `news_window`,
+  optional strong model/manual disagreement)
+- conviction weights and sizing-axis weights
+- probability-band caps
+
+The matcher decision is a causal, JSON-safe record with:
+
+- matched playbook IDs, primary playbook, status, confidence
+- decision (`pass`, `watch_shadow`, `below_score`, `vetoed`, `no_playbook`,
+  `excluded`), eligible/trade_allowed flags, and reason
+- setup, trigger, invalidation, and risk/expectancy blocks
+- scorecard total, per-axis scores, raw values, thresholds and contributions
+- global/playbook/policy veto IDs
+- probability estimate/source, band, band cap, conviction and sizing components
+- matcher bundle/policy/scorecard hashes
+
+Manifest/settings snapshots are static for the entire run. `watch` playbooks
+are shadow-only by default; `validated` is the default `allow_statuses`.
+Strong manual/model disagreement is flagged for investigation and does not
+auto-trade; policy can optionally make it a hard veto.
+
+### Dynamic stake inputs
+
+The matcher supplies the risk engine with:
+
+- `sizing.band_cap` from the probability band (`1.0`, `1.25`, `1.5`, `2.0`)
+- `sizing.conviction` (`0..1`) from the weighted scorecard margin, weighted
+  axis score, probability edge, and multi-timeframe alignment, scaled by the
+  playbook confidence weight (watch/low → 0 amplification)
+- `sizing.probability_used`, source, components and weights
+
+The risk engine applies `base_stake * (1 + (band_cap - 1) * conviction)`,
+rounded down to `stake_step`, with `execution.stake` as the hard minimum and
+caps from `execution.dynamic_stake` (`max_multiplier`, `max_stake`,
+`max_stake_pct_balance`, balance, broker limits). Every trade journals the
+complete `risk_decision`; fixed, martingale and dynamic stake modes are
+mutually exclusive and settings never change mid-run.
 
 ## Global vetoes
 

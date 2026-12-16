@@ -135,6 +135,58 @@ and `pb-e4-rotation-liquidity-sweep-reversal`) and eight `watch` entries at low
 confidence. All statistics are replay statistics on synthetic discovery/holdout
 ticks and limited live ticks; they are not evidence of a live-tick edge.
 
+### Runtime matcher and matcher policy
+
+`engines/signal/event_driven/playbook_matcher.py` evaluates a trigger-time
+candidate and its context card against the frozen bundle. The bundle is loaded
+through `manifest.json` and hash-verified; any mismatch fails closed. A separate
+static `config/playbooks/matcher-policy.json` owns derived discretionary
+features (trend vs range, always-in, countertrend risk, tide/wave/ripple
+alignment, invalidation clarity), extra vetoes (middle-of-range without
+invalidation, news window, optional strong model/manual disagreement), conviction
+weights, sizing-axis weights, and probability-band caps. Policy tuning never
+edits the frozen playbook or scorecard.
+
+The matcher returns a causal `playbook_decision` with decision status, matched
+playbook IDs, setup/trigger/invalidation/risk blocks, scorecard axis details and
+evidence, veto IDs, probability source/band, conviction, and bundle/policy hashes.
+Every event-driven candidate ledger row and selected signal context carries the
+decision (renderable in `eval_trade` and `tools manual`). The lane `playbook`
+setting selects `off`, `shadow`, or `enforce`; `shadow` logs decisions without
+blocking orders and `enforce` gates on `eligible` (default allowed status:
+`validated`; `watch` is shadow-only and cannot amplify stake). The paper
+`settings.json` enables shadow mode for v1; live/demo settings remain unchanged
+until reviewed.
+
+### Risk engine and dynamic stake
+
+`engines/risk/engine.py` sits between the signal engine and execution. Fixed,
+martingale, and dynamic stake modes are mutually exclusive; `execution.stake`
+is the base/minimum in every mode. The risk engine receives the signal,
+`playbook_decision`, balance, payout, and optional broker cap, and returns a
+journaled `RiskDecision` consumed by paper and Blitz execution; runner calls it
+before `on_signal`. Fixed/martingale execution is unchanged in arithmetic.
+
+Dynamic stake is opt-in and disabled by default. It scales upward only from the
+base stake:
+
+- probability band gives a cap `B(p)` calibrated in the matcher policy
+  (`1.0` below breakeven, `1.25`, `1.5`, `2.0` in v1 policy);
+- matcher conviction `C` (`0..1`) combines score margin, weighted axis score,
+  probability edge, and multi-timeframe alignment, scaled to zero for non-validated
+  or non-passing decisions;
+- `stake = base * (1 + (B(p) - 1) * C)`, rounded down to `stake_step` and capped
+  by `max_multiplier`, `max_stake`, `max_stake_pct_balance`, balance, and broker
+  limits;
+- missing/uncalibrated decisions never amplify; dynamic does not chase losses and
+  does not persist a martingale streak.
+
+Settings, matcher policy, scorecard, and bundle are snapshotted at run start and
+never change mid-run; risk decisions record the policy hash. `tools playbook
+evaluate-matcher` reports matcher decisions, veto frequencies, sizing bands, and
+a fixed-vs-dynamic stake simulation; an absence of monotonic band performance or
+risk-adjusted improvement keeps dynamic disabled.
+
 ```powershell
 .\.venv\Scripts\python.exe -m tools playbook inventory
 .\.venv\Scripts\python.exe -m tools playbook scan --version v1
@@ -146,6 +198,8 @@ ticks and limited live ticks; they are not evidence of a live-tick edge.
 .\.venv\Scripts\python.exe -m tools playbook freeze --version v1
 .\.venv\Scripts\python.exe -m tools playbook verify --version v1
 .\.venv\Scripts\python.exe -m tools playbook show --version v1
+.\.venv\Scripts\python.exe -m tools playbook match --version v1 --input data\playbooks\v1\discovery\US2000_N.parquet --limit 5
+.\.venv\Scripts\python.exe -m tools playbook evaluate-matcher --version v1 --write
 ```
 
 See [`tools/playbook/README.md`](../../tools/playbook/README.md) for the full

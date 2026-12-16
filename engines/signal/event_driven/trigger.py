@@ -30,6 +30,7 @@ from .feature_schema import EVENT_TYPES, READINGS_BY_EVENT
 from .path_features import path_context_from_source
 from .filter_features import FilterFeatureBuilder
 from .package_inference import TrainedPackageEngine
+from .playbook_matcher import PlaybookMatcher, build_playbook_matcher
 from .reentry import CHAIN_NONE, ReentryPolicy
 from .trade_classification import (
     CANDIDATE_POLICY_FULL,
@@ -86,6 +87,10 @@ class TriggerEngine:
             getattr(calibration, "reentry_chain", CHAIN_NONE)
         )
         self._shadow_position: Optional[dict[str, Any]] = None
+        self.playbook_matcher: Optional[PlaybookMatcher] = (
+            build_playbook_matcher(settings) if settings is not None else None
+        )
+        self.last_playbook_decision: Optional[dict[str, Any]] = None
 
     def update_from_context(self, tick: TickData, state: RuntimeState) -> None:
         """Resolve a pending shadow-confirmation trade, if one is open."""
@@ -178,6 +183,7 @@ class TriggerEngine:
             }
             return None
 
+        self.last_playbook_decision = None
         events = self.detector.detect(state.asset, snapshot.source, result)
         if not events:
             self.last_rejection = {"gate": "no_event", "reason": "No auction event fired"}
@@ -369,14 +375,44 @@ class TriggerEngine:
             gate_failures: list[str] = []
             if gate is not None and getattr(gate, "enabled", False) and evaluation.decision is not None:
                 gate_failures = list(gate.evaluate(card or {}))
-            if gate_failures:
-                reason = ";".join(gate_failures)
+            matcher_failures: list[str] = []
+            playbook_decision = None
+            if card is not None and self.playbook_matcher is not None:
+                playbook_decision = self._evaluate_playbook(
+                    event=evaluation.event,
+                    reading=evaluation.reading,
+                    direction=evaluation.direction_label,
+                    card=card,
+                    state=state,
+                    probability_override=(
+                        evaluation.probability if evaluation.calibrated else None
+                    ),
+                    probability_source=(
+                        "manual_scorecard"
+                        if evaluation.calibrated
+                        else "scorecard_profile"
+                    ),
+                )
+                if (
+                    self.playbook_matcher.mode == "enforce"
+                    and evaluation.decision is not None
+                    and playbook_decision is not None
+                    and not playbook_decision.get("eligible")
+                ):
+                    matcher_failures.append(
+                        f"playbook_{playbook_decision.get('decision')}"
+                    )
+            failures = gate_failures + matcher_failures
+            if failures:
+                reason = ";".join(failures)
                 if card is not None:
-                    card["context_gate_failures"] = gate_failures
+                    if gate_failures:
+                        card["context_gate_failures"] = gate_failures
                     manual = card.setdefault("model_opinion", {}).setdefault("manual", {})
                     manual["admitted"] = False
                     manual["reason"] = reason
-                    manual["gate_failures"] = gate_failures
+                    if gate_failures:
+                        manual["gate_failures"] = gate_failures
                 evaluation = replace(
                     evaluation,
                     admitted=False,
@@ -384,7 +420,10 @@ class TriggerEngine:
                     decision=None,
                     context_card=card,
                 )
-                self._bump(state, "abstain:context_card")
+                self._bump(
+                    state,
+                    "abstain:context_card" if gate_failures else "abstain:playbook",
+                )
             else:
                 evaluation = replace(evaluation, context_card=card)
             gated.append(evaluation)
@@ -437,6 +476,10 @@ class TriggerEngine:
         }
         if selected_card is not None:
             details["context_card"] = selected_card
+            if isinstance(selected_card, dict) and selected_card.get(
+                "playbook_decision"
+            ) is not None:
+                details["playbook_decision"] = selected_card["playbook_decision"]
         return self._build_signal(
             event=decision.event,
             reading=decision.reading,
@@ -501,6 +544,60 @@ class TriggerEngine:
             LOGGER.exception("Context card build failed; continuing without it")
             return None
 
+    def _evaluate_playbook(
+        self,
+        *,
+        event: Any,
+        reading: str,
+        direction: str,
+        card: Optional[dict],
+        state: RuntimeState,
+        probability_override: Optional[float] = None,
+        probability_source: Optional[str] = None,
+    ) -> Optional[dict[str, Any]]:
+        if self.playbook_matcher is None:
+            return None
+        candidate = {
+            "asset": event.asset,
+            "timestamp": float(event.timestamp),
+            "entry_price": float(event.price),
+            "event_id": int(event.event_id),
+            "reading": reading,
+            "direction": str(direction).upper(),
+            "trigger_level": event.trigger_level,
+            "features": dict(event.features or {}),
+            "levels": dict(event.levels or {}),
+        }
+        payout = float(
+            getattr(state, "payout_rate", 0.0)
+            or getattr(self.calibration, "payout_floor", 0.86)
+            or 0.86
+        )
+        try:
+            decision = self.playbook_matcher.evaluate(
+                candidate,
+                card,
+                probability_override=probability_override,
+                probability_source=probability_source,
+                payout=payout,
+            )
+        except Exception:
+            LOGGER.exception("Playbook matcher failed; recording no decision")
+            if self.playbook_matcher.mode == "enforce":
+                return {
+                    "decision": "matcher_error",
+                    "eligible": False,
+                    "passed": False,
+                    "reason": "matcher_error",
+                    "playbook_id": None,
+                    "status": None,
+                }
+            return None
+        self.last_playbook_decision = decision
+        if isinstance(card, dict):
+            card["playbook_decision"] = decision
+        return decision
+
     def _emit_candidates(self, state: RuntimeState, evaluations) -> None:
         """Stream every evaluated candidate to the ledger, rejections included."""
         sink = getattr(state, "candidate_sink", None)
@@ -545,6 +642,13 @@ class TriggerEngine:
                     path_ticks=evidence.get("path_ticks"),
                     path_context=evidence.get("path_context"),
                     context_card=getattr(evaluation, "context_card", None),
+                    playbook_decision=(
+                        (getattr(evaluation, "context_card", None) or {}).get(
+                            "playbook_decision"
+                        )
+                        if isinstance(getattr(evaluation, "context_card", None), dict)
+                        else None
+                    ),
                 )
             except Exception:
                 # Ledger failures must never affect trading.
@@ -778,6 +882,31 @@ class TriggerEngine:
                 },
             )
             card_by_item[id(item)] = card
+            playbook_decision = None
+            if card is not None and self.playbook_matcher is not None:
+                playbook_decision = self._evaluate_playbook(
+                    event=item["event"],
+                    reading=item["reading"],
+                    direction=direction_label,
+                    card=card,
+                    state=state,
+                    probability_override=float(item["probability"]),
+                    probability_source="trained_model",
+                )
+                if (
+                    self.playbook_matcher.mode == "enforce"
+                    and item["action"] == "place"
+                    and playbook_decision is not None
+                    and not playbook_decision.get("eligible")
+                ):
+                    item["action"] = "skip_playbook"
+                    reason = f"playbook_{playbook_decision.get('decision')}"
+                    decision = None
+                    self._bump(state, "abstain:playbook")
+                    trained_opinion = (card.get("model_opinion") or {}).get("trained")
+                    if isinstance(trained_opinion, dict):
+                        trained_opinion["admitted"] = False
+                        trained_opinion["reason"] = reason
             evaluations.append(
                 CandidateEvaluation(
                     event=item["event"],
@@ -855,6 +984,12 @@ class TriggerEngine:
                     "gate": "shadow_probation",
                     "reason": "Shadow confirmation trade is still open",
                 }
+            elif any(item["action"] == "skip_playbook" for item in candidates):
+                self._bump(state, "abstain:playbook")
+                self.last_rejection = {
+                    "gate": "playbook",
+                    "reason": "Candidates rejected by the playbook matcher gate",
+                }
             elif any(item["action"] == "skip_reentry" for item in candidates):
                 self._bump(state, "abstain:reentry_chain")
                 self.last_rejection = {
@@ -914,6 +1049,16 @@ class TriggerEngine:
                 **(
                     {"context_card": card_by_item.get(id(best))}
                     if card_by_item.get(id(best)) is not None
+                    else {}
+                ),
+                **(
+                    {
+                        "playbook_decision": (
+                            card_by_item.get(id(best)) or {}
+                        ).get("playbook_decision")
+                    }
+                    if (card_by_item.get(id(best)) or {}).get("playbook_decision")
+                    is not None
                     else {}
                 ),
             },

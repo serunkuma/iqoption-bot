@@ -957,7 +957,37 @@ async def _consume(
             entry=signal.entry_price,
         )
         try:
-            trade = await execution.on_signal(signal, tick_time, tick.current_price)
+            risk_engine = getattr(execution, "risk_engine", None)
+            risk_decision = None
+            if risk_engine is not None:
+                balance = getattr(execution, "balance_amount", None)
+                payout = float(
+                    getattr(runtime.state, "payout_rate", 0.0)
+                    or getattr(getattr(settings, "execution", None), "payout", None)
+                    or 0.86
+                )
+                risk_decision = risk_engine.evaluate(
+                    signal,
+                    playbook_decision=(signal.context_snapshot or {}).get(
+                        "playbook_decision"
+                    ),
+                    balance=balance,
+                    payout=payout,
+                )
+                if not risk_decision.allowed:
+                    status.event(
+                        "order_skipped",
+                        reason=risk_decision.reason,
+                        risk_decision=risk_decision.to_dict(),
+                    )
+                    return
+                trade = await execution.on_signal(
+                    signal, tick_time, tick.current_price, risk_decision=risk_decision
+                )
+            else:
+                trade = await execution.on_signal(
+                    signal, tick_time, tick.current_price
+                )
         except Exception as exc:
             LOGGER.exception("Execution failed")
             runtime.state.trading_halted = True
@@ -1438,6 +1468,25 @@ def _run_check(settings: Settings) -> int:
         )
     else:
         martingale_text = "off"
+    dynamic = settings.execution.dynamic_stake
+    if dynamic.enabled:
+        dynamic_text = (
+            f"on max_multiplier={dynamic.max_multiplier:g} "
+            f"max_stake={dynamic.max_stake} "
+            f"max_stake_pct_balance={dynamic.max_stake_pct_balance:g}"
+        )
+        if plans and getattr(plans[0].lane.trigger, "playbook_matcher", None) is None:
+            raise SettingsError(
+                "execution.dynamic_stake requires playbook.enabled with shadow or enforce"
+            )
+    else:
+        dynamic_text = "off"
+    playbook_settings = settings.playbook
+    playbook_text = (
+        f"{playbook_settings.mode}:{playbook_settings.version}"
+        if playbook_settings.enabled
+        else "off"
+    )
     print(
         "check ok: "
         f"run_mode={settings.mode} adapter={adapter} "
@@ -1445,8 +1494,11 @@ def _run_check(settings: Settings) -> int:
         f"max_open_trades={settings.execution.max_open_trades} "
         f"max_open_trades_per_asset={settings.execution.max_open_trades_per_asset} "
         f"stake={settings.execution.stake:g} "
+        f"stake_mode={settings.execution.stake_mode} "
         f"max_stake={max_stake_limit(settings):g} "
         f"martingale={martingale_text} "
+        f"dynamic_stake={dynamic_text} "
+        f"playbook={playbook_text} "
         f"payout={settings.execution.payout} "
         f"min_payout={int(settings.execution.min_payout)} "
         f"kill_switch={settings.execution.kill_switch_path}"

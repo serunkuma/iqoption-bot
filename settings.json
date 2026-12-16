@@ -340,7 +340,22 @@
     "live_journal_path": "data/trade/live-orders.jsonl",
     "live_ledger_root": "data/trade/live-ledger",
     "payout_refresh_seconds": 30.0,
-    "payout_max_age_seconds": 90.0
+    "payout_max_age_seconds": 90.0,
+    "dynamic_stake": {
+      "enabled": false,
+      "max_multiplier": 2.0,
+      "max_stake": null,
+      "max_stake_pct_balance": 0.0,
+      "stake_step": 0.01
+    }
+  },
+  "playbook": {
+    "enabled": true,
+    "version": "v1",
+    "mode": "shadow",
+    "policy_path": "config/playbooks/matcher-policy.json",
+    "scorecard_path": null,
+    "allow_statuses": ["validated"]
   },
   "storage": {
     "data_root": "data",

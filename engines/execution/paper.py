@@ -8,7 +8,7 @@ from engines.contracts import RuntimeState, Signal
 
 from engines.execution.models import Settlement, TradeRecord
 from engines.execution.portfolio import Portfolio
-from engines.risk.stake import build_stake_policy
+from engines.risk.engine import RiskEngine
 from settings import Settings
 
 
@@ -29,9 +29,9 @@ class PaperExecutionEngine:
         self.run_id = run_id
         self.journal = trade_journal
         self.portfolio = portfolio or Portfolio(settings)
-        self.stake_policy = build_stake_policy(
-            settings, asset=settings.asset.symbol
-        )
+        self.risk_engine = RiskEngine(settings, asset=settings.asset.symbol)
+        # Backwards-compatible name: the risk engine exposes the stake policy surface.
+        self.stake_policy = self.risk_engine
         self._active: Optional[TradeRecord] = None
         self._sequence = 0
         self.state.active_trade = None
@@ -45,6 +45,11 @@ class PaperExecutionEngine:
     def guard(self) -> Any:
         return self.portfolio.guard
 
+    @property
+    def balance_amount(self) -> Optional[float]:
+        value = float(getattr(self.state, "session_balance", 0.0) or 0.0)
+        return value if value > 0 else None
+
     async def start(self) -> None:
         return None
 
@@ -53,6 +58,8 @@ class PaperExecutionEngine:
         signal: Signal,
         tick_time: float,
         price: float,
+        *,
+        risk_decision: Optional[Any] = None,
     ) -> Optional[TradeRecord]:
         if self._active is not None:
             return None
@@ -71,8 +78,24 @@ class PaperExecutionEngine:
         payout = float(self.settings.execution.payout or 0.0)
         if payout <= 0:
             return None
-        stake = float(self.stake_policy.current_amount())
-        level = int(self.stake_policy.current_level)
+        if risk_decision is None:
+            balance = (
+                float(self.state.session_balance)
+                if float(getattr(self.state, "session_balance", 0.0) or 0.0) > 0
+                else None
+            )
+            risk_decision = self.risk_engine.evaluate(
+                signal,
+                playbook_decision=(signal.context_snapshot or {}).get(
+                    "playbook_decision"
+                ),
+                balance=balance,
+                payout=payout,
+            )
+        if not risk_decision.allowed:
+            return None
+        stake = float(risk_decision.stake)
+        level = int(risk_decision.level)
         self._sequence += 1
         trade = TradeRecord(
             # The lane is part of the id: five lanes share one run, so a
@@ -107,6 +130,7 @@ class PaperExecutionEngine:
                     signal.confidence_is_calibrated_probability
                 ),
                 "martingale_level": level,
+                "risk_decision": risk_decision.to_dict(),
                 **{
                     key: signal.context_snapshot.get(key)
                     for key in (
@@ -115,6 +139,7 @@ class PaperExecutionEngine:
                         "reading",
                         "candidate_policy",
                         "reentry_chain",
+                        "playbook_decision",
                     )
                     if key in (signal.context_snapshot or {})
                 },
@@ -157,7 +182,7 @@ class PaperExecutionEngine:
         trade.settlement_source = "paper_tick_late" if late else "paper_tick"
         trade.status = "late_estimate" if late else "settled"
         self._write(trade, event="settlement")
-        self.stake_policy.on_settlement(outcome)
+        self.risk_engine.on_settlement(outcome)
         self._sync_state()
         self._clear()
         return Settlement(settled=True, trade=trade, reason=trade.settlement_source)
@@ -204,7 +229,12 @@ class PaperExecutionEngine:
             "asset": self.settings.asset.symbol,
             "open_trade": self._active is not None,
             "portfolio": self.portfolio.status(),
-            "stake_policy": self.stake_policy.snapshot(),
+            "stake_policy": self.risk_engine.snapshot(),
+            "risk_engine": {
+                "stake_mode": self.risk_engine.stake_mode,
+                "base_stake": self.risk_engine.base_stake,
+                "policy_hash": self.risk_engine.policy_hash,
+            },
         }
 
     def _write(self, trade: TradeRecord, *, event: str) -> None:

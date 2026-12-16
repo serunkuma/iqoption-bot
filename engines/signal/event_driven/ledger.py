@@ -130,6 +130,7 @@ class CandidateLedger:
         path_ticks: Optional[Sequence[Mapping[str, object]]] = None,
         path_context: Optional[Mapping[str, object]] = None,
         context_card: Optional[Mapping[str, object]] = None,
+        playbook_decision: Optional[Mapping[str, object]] = None,
     ) -> Optional[str]:
         """Append one candidate row and schedule its labels."""
         if not self.enabled or self._candidates is None:
@@ -194,6 +195,9 @@ class CandidateLedger:
             "sequence": dict(sequence) if sequence is not None else None,
             "context_card": (
                 None if context_card is None else dict(context_card)
+            ),
+            "playbook_decision": (
+                None if playbook_decision is None else dict(playbook_decision)
             ),
         }
         self._candidates.write(json.dumps(row, separators=(",", ":")) + "\n")

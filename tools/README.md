@@ -462,13 +462,17 @@ live under `data/playbooks/{version}/`.
 .\.venv\Scripts\python.exe -m tools playbook verify --version v1
 .\.venv\Scripts\python.exe -m tools playbook list
 .\.venv\Scripts\python.exe -m tools playbook show --version v1
+.\.venv\Scripts\python.exe -m tools playbook match --version v1 --input data\playbooks\v1\discovery\US2000_N.parquet --limit 5
+.\.venv\Scripts\python.exe -m tools playbook evaluate-matcher --version v1 --write
 ```
 
 The playbook covers all ten candidate families (5 events × 2 readings,
 including event-2 continuation / edge re-entry bounce). The initial scorecard
-has seven axes and a 17-point maximum. See
+has seven axes and a 17-point maximum. The runtime matcher reads the frozen
+bundle plus the separate `config/playbooks/matcher-policy.json`; policy tuning
+never edits the frozen playbook or scorecard. See
 [`tools/playbook/README.md`](playbook/README.md) for artifact layout, gates,
-vetoes, and calibration details.
+vetoes, matcher policy, sizing bands, and calibration details.
 
 ---
 

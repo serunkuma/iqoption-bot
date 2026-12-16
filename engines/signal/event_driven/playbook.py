@@ -188,6 +188,16 @@ def match_predicate(row: Mapping[str, Any], spec: Optional[Mapping[str, Any]]) -
         values = expected if isinstance(expected, (list, tuple, set)) else [expected]
         present = actual in values
         return present if op == "in" else not present
+    if op == "between":
+        left = _num(actual)
+        bounds = expected if isinstance(expected, (list, tuple)) else []
+        if left is None or len(bounds) != 2:
+            return False
+        low = _num(bounds[0])
+        high = _num(bounds[1])
+        if low is None or high is None:
+            return False
+        return low <= left <= high
     left = _num(actual)
     right = _num(expected)
     if left is None or right is None:

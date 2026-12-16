@@ -318,6 +318,110 @@ class MartingaleStakePolicy:
         }
 
 
+class DynamicStakePolicy:
+    """Conviction-scaled stake policy wrapper (base stake is the floor)."""
+
+    def __init__(
+        self,
+        base_stake: float,
+        *,
+        max_multiplier: float = 2.0,
+        max_stake: Optional[float] = None,
+        max_stake_pct_balance: float = 0.0,
+        stake_step: float = 0.01,
+    ) -> None:
+        if float(base_stake) <= 0:
+            raise ValueError("dynamic base stake must be positive")
+        if float(max_multiplier) < 1.0:
+            raise ValueError("dynamic max_multiplier must be >= 1.0")
+        if max_stake is not None and float(max_stake) <= 0:
+            raise ValueError("dynamic max_stake must be positive")
+        if not 0.0 <= float(max_stake_pct_balance) <= 1.0:
+            raise ValueError("dynamic max_stake_pct_balance must be 0..1")
+        if float(stake_step) <= 0:
+            raise ValueError("dynamic stake_step must be positive")
+        self.base_stake = float(base_stake)
+        self.max_multiplier = float(max_multiplier)
+        self.max_stake = None if max_stake is None else float(max_stake)
+        self.max_stake_pct_balance = float(max_stake_pct_balance)
+        self.stake_step = float(stake_step)
+
+    @property
+    def current_level(self) -> int:
+        return 1
+
+    @property
+    def max_level(self) -> int:
+        return 1
+
+    @property
+    def consecutive_losses(self) -> int:
+        return 0
+
+    @property
+    def busts(self) -> int:
+        return 0
+
+    @property
+    def last_outcome(self) -> Optional[str]:
+        return None
+
+    @property
+    def recovered_streaks(self) -> int:
+        return 0
+
+    @property
+    def halted(self) -> bool:
+        return False
+
+    @property
+    def halt_reason(self) -> Optional[str]:
+        return None
+
+    @property
+    def halt_scope(self) -> str:
+        return "lane"
+
+    @property
+    def full_bust_exposure(self) -> float:
+        return float(self.base_stake)
+
+    def amount(self) -> float:
+        return self.base_stake
+
+    def current_amount(self) -> float:
+        return self.base_stake
+
+    def on_settlement(self, outcome: Any) -> str:
+        return "unchanged"
+
+    def reset(self) -> None:
+        return None
+
+    def snapshot(self) -> Dict[str, Any]:
+        return {
+            "enabled": True,
+            "mode": "dynamic",
+            "current_level": 1,
+            "max_level": 1,
+            "current_stake": float(self.base_stake),
+            "base_stake": float(self.base_stake),
+            "max_multiplier": float(self.max_multiplier),
+            "max_stake": self.max_stake,
+            "max_stake_pct_balance": float(self.max_stake_pct_balance),
+            "stake_step": float(self.stake_step),
+            "amounts": {"level_1": float(self.base_stake)},
+            "full_bust_exposure": float(self.base_stake),
+            "consecutive_losses": 0,
+            "busts": 0,
+            "last_outcome": None,
+            "on_bust": None,
+            "halted": False,
+            "halt_reason": None,
+            "halt_scope": None,
+        }
+
+
 def martingale_state_path(settings: Any) -> Path:
     return Path(settings.storage.data_root) / "trade" / MARTINGALE_STATE_FILENAME
 
@@ -340,10 +444,17 @@ def martingale_state_key(settings: Any, asset: Optional[str] = None) -> str:
 
 
 def max_stake_limit(settings: Any) -> float:
-    martingale = getattr(settings.execution, "martingale", None)
+    execution = settings.execution
+    dynamic = getattr(execution, "dynamic_stake", None)
+    if dynamic is not None and dynamic.enabled:
+        cap = float(execution.stake) * float(dynamic.max_multiplier)
+        if dynamic.max_stake is not None:
+            cap = min(cap, float(dynamic.max_stake))
+        return cap
+    martingale = getattr(execution, "martingale", None)
     if martingale is not None and martingale.enabled and martingale.amounts:
         return float(max(martingale.amounts))
-    return float(settings.execution.stake)
+    return float(execution.stake)
 
 
 def build_stake_policy(
@@ -352,9 +463,19 @@ def build_stake_policy(
     asset: Optional[str] = None,
     store: Optional[MartingaleStateStore] = None,
 ) -> Any:
-    martingale = getattr(settings.execution, "martingale", None)
+    execution = settings.execution
+    dynamic = getattr(execution, "dynamic_stake", None)
+    if dynamic is not None and dynamic.enabled:
+        return DynamicStakePolicy(
+            execution.stake,
+            max_multiplier=dynamic.max_multiplier,
+            max_stake=dynamic.max_stake,
+            max_stake_pct_balance=dynamic.max_stake_pct_balance,
+            stake_step=dynamic.stake_step,
+        )
+    martingale = getattr(execution, "martingale", None)
     if martingale is None or not martingale.enabled:
-        return FixedStakePolicy(settings.execution.stake)
+        return FixedStakePolicy(execution.stake)
     symbol = asset or getattr(getattr(settings, "asset", None), "symbol", None)
     state_key = martingale_state_key(settings, symbol)
     state_store = store if store is not None else MartingaleStateStore(
@@ -372,6 +493,7 @@ def build_stake_policy(
 
 
 __all__ = [
+    "DynamicStakePolicy",
     "FixedStakePolicy",
     "MartingaleStakePolicy",
     "MartingaleStateStore",

@@ -2155,6 +2155,14 @@ def _build_result(
         "verdict": verdict,
         "tick_walk": tick_walk,
         "context_card": (candidate or {}).get("context_card"),
+        "playbook_decision": (
+            (candidate or {}).get("playbook_decision")
+            or ((candidate or {}).get("context_card") or {}).get("playbook_decision")
+            or ((trade or {}).get("signal_context") or {}).get("playbook_decision")
+        ),
+        "risk_decision": ((trade or {}).get("signal_context") or {}).get(
+            "risk_decision"
+        ),
         "signal": signal_payload,
         "model": {
             "package": package_info,
@@ -2481,6 +2489,20 @@ def render_text(result: Mapping[str, Any]) -> str:
         w("CONTEXT CARD")
         for line in render_context_card_markdown(context_card).splitlines():
             w("  " + line.replace("**", ""))
+    if isinstance(risk_decision, Mapping) and risk_decision:
+        w("")
+        w("RISK ENGINE DECISION")
+        w(
+            f"  mode={risk_decision.get('stake_mode')} base={_fmt_money(risk_decision.get('base_stake'))} "
+            f"stake={_fmt_money(risk_decision.get('stake'))} multiplier={risk_decision.get('multiplier')} "
+            f"level={risk_decision.get('level')} reason={risk_decision.get('reason')}"
+        )
+        w(
+            f"  probability={_fmt_pct(risk_decision.get('probability_used'))} "
+            f"source={risk_decision.get('probability_source')} band={risk_decision.get('probability_band')} "
+            f"band_cap={risk_decision.get('band_cap')} conviction={risk_decision.get('conviction')} "
+            f"cap_applied={risk_decision.get('cap_applied')}"
+        )
 
     w("")
     w("SIGNAL & MODEL RECEIPT")
@@ -2615,6 +2637,7 @@ def render_markdown(result: Mapping[str, Any]) -> str:
     context = result.get("context") or {}
     candidates = result.get("candidates") or {}
     analogs = result.get("analogs") or {}
+    risk_decision = result.get("risk_decision") or {}
     lines: List[str] = []
     w = lines.append
     w(f"# Trade Autopsy — {query.get('asset')} @ {query.get('requested_time_local')} ({query.get('timezone')})")
@@ -2656,6 +2679,16 @@ def render_markdown(result: Mapping[str, Any]) -> str:
         w("## Context card")
         w("")
         w(render_context_card_markdown(context_card))
+        w("")
+    if isinstance(risk_decision, Mapping) and risk_decision:
+        w("## Risk engine decision")
+        w("")
+        w("| Field | Value |")
+        w("|---|---|")
+        w(f"| Mode / base / stake | {risk_decision.get('stake_mode')} / {_fmt_money(risk_decision.get('base_stake'))} / {_fmt_money(risk_decision.get('stake'))} |")
+        w(f"| Multiplier / level / reason | {risk_decision.get('multiplier')} / {risk_decision.get('level')} / {risk_decision.get('reason')} |")
+        w(f"| Probability / band | {_fmt_pct(risk_decision.get('probability_used'))} / {risk_decision.get('probability_band')} (cap {risk_decision.get('band_cap')}) |")
+        w(f"| Conviction / cap applied | {risk_decision.get('conviction')} / {risk_decision.get('cap_applied')} |")
         w("")
     w("## Signal and model receipt")
     w("")

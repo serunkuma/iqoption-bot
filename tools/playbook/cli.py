@@ -43,6 +43,11 @@ from engines.signal.event_driven.playbook import (
     score_row,
 )
 from engines.signal.event_driven.playbook_scan import scan_tick_files
+from engines.signal.event_driven.playbook_matcher import (
+    PlaybookMatcher,
+    load_bundle,
+    load_matcher_policy,
+)
 from engines.signal.event_driven.replay import read_capture_csv
 from settings import SettingsError, load_settings
 from tools.playbook.templates import (
@@ -1253,6 +1258,380 @@ def cmd_walk(args: argparse.Namespace) -> int:
     return 0
 
 
+def _matcher_from_args(args: argparse.Namespace) -> PlaybookMatcher:
+    policy = load_matcher_policy(
+        getattr(args, "policy", None), repo_root=ROOT
+    )
+    bundle = load_bundle(
+        args.version,
+        repo_root=ROOT,
+        scorecard_path=getattr(args, "scorecard", None),
+    )
+    statuses = tuple(getattr(args, "allow_statuses", None) or ("validated",))
+    return PlaybookMatcher(
+        bundle,
+        policy,
+        allow_statuses=statuses,
+        default_payout=float(getattr(args, "payout", DEFAULT_PAYOUT) or DEFAULT_PAYOUT),
+        mode=str(getattr(args, "mode", "shadow") or "shadow"),
+    )
+
+
+def _iter_match_inputs(path: Path) -> Iterable[Dict[str, Any]]:
+    candidate_files: List[Path] = []
+    if path.is_dir():
+        for name in ("candidates.jsonl", "candidates.json", "*.jsonl", "*.json"):
+            matches = sorted(path.glob(name))
+            if matches:
+                candidate_files.extend(matches)
+                break
+    else:
+        candidate_files = [path]
+    if not candidate_files:
+        raise ValueError(f"no candidate input found at {path}")
+    for file_path in candidate_files:
+        if file_path.suffix.lower() == ".parquet":
+            import pandas as pd
+
+            frame = pd.read_parquet(file_path)
+            for row in frame.to_dict(orient="records"):
+                yield dict(row)
+            continue
+        if file_path.suffix.lower() == ".jsonl":
+            for line in file_path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line:
+                    payload = json.loads(line)
+                    if isinstance(payload, Mapping):
+                        yield dict(payload)
+            continue
+        payload = json.loads(file_path.read_text(encoding="utf-8"))
+        if isinstance(payload, list):
+            for item in payload:
+                if isinstance(item, Mapping):
+                    yield dict(item)
+        elif isinstance(payload, Mapping):
+            yield dict(payload)
+
+
+def cmd_match(args: argparse.Namespace) -> int:
+    matcher = _matcher_from_args(args)
+    path = Path(args.input)
+    if not path.is_absolute():
+        path = ROOT / path
+    rows = list(_iter_match_inputs(path))
+    if args.limit:
+        rows = rows[: int(args.limit)]
+    outputs: List[Dict[str, Any]] = []
+    for index, row in enumerate(rows):
+        card = row.get("context_card") if isinstance(row.get("context_card"), Mapping) else None
+        candidate = {
+            "asset": row.get("asset"),
+            "timestamp": row.get("timestamp"),
+            "event_id": row.get("event_id"),
+            "reading": row.get("reading"),
+            "direction": row.get("direction") or row.get("direction_label"),
+            "trigger_level": row.get("trigger_level"),
+            "entry_price": row.get("entry_price"),
+        }
+        if card is None and "context_card" not in row and (
+            "location.position_vs_value" in row or "location.available" in row
+        ):
+            # A discovery parquet row is already flattened.
+            decision = matcher.evaluate_row(
+                row,
+                probability_override=(
+                    row.get("probability") if args.use_row_probability else None
+                ),
+                probability_source="row_probability" if args.use_row_probability else None,
+            )
+        else:
+            decision = matcher.evaluate(
+                candidate,
+                card,
+                probability_override=(
+                    row.get("probability") if args.use_row_probability else None
+                ),
+                probability_source="row_probability" if args.use_row_probability else None,
+            )
+        outputs.append(
+            {
+                "candidate_id": row.get("candidate_id") or f"row-{index + 1}",
+                "asset": row.get("asset"),
+                "timestamp": row.get("timestamp"),
+                "event_id": row.get("event_id"),
+                "reading": row.get("reading"),
+                "direction": row.get("direction"),
+                "decision": decision,
+            }
+        )
+    if args.json:
+        print(json.dumps(outputs, indent=2, sort_keys=True, default=str))
+        return 0
+    for item in outputs:
+        decision = item["decision"]
+        sizing = decision.get("sizing") or {}
+        print(
+            f"{item['candidate_id']} {item['asset']} {item['reading']} event={item['event_id']}: "
+            f"playbook={decision.get('playbook_id')} status={decision.get('status')} "
+            f"decision={decision.get('decision')} eligible={decision.get('eligible')} "
+            f"score={(decision.get('scorecard') or {}).get('total_score')}"
+            f"/{(decision.get('scorecard') or {}).get('min_total')} "
+            f"band={sizing.get('band_id')} cap={sizing.get('band_cap')} "
+            f"conviction={sizing.get('conviction')} vetoes={decision.get('vetoes')}"
+        )
+    return 0
+
+
+def _simulate_sizing(
+    selected: Sequence[Mapping[str, Any]],
+    *,
+    payout: float,
+    base_stake: float = 1.0,
+    max_multiplier: float = 2.0,
+    stake_step: float = 0.01,
+) -> Dict[str, Any]:
+    ordered = sorted(
+        selected,
+        key=lambda item: (
+            str(item.get("asset")),
+            float(item.get("timestamp") or 0.0),
+        ),
+    )
+    fixed_pnl = 0.0
+    dynamic_pnl = 0.0
+    fixed_equity = 0.0
+    dynamic_equity = 0.0
+    fixed_peak = 0.0
+    dynamic_peak = 0.0
+    fixed_dd = 0.0
+    dynamic_dd = 0.0
+    fixed_streak = 0
+    dynamic_streak = 0
+    max_fixed_streak = 0
+    max_dynamic_streak = 0
+    bands: Dict[str, Dict[str, Any]] = {}
+    for item in ordered:
+        outcome = str(item.get("outcome") or "").lower()
+        if outcome not in ("win", "loss"):
+            continue
+        band_cap = min(float(max_multiplier), max(1.0, float(item.get("band_cap") or 1.0)))
+        conviction = max(0.0, min(1.0, float(item.get("conviction") or 0.0)))
+        multiplier = 1.0 + (band_cap - 1.0) * conviction
+        raw_stake = base_stake * multiplier
+        stake = math.floor((raw_stake / stake_step) + 1e-9) * stake_step
+        stake = max(base_stake, min(raw_stake, stake))
+        stake = round(stake, 6)
+        win = outcome == "win"
+        f_pnl = base_stake * payout if win else -base_stake
+        d_pnl = stake * payout if win else -stake
+        fixed_pnl += f_pnl
+        dynamic_pnl += d_pnl
+        fixed_equity += f_pnl
+        dynamic_equity += d_pnl
+        fixed_peak = max(fixed_peak, fixed_equity)
+        dynamic_peak = max(dynamic_peak, dynamic_equity)
+        fixed_dd = min(fixed_dd, fixed_equity - fixed_peak)
+        dynamic_dd = min(dynamic_dd, dynamic_equity - dynamic_peak)
+        if win:
+            fixed_streak = 0
+            dynamic_streak = 0
+        else:
+            fixed_streak += 1
+            dynamic_streak += 1
+            max_fixed_streak = max(max_fixed_streak, fixed_streak)
+            max_dynamic_streak = max(max_dynamic_streak, dynamic_streak)
+        band_id = str(item.get("band_id") or "unknown")
+        bucket = bands.setdefault(
+            band_id,
+            {"n": 0, "wins": 0, "losses": 0, "avg_multiplier": 0.0, "dynamic_pnl": 0.0},
+        )
+        bucket["n"] += 1
+        bucket["wins"] += 1 if win else 0
+        bucket["losses"] += 0 if win else 1
+        bucket["avg_multiplier"] += stake / base_stake
+        bucket["dynamic_pnl"] += d_pnl
+    for bucket in bands.values():
+        n = int(bucket["n"])
+        if n:
+            bucket["win_rate"] = round(bucket["wins"] / n, 6)
+            bucket["ev"] = round(bucket["win_rate"] * (1.0 + payout) - 1.0, 6)
+            bucket["avg_multiplier"] = round(bucket["avg_multiplier"] / n, 6)
+            bucket["dynamic_pnl"] = round(bucket["dynamic_pnl"], 6)
+    return {
+        "trades": sum(int(b["n"]) for b in bands.values()),
+        "base_stake": base_stake,
+        "max_multiplier": max_multiplier,
+        "fixed_pnl": round(fixed_pnl, 6),
+        "dynamic_pnl": round(dynamic_pnl, 6),
+        "fixed_max_drawdown": round(fixed_dd, 6),
+        "dynamic_max_drawdown": round(dynamic_dd, 6),
+        "fixed_max_losing_streak": max_fixed_streak,
+        "dynamic_max_losing_streak": max_dynamic_streak,
+        "bands": dict(sorted(bands.items())),
+    }
+
+
+def cmd_evaluate_matcher(args: argparse.Namespace) -> int:
+    matcher = _matcher_from_args(args)
+    frame = _load_discovery(args.version, assets=args.assets)
+    payout = float(args.payout)
+    splits = tuple(args.splits or ("discovery", "holdout", "live_validation"))
+    report: Dict[str, Any] = {
+        "schema_version": "1.0.0",
+        "bundle": matcher.policy_meta,
+        "payout": payout,
+        "matcher_mode": matcher.mode,
+        "splits": {},
+    }
+    for split in splits:
+        rows = _rows_for_split(frame, split)
+        if args.limit:
+            rows = rows[: int(args.limit)]
+        decisions: Dict[str, int] = Counter()
+        veto_counts: Dict[str, int] = Counter()
+        family_coverage: Dict[str, int] = Counter()
+        family_selected: Dict[str, int] = Counter()
+        per_playbook: Dict[str, Dict[str, Any]] = {}
+        band_counts: Dict[str, int] = Counter()
+        eligible_rows: List[Dict[str, Any]] = []
+        sizing_rows: List[Dict[str, Any]] = []
+        for row in rows:
+            decision = matcher.evaluate_row(row, payout=payout)
+            key = str(decision.get("decision") or "unknown")
+            decisions[key] += 1
+            for veto in decision.get("vetoes") or []:
+                veto_counts[str(veto)] += 1
+            family = f"{row.get('event_id')}:{row.get('reading')}"
+            if decision.get("matched_playbook_ids"):
+                family_coverage[family] += 1
+            sizing = decision.get("sizing") or {}
+            if decision.get("eligible"):
+                eligible_rows.append(row)
+                family_selected[family] += 1
+                band_counts[str(sizing.get("band_id"))] += 1
+                sizing_rows.append(
+                    {
+                        "asset": row.get("asset"),
+                        "timestamp": row.get("timestamp"),
+                        "outcome": row.get("outcome"),
+                        "band_id": sizing.get("band_id"),
+                        "band_cap": sizing.get("band_cap"),
+                        "conviction": sizing.get("conviction"),
+                    }
+                )
+                pb_id = str(decision.get("playbook_id"))
+                bucket = per_playbook.setdefault(
+                    pb_id,
+                    {
+                        "playbook_id": pb_id,
+                        "status": decision.get("status"),
+                        "n": 0,
+                        "wins": 0,
+                        "losses": 0,
+                        "ev": None,
+                        "win_rate": None,
+                        "avg_conviction": 0.0,
+                        "avg_band_cap": 0.0,
+                    },
+                )
+                outcome = str(row.get("outcome") or "").lower()
+                if outcome in ("win", "loss"):
+                    bucket["n"] += 1
+                    bucket["wins"] += 1 if outcome == "win" else 0
+                    bucket["losses"] += 1 if outcome == "loss" else 0
+                    bucket["avg_conviction"] += float(sizing.get("conviction") or 0.0)
+                    bucket["avg_band_cap"] += float(sizing.get("band_cap") or 1.0)
+        for bucket in per_playbook.values():
+            n = int(bucket["n"])
+            if n:
+                win_rate = bucket["wins"] / n
+                bucket["win_rate"] = round(win_rate, 6)
+                bucket["ev"] = round(win_rate * (1.0 + payout) - 1.0, 6)
+                bucket["avg_conviction"] = round(bucket["avg_conviction"] / n, 6)
+                bucket["avg_band_cap"] = round(bucket["avg_band_cap"] / n, 6)
+        total_rows = len(rows)
+        selected_stats: Dict[str, Any] = {
+            "n": len(eligible_rows),
+            "coverage": round(len(eligible_rows) / total_rows, 6) if total_rows else 0.0,
+        }
+        decided = [
+            row for row in eligible_rows if str(row.get("outcome") or "").lower() in ("win", "loss")
+        ]
+        if decided:
+            wins = sum(1 for row in decided if str(row.get("outcome")).lower() == "win")
+            win_rate = wins / len(decided)
+            selected_stats["decided"] = len(decided)
+            selected_stats["win_rate"] = round(win_rate, 6)
+            selected_stats["ev"] = round(win_rate * (1.0 + payout) - 1.0, 6)
+        report["splits"][split] = {
+            "total_rows": total_rows,
+            "decisions": dict(sorted(decisions.items())),
+            "selected": selected_stats,
+            "per_playbook": dict(sorted(per_playbook.items())),
+            "family_coverage": dict(sorted(family_coverage.items())),
+            "family_selected": dict(sorted(family_selected.items())),
+            "vetoes": dict(sorted(veto_counts.items())),
+            "sizing_bands": dict(sorted(band_counts.items())),
+            "sizing_simulation": _simulate_sizing(
+                sizing_rows,
+                payout=payout,
+                max_multiplier=float(getattr(args, "max_multiplier", 2.0) or 2.0),
+            ),
+        }
+    payload = json.dumps(report, indent=2, sort_keys=True, default=str) + "\n"
+    if args.write:
+        paths = _paths(args.version)
+        paths["data"].mkdir(parents=True, exist_ok=True)
+        json_path = paths["data"] / "matcher_evaluation.json"
+        md_path = paths["data"] / "matcher_evaluation.md"
+        json_path.write_text(payload, encoding="utf-8")
+        lines = [
+            f"# Matcher evaluation - {args.version}",
+            "",
+            f"Policy: `{matcher.policy_meta['policy_id']}` v{matcher.policy_meta['policy_version']} "
+            f"playbook_sha256={matcher.policy_meta['playbook_sha256'][:12]}...",
+            "",
+        ]
+        for split, block in report["splits"].items():
+            selected = block["selected"]
+            simulation = block.get("sizing_simulation") or {}
+            lines.extend(
+                [
+                    f"## {split}",
+                    "",
+                    f"- rows: {block['total_rows']}",
+                    f"- decisions: {block['decisions']}",
+                    f"- eligible: {selected.get('n')} (coverage {selected.get('coverage')}) "
+                    f"win_rate={_fmt_pct(selected.get('win_rate'))} ev={_fmt_num(selected.get('ev'))}",
+                    f"- vetoes: {block['vetoes']}",
+                    f"- sizing bands: {block['sizing_bands']}",
+                    f"- sizing simulation base={simulation.get('base_stake')} "
+                    f"max_multiplier={simulation.get('max_multiplier')} "
+                    f"trades={simulation.get('trades')} "
+                    f"fixed_pnl={_fmt_num(simulation.get('fixed_pnl'))} "
+                    f"dynamic_pnl={_fmt_num(simulation.get('dynamic_pnl'))} "
+                    f"fixed_dd={_fmt_num(simulation.get('fixed_max_drawdown'))} "
+                    f"dynamic_dd={_fmt_num(simulation.get('dynamic_max_drawdown'))}",
+                    "",
+                    "| Playbook | Status | n | win% | EV | avg conviction | avg cap |",
+                    "|---|---|---:|---:|---:|---:|---:|",
+                ]
+            )
+            for pb_id, bucket in block["per_playbook"].items():
+                lines.append(
+                    f"| {pb_id} | {bucket['status']} | {bucket['n']} | "
+                    f"{_fmt_pct(bucket['win_rate'])} | {_fmt_num(bucket['ev'])} | "
+                    f"{bucket['avg_conviction']:.3f} | {bucket['avg_band_cap']:.3f} |"
+                )
+            lines.append("")
+        md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        print(f"matcher evaluation written: {json_path} / {md_path}")
+    else:
+        print(payload, end="")
+    return 0
+
+
 def cmd_freeze(args: argparse.Namespace) -> int:
     paths = _paths(args.version)
     if paths["config"].exists():
@@ -1433,6 +1812,40 @@ def _parser() -> argparse.ArgumentParser:
     validate.add_argument("--version", default=PLAYBOOK_VERSION_DEFAULT)
     validate.add_argument("--assets", nargs="*", default=None)
 
+    match = sub.add_parser(
+        "match", help="Evaluate the matcher on a candidate row or ledger run"
+    )
+    match.add_argument("--input", required=True)
+    match.add_argument("--version", default=PLAYBOOK_VERSION_DEFAULT)
+    match.add_argument("--policy", default=None)
+    match.add_argument("--scorecard", default=None)
+    match.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
+    match.add_argument(
+        "--allow-statuses",
+        nargs="*",
+        default=["validated"],
+    )
+    match.add_argument("--mode", choices=("shadow", "enforce"), default="shadow")
+    match.add_argument("--use-row-probability", action="store_true")
+    match.add_argument("--limit", type=int, default=0)
+    match.add_argument("--json", action="store_true")
+
+    evaluate_matcher = sub.add_parser(
+        "evaluate-matcher",
+        help="Evaluate matcher decisions and sizing bands on discovery parquet splits",
+    )
+    evaluate_matcher.add_argument("--version", default=PLAYBOOK_VERSION_DEFAULT)
+    evaluate_matcher.add_argument("--assets", nargs="*", default=None)
+    evaluate_matcher.add_argument("--splits", nargs="*", default=None)
+    evaluate_matcher.add_argument("--policy", default=None)
+    evaluate_matcher.add_argument("--scorecard", default=None)
+    evaluate_matcher.add_argument("--payout", type=float, default=DEFAULT_PAYOUT)
+    evaluate_matcher.add_argument("--allow-statuses", nargs="*", default=["validated"])
+    evaluate_matcher.add_argument("--mode", choices=("shadow", "enforce"), default="shadow")
+    evaluate_matcher.add_argument("--limit", type=int, default=0)
+    evaluate_matcher.add_argument("--max-multiplier", type=float, default=2.0)
+    evaluate_matcher.add_argument("--write", action="store_true")
+
     freeze = sub.add_parser("freeze", help="Write immutable versioned playbook bundle")
     freeze.add_argument("--version", default=PLAYBOOK_VERSION_DEFAULT)
 
@@ -1470,6 +1883,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return cmd_calibrate_scorecard(args)
         if args.command == "validate":
             return cmd_validate(args)
+        if args.command == "match":
+            return cmd_match(args)
+        if args.command == "evaluate-matcher":
+            return cmd_evaluate_matcher(args)
         if args.command == "freeze":
             return cmd_freeze(args)
         if args.command == "verify":
