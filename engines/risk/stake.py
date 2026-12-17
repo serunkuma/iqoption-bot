@@ -136,6 +136,7 @@ class MartingaleStakePolicy:
         payout_rate: float = 0.86,
         on_bust: str = "reset",
         halt_scope: str = "lane",
+        scope: str = "lane",
         store: Optional[MartingaleStateStore] = None,
         state_key: Optional[str] = None,
     ) -> None:
@@ -157,8 +158,12 @@ class MartingaleStakePolicy:
         self.amounts = values
         self.max_level = int(max_level)
         self.payout_rate = float(payout_rate)
+        scope = str(scope or "lane").strip().lower()
+        if scope not in ("lane", "account"):
+            raise ValueError("martingale scope must be 'lane' or 'account'")
         self.on_bust = on_bust
         self.halt_scope = halt_scope
+        self.scope = scope
         self.store = store
         self.state_key = state_key
         self.level = 1
@@ -312,6 +317,7 @@ class MartingaleStakePolicy:
             "recovered_streaks": int(self.recovered_streaks),
             "on_bust": self.on_bust,
             "halt_scope": self.halt_scope,
+            "scope": self.scope,
             "halted": bool(self.halted),
             "halt_reason": self.halt_reason,
             "state_key": self.state_key,
@@ -441,9 +447,17 @@ def martingale_state_account_prefix(settings: Any) -> str:
     return f"{mode}:{account}:"
 
 
+MARTINGALE_ACCOUNT_STATE_KEY = "ACCOUNT"
+
+
 def martingale_state_key(settings: Any, asset: Optional[str] = None) -> str:
+    martingale = getattr(getattr(settings, "execution", None), "martingale", None)
+    scope = str(getattr(martingale, "scope", "lane") or "lane").strip().lower()
+    prefix = martingale_state_account_prefix(settings)
+    if scope == "account":
+        return f"{prefix}{MARTINGALE_ACCOUNT_STATE_KEY}"
     symbol = asset or getattr(getattr(settings, "asset", None), "symbol", "asset")
-    return f"{martingale_state_account_prefix(settings)}{symbol}"
+    return f"{prefix}{symbol}"
 
 
 def max_stake_limit(settings: Any) -> float:
@@ -490,6 +504,7 @@ def build_stake_policy(
         payout_rate=martingale.payout_rate,
         on_bust=martingale.on_bust,
         halt_scope=getattr(martingale, "halt_scope", "lane"),
+        scope=getattr(martingale, "scope", "lane"),
         store=state_store,
         state_key=state_key,
     )
@@ -504,6 +519,7 @@ __all__ = [
     "MARTINGALE_STATE_SCHEMA_VERSION",
     "build_stake_policy",
     "martingale_state_account_prefix",
+    "MARTINGALE_ACCOUNT_STATE_KEY",
     "martingale_state_key",
     "martingale_state_path",
     "max_stake_limit",

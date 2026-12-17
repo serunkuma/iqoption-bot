@@ -19,6 +19,7 @@ class SignalOnlyExecution:
         run_id: str = "",
         trade_journal: Optional[Any] = None,
         portfolio: Optional[Any] = None,
+        stake_policy: Optional[Any] = None,
     ) -> None:
         self.settings = settings
         self.state = state
@@ -26,7 +27,9 @@ class SignalOnlyExecution:
         self.journal = trade_journal
         self.portfolio = portfolio or Portfolio(settings)
         self.risk_engine = RiskEngine(
-            settings, asset=getattr(settings.asset, "symbol", None)
+            settings,
+            asset=getattr(settings.asset, "symbol", None),
+            stake_policy=stake_policy,
         )
         self.stake_policy = self.risk_engine
         self._active: Optional[Any] = None

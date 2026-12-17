@@ -107,6 +107,9 @@ class MartingaleSettings:
     amounts: Tuple[float, ...] = ()
     on_bust: str = "reset"
     halt_scope: str = "lane"
+    #: Loss-streak state scope: ``lane`` is per asset, ``account`` is shared by
+    #: every trading lane on the account.
+    scope: str = "lane"
 
     def __post_init__(self) -> None:
         if not isinstance(self.enabled, bool):
@@ -129,6 +132,10 @@ class MartingaleSettings:
         if halt_scope not in ("lane", "account"):
             raise ValueError("martingale.halt_scope must be 'lane' or 'account'")
         object.__setattr__(self, "halt_scope", halt_scope)
+        scope = str(self.scope).strip().lower()
+        if scope not in ("lane", "account"):
+            raise ValueError("martingale.scope must be 'lane' or 'account'")
+        object.__setattr__(self, "scope", scope)
         values: list[float] = []
         for index, raw in enumerate(self.amounts, start=1):
             if isinstance(raw, bool):
@@ -799,6 +806,7 @@ def _parse_martingale(raw: Any, label: str = "account") -> MartingaleSettings:
         "amounts",
         "on_bust",
         "halt_scope",
+        "scope",
     }
     unknown = set(raw) - allowed
     if unknown:
@@ -882,6 +890,7 @@ def _parse_martingale(raw: Any, label: str = "account") -> MartingaleSettings:
             amounts=tuple(values),
             on_bust=str(raw.get("on_bust", "reset")),
             halt_scope=str(raw.get("halt_scope", "lane")),
+            scope=str(raw.get("scope", "lane")),
         )
     except ValueError as exc:
         raise SettingsError(f"{label}.martingale: {exc}") from exc

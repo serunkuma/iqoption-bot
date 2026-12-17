@@ -18,7 +18,7 @@ Four layers:
 IQ trains **its own models on its own data**. No Pocket-trained artifact is imported.
 
 > [!WARNING]
-> Not a working trading bot. Live trading is an owner-authorized trial on pinned accounts: manual profiles, fixed $1 on most accounts and dynamic base $5 / max $10 on `tournament2`, no loss cap, kill switch, and per-account day ledgers. There is no demonstrated edge on real data.
+> Not a working trading bot. Live trading is an owner-authorized trial on pinned accounts: manual profiles, fixed $1 on most accounts and account-level martingale $3/$7/$15/$33 (max level 4) on `tournament2`, no loss cap, kill switch, and per-account day ledgers. There is no demonstrated edge on real data.
 
 ## Accounts and Commands
 
@@ -45,11 +45,11 @@ IQ trains **its own models on its own data**. No Pocket-trained artifact is impo
 .\.venv\Scripts\python.exe runner.py replay demo --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
 ```
 
-- `demo`, `live`, `tournament1`, `tournament2`, `tournament3` all use `signal_set: manual` with the four pinned manual profiles (`XAUUSD_op` aggressive, `US2000_N` aggressive, `USSPX500_N` aggressive, `USOUSD_op` aggressive).
+- `demo`, `live`, `tournament1`, `tournament2`, `tournament3` all use `signal_set: manual` with the three pinned manual profiles (`XAUUSD_op` aggressive, `US2000_N` aggressive, `USOUSD_op` aggressive).
 - `demo` (PRACTICE ACCOUNT): kind `demo`, balance `108121381`, port `8777`, fixed $1, max open 4.
 - `live` (REAL ACCOUNT): kind `live`, balance `12633665`, port `8766`, fixed $1, max open 1.
 - `tournament1` (old live1 / New Year Global Tournament): balance `1178575504`, port `8767`, fixed $1, max open 2.
-- `tournament2` (TOURNAMENT IQ LAUNCH): balance `1178610277`, port `8768`, dynamic stake base $5, max multiplier 2.0 / max stake $10, max open 4 (all four assets).
+- `tournament2` (TOURNAMENT IQ LAUNCH): balance `1178610277`, port `8768`, account-level martingale base `$3`, ladder `$3/$7/$15/$33`, max level 4, reset on bust, max open 4 (all four assets).
 - `tournament3` (TOURNAMENT WEEKEND TREAT): balance `1178610290`, port `8769`, fixed $1, max open 4.
 - `US30_N` (active_id `1472`, broker `US30:N`), `US100_N` (active_id `1471`, broker alias `USNDAQ100:N`), and `DXY` (active_id `2325`, broker `DXY`) are **collect-only** lanes with the same UTC+03:00 schedule. They subscribe to live ticks and write `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`) but need no manual profile and place no orders.
 - Only the `collection` lease leader (`data/trade/collector.lock`) writes the shared tick store when multiple account runners are active; other runners carry the lanes as standby and take over if the lease holder stops or goes stale.
@@ -96,7 +96,7 @@ Orders go through the same extension bridge as the data tool. Tools take the acc
 .\.venv\Scripts\python.exe -m tools trade inspect demo
 ```
 
-Order journals and day ledgers are per account (`data/trade/{account}-orders.jsonl`, `data/trade/{account}-ledger/`); ticks, candidates, and decision journals are shared by asset. Martingale is per account (`tools martingale calc|set|show|reset`); fixed stake is the default.
+Order journals and day ledgers are per account (`data/trade/{account}-orders.jsonl`, `data/trade/{account}-ledger/`); ticks, candidates, and decision journals are shared by asset. Martingale is per account (`tools martingale calc|set|show|reset`) with lane- or account-scoped persisted tracking; fixed stake is the default.
 
 ## Offline Tools (No Account)
 
@@ -174,7 +174,7 @@ iqoption-bot/
 
 - No complete risk manager beyond fixed stake or optional explicit martingale/dynamic sizing, one position per asset, account max-open, payout floor, kill switch, and per-account day ledgers; the owner disabled daily-loss and session caps.
 - Manual mode is hard-gated by the canonical 8-band v2 table (`below_breakeven`/unknown deny, `edge_low_1..3` fixed only, graduated dynamic caps 1.25/1.5/1.75/2.0) and needs the playbook matcher enabled; all five committed accounts currently use `signal_set: manual` with the four pinned v2 profiles.
-- `tournament2` runs four lanes with four concurrent slots, base `$5` dynamic stake capped at `$10` (max multiplier 2.0); the other live accounts and demo use fixed `$1`. `live` has max open 1, `tournament1` max open 2; `tournament3` and `demo` max open 4.
+- `tournament2` runs four lanes with four concurrent slots and account-level martingale stakes `$3/$7/$15/$33`; the other live accounts and demo use fixed `$1`. `live` has max open 1, `tournament1` max open 2; `tournament3` and `demo` max open 4.
 - Holdout/live manual-profile evidence is weak or negative for `USSPX500_N`/`USOUSD_op` and live samples are tiny; no edge is demonstrated. `live` still lacks the planned max-2-consecutive-loss restriction.
 - Every traded asset needs its own open chart; `-op`/`:N` instruments stream only during exchange hours.
 - No evidence of positive expected value after payout. `settings.test.json` is a local sandbox; `--test` on a live account can place real orders.

@@ -49,7 +49,6 @@ class AccountResolutionTest(unittest.TestCase):
             [
                 "US2000_N",
                 "XAUUSD_op",
-                "USSPX500_N",
                 "USOUSD_op",
                 "US30_N",
                 "US100_N",
@@ -101,12 +100,15 @@ class AccountResolutionTest(unittest.TestCase):
 
         self.assertEqual(8768, tournament2.bridge.port)
         self.assertEqual(1178610277, tournament2.execution.live_balance_id)
-        self.assertEqual(5.0, tournament2.execution.stake)
-        self.assertEqual("dynamic", tournament2.execution.stake_mode)
+        self.assertEqual(3.0, tournament2.execution.stake)
+        self.assertEqual("martingale", tournament2.execution.stake_mode)
         self.assertEqual(4, tournament2.execution.max_open_trades)
-        self.assertTrue(tournament2.execution.dynamic_stake.enabled)
-        self.assertEqual(2.0, tournament2.execution.dynamic_stake.max_multiplier)
-        self.assertEqual(10.0, tournament2.execution.dynamic_stake.max_stake)
+        self.assertFalse(tournament2.execution.dynamic_stake.enabled)
+        self.assertTrue(tournament2.execution.martingale.enabled)
+        self.assertEqual("account", tournament2.execution.martingale.scope)
+        self.assertEqual(4, tournament2.execution.martingale.max_level)
+        self.assertEqual((3.0, 7.0, 15.0, 33.0), tournament2.execution.martingale.amounts)
+        self.assertEqual("reset", tournament2.execution.martingale.on_bust)
         tournament2.validate_for_mode()
 
         self.assertEqual(8769, tournament3.bridge.port)

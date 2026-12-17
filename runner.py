@@ -40,7 +40,7 @@ from engines.data.bars import BarAggregator, bar_close_ticks, bar_size_from_grid
 from engines.market.assets import AssetRegistry, default_registry_path
 from engines.market.feed import BridgeFeed
 from engines.market.ticks import TickRejected, normalize_tick
-from engines.risk.stake import max_stake_limit
+from engines.risk.stake import build_stake_policy, max_stake_limit
 from engines.runtime.runner_control import (
     CollectionLease,
     clear_account_stop,
@@ -191,6 +191,19 @@ def _readiness_fields(runtime: SignalRuntime) -> dict[str, Any]:
         "hour_edges_ready": readiness.get("hour_edges_ready"),
         "warmup_reason": readiness.get("warmup_reason"),
     }
+
+
+def _account_stake_policy(settings: Settings) -> Optional[Any]:
+    """Build one shared stake policy when martingale tracks the whole account."""
+
+    martingale_settings = getattr(settings.execution, "martingale", None)
+    if (
+        martingale_settings is not None
+        and martingale_settings.enabled
+        and str(getattr(martingale_settings, "scope", "lane")).lower() == "account"
+    ):
+        return build_stake_policy(settings)
+    return None
 
 
 def _lane_schedule(lane: Any) -> Any:
@@ -385,6 +398,7 @@ async def _open_lane(
     status: StatusReporter,
     run_id: str,
     lease: Optional[CollectionLease] = None,
+    stake_policy: Optional[Any] = None,
 ) -> _Lane:
     """Build one lane: runtime, seeded candles, execution engine, tick feed."""
 
@@ -448,6 +462,7 @@ async def _open_lane(
         status=status,
         registry=registry,
         portfolio=portfolio,
+        stake_policy=stake_policy,
     )
     await execution.start()
     feed = BridgeFeed(view, client, registry=registry)
@@ -688,7 +703,12 @@ def _heartbeat_payload(
             "observation_grid": _observation_grid(lane.plan),
             "feed": lane.feed.stats,
             "martingale_level": int(
-                getattr(lane.runtime.state, "martingale_level", 1) or 1
+                getattr(
+                    getattr(lane.execution, "risk_engine", None),
+                    "current_level",
+                    getattr(lane.runtime.state, "martingale_level", 1),
+                )
+                or 1
             ),
             "stake_policy": (
                 lane.execution.stake_policy.snapshot()
@@ -1350,6 +1370,7 @@ def _build_execution(
     status: StatusReporter,
     registry: AssetRegistry,
     portfolio: Optional[Any] = None,
+    stake_policy: Optional[Any] = None,
 ):
     if getattr(settings.execution, "signal_only", False):
         return SignalOnlyExecution(
@@ -1358,6 +1379,7 @@ def _build_execution(
             run_id=run_id,
             trade_journal=journals.trades,
             portfolio=portfolio,
+            stake_policy=stake_policy,
         )
     if settings.mode == "paper":
         return PaperExecutionEngine(
@@ -1366,6 +1388,7 @@ def _build_execution(
             run_id=run_id,
             trade_journal=journals.trades,
             portfolio=portfolio,
+            stake_policy=stake_policy,
         )
     floor = int(settings.execution.min_payout)
     calibration_floor = getattr(calibration, "payout_floor", None)
@@ -1393,6 +1416,7 @@ def _build_execution(
         demo=demo,
         balance_id=balance_id,
         portfolio=portfolio,
+        stake_policy=stake_policy,
     )
 
 
@@ -1482,6 +1506,7 @@ async def _run_paper_async(
     collector_lanes = [
         lane for lane in settings.lanes if bool(getattr(lane, "collect_only", False))
     ]
+    shared_stake_policy = _account_stake_policy(settings)
     primary = plans[0]
     session = RunSession.open(
         settings,
@@ -1555,12 +1580,13 @@ async def _run_paper_async(
             ladder = "/".join(f"{value:g}" for value in martingale.amounts)
             LOGGER.warning(
                 "[MODE] LIVE - REAL-MONEY orders WILL be sent on balance %s at "
-                "%s base stake, martingale ON ladder=%s max_level=%d "
+                "%s base stake, martingale ON ladder=%s max_level=%d scope=%s "
                 "full_exposure=%g; %d lane(s); no loss cap; kill switch %s",
                 settings.execution.live_balance_id,
                 settings.execution.stake,
                 ladder,
                 martingale.max_level,
+                getattr(martingale, "scope", "lane"),
                 sum(martingale.amounts),
                 len(plans),
                 settings.execution.kill_switch_path,
@@ -1616,6 +1642,7 @@ async def _run_paper_async(
                 status=status,
                 run_id=run_id,
                 lease=lease,
+                stake_policy=shared_stake_policy,
             )
             lane.session_stats = session_stats
             lanes.append(lane)

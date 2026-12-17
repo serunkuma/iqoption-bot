@@ -29,8 +29,8 @@ state below.
   - `accounts`: `live` (REAL ACCOUNT, balance `12633665`, port 8766, fixed $1,
     max open 1), `tournament1` (New Year Global Tournament, balance
     `1178575504`, port 8767, fixed $1, max open 2), `tournament2` (TOURNAMENT IQ
-    LAUNCH, balance `1178610277`, port 8768, dynamic base $5 max multiplier 2.0
-    / max stake $10, max open 4), `tournament3` (TOURNAMENT WEEKEND TREAT,
+    LAUNCH, balance `1178610277`, port 8768, account-level martingale base $3
+    ladder $3/$7/$15/$33 max level 4, max open 4), `tournament3` (TOURNAMENT WEEKEND TREAT,
     balance `1178610290`, port 8769, fixed $1, max open 4), and `demo`
     (PRACTICE ACCOUNT, balance `108121381`, port 8777, fixed $1, max open 4).
     All use `signal_set: manual` and `playbook.mode: shadow`.

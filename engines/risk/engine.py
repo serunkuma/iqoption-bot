@@ -81,6 +81,7 @@ class RiskEngine:
         *,
         asset: Optional[str] = None,
         store: Optional[MartingaleStateStore] = None,
+        stake_policy: Optional[Any] = None,
     ) -> None:
         self.settings = settings
         self.asset = asset or getattr(getattr(settings, "asset", None), "symbol", "") or ""
@@ -92,8 +93,10 @@ class RiskEngine:
         self._martingale_enabled = bool(
             getattr(getattr(settings.execution, "martingale", None), "enabled", False)
         )
-        self._stake_policy = build_stake_policy(
-            settings, asset=self.asset, store=store
+        self._stake_policy = (
+            stake_policy
+            if stake_policy is not None
+            else build_stake_policy(settings, asset=self.asset, store=store)
         )
         self.policy_hash = self._snapshot_hash(settings)
         self._last_condition_action: Optional[str] = None

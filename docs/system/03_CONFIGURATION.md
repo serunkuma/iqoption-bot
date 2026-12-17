@@ -47,7 +47,7 @@ Runtime modifiers (`runner.py`): `<account>` normal trading (`demo`/`live` by ac
 | `schedule` | Optional weekly market-hours schedule: `timezone_offset_hours`, `entry_buffer_seconds`, and `weekly` (`mon`..`sun`) lists of `[start, end]` local times. Scheduled closures idle the lane without stopping others; entries are blocked in the buffer before close. |
 | `collect_only` | Optional boolean (default `false`). A collect-only lane subscribes to live ticks and writes the shared tick store (`data/ticks/{symbol}/{UTC-day}.csv`, `provenance=live`) without requiring a profile/risk profile, running a signal engine, or placing orders. |
 
-Every account uses the same lanes. `Settings.symbols`, `lane(symbol)`, `with_lane(symbol)`, and the primary `asset`/`signal` views are derived from them. Committed lanes are the four trading lanes (`US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op`) plus three collect-only lanes (`US30_N` active_id `1472` broker `US30:N`; `US100_N` active_id `1471` broker alias `USNDAQ100:N`; `DXY` active_id `2325` broker `DXY`). Collect-only symbols are excluded from `signal_sets` profile/package requirement checks. Shared tick writes across concurrent account runners are serialized by the single-writer `CollectionLease` (`data/trade/collector.lock`).
+Every account uses the same lanes. `Settings.symbols`, `lane(symbol)`, `with_lane(symbol)`, and the primary `asset`/`signal` views are derived from them. Committed lanes are the three trading lanes (`US2000_N`, `XAUUSD_op`, `USOUSD_op`) plus three collect-only lanes (`US30_N` active_id `1472` broker `US30:N`; `US100_N` active_id `1471` broker alias `USNDAQ100:N`; `DXY` active_id `2325` broker `DXY`). Collect-only symbols are excluded from `signal_sets` profile/package requirement checks. Shared tick writes across concurrent account runners are serialized by the single-writer `CollectionLease` (`data/trade/collector.lock`).
 
 ---
 
@@ -67,7 +67,7 @@ Every account uses the same lanes. `Settings.symbols`, `lane(symbol)`, `with_lan
 
 Committed sets:
 
-- `manual` (active for every committed account): `mode: manual`, static `profiles` pinned to `config/manual/{XAUUSD_op,US2000_N,USSPX500_N,USOUSD_op}/aggressive.json`.
+- `manual` (active for every committed account): `mode: manual`, static `profiles` pinned to `config/manual/{XAUUSD_op,US2000_N,USOUSD_op}/aggressive.json`.
 - `trained_v4`: retained for legacy trained mode; `mode: trained`, `reentry_chain: chainG`, `signal_cooldown_seconds: 60`, paper-scope `packages` for the four active lanes (`data/models/{asset}/v4.json`) plus `risk_profiles` (`config/risk/{asset}/risk-v1.json`).
 - `trained_v4_live`: retained legacy live-scope trained set (`reentry_chain: chainF`, live-scope `packages` and the same pinned `risk_profiles`); a live account expects `promotion_scope: live` even under `--paper`; a demo account expects `paper`.
 
@@ -105,20 +105,20 @@ A v2 manual profile owns only the v2 fields: `calibration` (asset-specific `prob
 | `max_open_trades`, `max_open_trades_per_asset` | `1..len(lanes)` and `<= max_open_trades` |
 | `journal_path`, `day_ledger_root` | Per-account broker order journal and persistent UTC-day ledger root |
 | `kill_switch_path` | Optional per-account kill file; global kill switch also checked |
-| `martingale` | Optional ladder: `enabled` (default false), `payout_rate` (0.86, must not exceed floor), `max_level` (>=1), `amounts` (`level_1..level_N`, strictly increasing; `level_1 == stake`), `on_bust` (`reset`/`halt`), `halt_scope` (`lane`/`account`) |
+| `martingale` | Optional ladder: `enabled` (default false), `payout_rate` (0.86, must not exceed floor), `max_level` (>=1), `amounts` (`level_1..level_N`, strictly increasing; `level_1 == stake`), `on_bust` (`reset`/`halt`), `halt_scope` (`lane`/`account`), `scope` (`lane` default or `account` shared across all trading lanes; persisted key `{mode}:{account}:ACCOUNT`) |
 | `dynamic_stake` | Optional conviction sizing, mutually exclusive with martingale: `enabled`, `max_multiplier` (>=1, default 2.0), `max_stake` (>= stake), `max_stake_pct_balance` (0..1), `stake_step` (positive) |
 
-Committed accounts (all `signal_set: manual`, four trading lanes plus three collect-only lanes):
+Committed accounts (all `signal_set: manual`, three trading lanes plus three collect-only lanes):
 
 - `demo` (PRACTICE ACCOUNT): kind `demo`, balance `108121381`, port `8777`, stake `1`, fixed, max open 4 (1 per asset), journal `data/trade/demo-orders.jsonl`, day ledger `data/trade/demo-ledger`.
 - `live` (REAL ACCOUNT): kind `live`, balance `12633665`, port `8766`, stake `1`, fixed, max open 1 (1 per asset), journal `data/trade/live-orders.jsonl`, day ledger `data/trade/live-ledger`.
 - `tournament1` (old live1 / New Year Global Tournament): kind `live`, balance `1178575504`, port `8767`, stake `1`, fixed, max open 2 (1 per asset), journal `data/trade/tournament1-orders.jsonl`, day ledger `data/trade/tournament1-ledger`.
-- `tournament2` (TOURNAMENT IQ LAUNCH): kind `live`, balance `1178610277`, port `8768`, stake `5`, `stake_mode: dynamic`, `dynamic_stake` enabled with `max_multiplier: 2.0`, `max_stake: 10.0`, `max_stake_pct_balance: 0.0`, `stake_step: 0.01`, max open 4 (1 per asset), journal `data/trade/tournament2-orders.jsonl`, day ledger `data/trade/tournament2-ledger`.
+- `tournament2` (TOURNAMENT IQ LAUNCH): kind `live`, balance `1178610277`, port `8768`, account-level martingale `stake: 3`, ladder `$3/$7/$15/$33` (`max_level: 4`, `payout_rate: 0.86`, full exposure `$58`, `on_bust: reset`, `scope: account`), `dynamic_stake` disabled (mutually exclusive), max open 4 (1 per asset), journal `data/trade/tournament2-orders.jsonl`, day ledger `data/trade/tournament2-ledger`.
 - `tournament3` (TOURNAMENT WEEKEND TREAT): kind `live`, balance `1178610290`, port `8769`, stake `1`, fixed, max open 4 (1 per asset), journal `data/trade/tournament3-orders.jsonl`, day ledger `data/trade/tournament3-ledger`.
 
 DXY was removed from the active lanes because no feasible manual profile exists and manual accounts require a pinned profile for every lane.
 
-Order records are per account; ticks (`data/ticks`), candidates, and decisions (`data/decisions`) are shared by asset. Per-account martingale state keys include the account name in `data/trade/martingale-state.json`.
+Order records are per account; ticks (`data/ticks`), candidates, and decisions (`data/decisions`) are shared by asset. Martingale state keys include mode/account in `data/trade/martingale-state.json`; `scope: account` uses one shared `ACCOUNT` key across lanes, while `scope: lane` uses the asset symbol.
 
 ---
 

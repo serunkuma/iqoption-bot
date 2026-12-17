@@ -25,12 +25,12 @@ Status: Current
 | `demo` (PRACTICE ACCOUNT) | demo | `8777` | `manual` | fixed $1 | 4 (1 per asset) | `data/trade/demo-orders.jsonl`, `data/trade/demo-ledger/` |
 | `live` (REAL ACCOUNT) | live | `8766` | `manual` | fixed $1 | 1 (1 per asset) | `data/trade/live-orders.jsonl`, `data/trade/live-ledger/` |
 | `tournament1` (old live1 / New Year Global Tournament) | live | `8767` | `manual` | fixed $1 | 2 (1 per asset) | `data/trade/tournament1-orders.jsonl`, `data/trade/tournament1-ledger/` |
-| `tournament2` (TOURNAMENT IQ LAUNCH) | live | `8768` | `manual` | dynamic base $5, max multiplier 2.0 / max stake $10 | 4 (1 per asset) | `data/trade/tournament2-orders.jsonl`, `data/trade/tournament2-ledger/` |
+| `tournament2` (TOURNAMENT IQ LAUNCH) | live | `8768` | `manual` | account-level martingale $3/$7/$15/$33 (max 4, reset bust) | 4 (1 per asset) | `data/trade/tournament2-orders.jsonl`, `data/trade/tournament2-ledger/` |
 | `tournament3` (TOURNAMENT WEEKEND TREAT) | live | `8769` | `manual` | fixed $1 | 4 (1 per asset) | `data/trade/tournament3-orders.jsonl`, `data/trade/tournament3-ledger/` |
 
-All accounts trade the same four trading lanes: `US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op` (schedules UTC+03:00, 60s pre-close buffer). Three additional **collect-only** lanes, `US30_N` (active_id `1472`, broker `US30:N`), `US100_N` (active_id `1471`, broker `USNDAQ100:N`), and `DXY` (active_id `2325`, broker `DXY`), use the same schedule and write live ticks to `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`) but require no profile and place no orders. DXY is collected but remains untraded because no feasible manual profile exists. Each configured asset needs its own open chart in the matching Chrome profile. Ticks, candidates, and decision journals are shared by asset; order journals and day ledgers are per account.
+All accounts trade the same three trading lanes: `US2000_N`, `XAUUSD_op`, `USOUSD_op` (schedules UTC+03:00, 60s pre-close buffer). Three additional **collect-only** lanes, `US30_N` (active_id `1472`, broker `US30:N`), `US100_N` (active_id `1471`, broker `USNDAQ100:N`), and `DXY` (active_id `2325`, broker `DXY`), use the same schedule and write live ticks to `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`) but require no profile and place no orders. DXY is collected but remains untraded because no feasible manual profile exists. Each configured asset needs its own open chart in the matching Chrome profile. Ticks, candidates, and decision journals are shared by asset; order journals and day ledgers are per account.
 
-All accounts use the `manual` signal set with pinned `XAUUSD_op`, `US2000_N`, `USSPX500_N`, and `USOUSD_op` aggressive profiles (`config/manual/{asset}/aggressive.json`). Manual mode is hard-gated by the profile probability bands and requires `playbook.enabled` with `shadow` or `enforce` (currently `shadow`). Dynamic stake requires an enabled playbook and amplifies only on matcher-pass `allow` conditions in bands above `edge_low_*`; cautious conditions stay at base stake.
+All accounts use the `manual` signal set with pinned `XAUUSD_op`, `US2000_N`, and `USOUSD_op` aggressive profiles (`config/manual/{asset}/aggressive.json`). Manual mode is hard-gated by the profile probability bands and requires `playbook.enabled` with `shadow` or `enforce` (currently `shadow`). Dynamic stake requires an enabled playbook and amplifies only on matcher-pass `allow` conditions in bands above `edge_low_*`; cautious conditions stay at base stake.
 
 ---
 
@@ -92,7 +92,7 @@ All accounts use the `manual` signal set with pinned `XAUUSD_op`, `US2000_N`, `U
 .\.venv\Scripts\python.exe runner.py check tournament2 --test
 ```
 
-`check` prints one line per trading lane (engine, mode, tick size, payout floor, package scope, calibration/signal set, schedule state, playbook mode) plus one line per collect-only lane (active_id, collect-only mode, schedule state). It fails closed if a profile, calibration, or schedule is invalid. `tournament2` has four trading lanes with four concurrent slots and dynamic base $5 stake (max $10); the other live accounts use fixed $1. Collect-only lanes add no trading slot. Manual-profile holdout/live evidence is not proven and `live` still awaits its planned max-2-consecutive-loss guard.
+`check` prints one line per trading lane (engine, mode, tick size, payout floor, package scope, calibration/signal set, schedule state, playbook mode) plus one line per collect-only lane (active_id, collect-only mode, schedule state). It fails closed if a profile, calibration, or schedule is invalid. `tournament2` has four trading lanes with four concurrent slots and account-level martingale stakes `$3/$7/$15/$33` (max level 4, reset on bust); the other live accounts use fixed $1. Collect-only lanes add no trading slot. Manual-profile holdout/live evidence is not proven and `live` still awaits its planned max-2-consecutive-loss guard.
 
 ### Live/session notes
 
@@ -133,7 +133,7 @@ Safety: pinned balance, one position per asset, account max-open and stake caps,
 
 ## Martingale and Risk
 
-Martingale is opt-in per account (`accounts.<name>.martingale`, 86% floor, `amounts.level_1 == stake`, contiguous increasing ladder, `max_level`, `on_bust=reset|halt`, `halt_scope=lane|account`); fixed stake is the default. The three `edge_low_*` probability bands are fixed only; dynamic stake amplification applies at `edge_moderate_1` (cap 1.25), `edge_moderate_2` (cap 1.5), `edge_high_1` (cap 1.75), and `edge_high_2` (cap 2.0). Fixed/martingale/dynamic are mutually exclusive and the base stake is the floor. Dynamic stake requires `playbook.enabled` with `shadow` or `enforce` and never exceeds available balance.
+Martingale is opt-in per account (`accounts.<name>.martingale`, 86% floor, `amounts.level_1 == stake`, contiguous increasing ladder, `max_level`, `on_bust=reset|halt`, `halt_scope=lane|account`, `scope=lane|account`); fixed stake is the default. `scope: account` shares one ladder across all trading lanes in the account; `scope: lane` keeps one per asset. The three `edge_low_*` probability bands are fixed only; dynamic stake amplification applies at `edge_moderate_1` (cap 1.25), `edge_moderate_2` (cap 1.5), `edge_high_1` (cap 1.75), and `edge_high_2` (cap 2.0). Fixed/martingale/dynamic are mutually exclusive and the base stake is the floor. Dynamic stake requires `playbook.enabled` with `shadow` or `enforce` and never exceeds available balance.
 
 ```powershell
 # Calculate a ladder without writing files
@@ -146,7 +146,7 @@ Martingale is opt-in per account (`accounts.<name>.martingale`, 86% floor, `amou
 .\.venv\Scripts\python.exe -m tools martingale reset tournament2 --asset US2000_N
 ```
 
-Persisted per-account/per-asset ladder state lives in `data/trade/martingale-state.json`; keys include the account name. A draw keeps the level and loss streak. With `on_bust=reset` the account lane resets to level 1; `halt` stops the lane (`halt_scope=lane`) or account (`halt_scope=account`).
+Persisted ladder state lives in `data/trade/martingale-state.json`; keys include mode/account (`scope: account` uses the shared `ACCOUNT` key, `scope: lane` uses the asset). A draw keeps the level and loss streak. With `on_bust=reset` the ladder resets to level 1; `halt` stops the lane (`halt_scope=lane`) or account (`halt_scope=account`).
 
 ---
 

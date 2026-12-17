@@ -21,6 +21,7 @@ class PaperExecutionEngine:
         run_id: str,
         trade_journal: Optional[Any] = None,
         portfolio: Optional[Portfolio] = None,
+        stake_policy: Optional[Any] = None,
     ) -> None:
         if settings.execution.payout is None:
             raise ValueError("Paper execution requires execution.payout")
@@ -29,7 +30,9 @@ class PaperExecutionEngine:
         self.run_id = run_id
         self.journal = trade_journal
         self.portfolio = portfolio or Portfolio(settings)
-        self.risk_engine = RiskEngine(settings, asset=settings.asset.symbol)
+        self.risk_engine = RiskEngine(
+            settings, asset=settings.asset.symbol, stake_policy=stake_policy
+        )
         # Backwards-compatible name: the risk engine exposes the stake policy surface.
         self.stake_policy = self.risk_engine
         self._active: Optional[TradeRecord] = None

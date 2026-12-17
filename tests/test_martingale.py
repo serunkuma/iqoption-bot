@@ -22,6 +22,7 @@ from engines.risk.bust import (
     choose_l1_for_bust_target,
     compute_martingale_amounts,
 )
+from engines.risk.engine import RiskEngine
 from engines.risk.stake import (
     FixedStakePolicy,
     MartingaleStakePolicy,
@@ -132,6 +133,7 @@ class MartingaleSettingsTest(unittest.TestCase):
         self.assertEqual(3, settings.execution.martingale.max_level)
         self.assertEqual("reset", settings.execution.martingale.on_bust)
         self.assertEqual("lane", settings.execution.martingale.halt_scope)
+        self.assertEqual("lane", settings.execution.martingale.scope)
         self.assertEqual((), settings.execution.martingale.amounts)
         self.assertEqual(1.0, settings.execution.stake)
         self.assertEqual(1.0, max_stake_limit(settings))
@@ -205,6 +207,12 @@ class MartingaleSettingsTest(unittest.TestCase):
                 "max_level": 3,
                 "amounts": {"level_1": 1.0, "level_2": 3.0, "level_3": 6.0},
                 "extra": True,
+            },
+            {
+                "enabled": True,
+                "scope": "global",
+                "max_level": 3,
+                "amounts": {"level_1": 1.0, "level_2": 3.0, "level_3": 6.0},
             },
         ]
         for block in bad_blocks:
@@ -369,6 +377,52 @@ class MartingalePolicyTest(unittest.TestCase):
         self.assertEqual("demo:test:BTCUSD_otc", key)
         policy = build_stake_policy(settings, asset="BTCUSD_otc")
         self.assertTrue(policy.snapshot()["enabled"])
+        self.assertEqual("lane", policy.scope)
+
+    def test_account_scope_state_key_and_shared_risk_engine(self) -> None:
+        amounts = compute_martingale_amounts(3.0, 0.86, levels=4)
+        settings = write_settings(
+            self.root,
+            mode="demo",
+            payout=None,
+            execution=_execution(
+                {
+                    "enabled": True,
+                    "scope": "account",
+                    "payout_rate": 0.86,
+                    "max_level": 4,
+                    "amounts": amounts,
+                    "on_bust": "reset",
+                },
+                stake=3.0,
+            ),
+        )
+        self.assertEqual("account", settings.execution.martingale.scope)
+        self.assertEqual(33.0, max_stake_limit(settings))
+        self.assertEqual(
+            "demo:test:ACCOUNT", martingale_state_key(settings, "BTCUSD_otc")
+        )
+        self.assertEqual(
+            martingale_state_key(settings, "BTCUSD_otc"),
+            martingale_state_key(settings, "XAUUSD_op"),
+        )
+        shared = build_stake_policy(settings, asset="BTCUSD_otc")
+        self.assertEqual("account", shared.scope)
+        self.assertEqual("demo:test:ACCOUNT", shared.state_key)
+        first = RiskEngine(settings, asset="BTCUSD_otc", stake_policy=shared)
+        second = RiskEngine(settings, asset="XAUUSD_op", stake_policy=shared)
+        self.assertEqual(3.0, first.current_amount())
+        self.assertEqual("level_up", first.on_settlement("loss"))
+        self.assertEqual(2, first.current_level)
+        self.assertEqual(7.0, second.current_amount())
+        self.assertEqual(2, second.current_level)
+        self.assertEqual("level_up", second.on_settlement("loss"))
+        self.assertEqual(15.0, first.current_amount())
+        self.assertEqual(3, first.current_level)
+        self.assertEqual("win", second.on_settlement("win"))
+        self.assertEqual(3.0, first.current_amount())
+        self.assertEqual(1, first.current_level)
+        self.assertEqual(1, second.current_level)
 
 
 class MartingaleExecutionTest(unittest.IsolatedAsyncioTestCase):
@@ -509,6 +563,61 @@ class MartingaleExecutionTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(state.trading_halted)
         self.assertEqual("martingale_bust_halted", state.halt_reason)
         self.assertEqual(1, state.martingale_level)
+
+    async def test_paper_account_scope_shared_across_lanes(self) -> None:
+        amounts = compute_martingale_amounts(3.0, 0.86, levels=4)
+        settings = write_settings(
+            self.root,
+            mode="paper",
+            payout=0.86,
+            execution=_execution(
+                {
+                    "enabled": True,
+                    "scope": "account",
+                    "payout_rate": 0.86,
+                    "max_level": 4,
+                    "amounts": amounts,
+                },
+                stake=3.0,
+            ),
+        )
+        shared = build_stake_policy(settings)
+        state_a = RuntimeState(
+            asset="BTCUSD_otc", is_running=True, run_id="a", run_source="paper"
+        )
+        state_b = RuntimeState(
+            asset="XAUUSD_op", is_running=True, run_id="b", run_source="paper"
+        )
+        engine_a = PaperExecutionEngine(
+            settings, state_a, run_id="a", stake_policy=shared
+        )
+        engine_b = PaperExecutionEngine(
+            settings, state_b, run_id="b", stake_policy=shared
+        )
+        signal = make_signal(signal_expires_at=10000.0)
+        trade_a = await engine_a.on_signal(signal, 50.0, 100.0)
+        assert trade_a is not None
+        self.assertEqual(3.0, trade_a.stake)
+        self.assertEqual(1, trade_a.martingale_level)
+        await engine_a.on_tick(110.0, 99.0)  # loss on lane A -> account level 2
+        self.assertEqual(2, shared.current_level)
+
+        trade_b = await engine_b.on_signal(signal, 120.0, 100.0)
+        assert trade_b is not None
+        self.assertEqual(7.0, trade_b.stake)
+        self.assertEqual(2, trade_b.martingale_level)
+        await engine_b.on_tick(180.0, 99.0)  # loss on lane B -> account level 3
+        self.assertEqual(3, shared.current_level)
+
+        trade_a2 = await engine_a.on_signal(signal, 190.0, 100.0)
+        assert trade_a2 is not None
+        self.assertEqual(15.0, trade_a2.stake)
+        self.assertEqual(3, trade_a2.martingale_level)
+        await engine_a.on_tick(250.0, 101.0)  # win on lane A resets account
+        self.assertEqual(1, shared.current_level)
+        trade_b2 = await engine_b.on_signal(signal, 260.0, 100.0)
+        assert trade_b2 is not None
+        self.assertEqual(3.0, trade_b2.stake)
 
     async def test_paper_default_bust_resets_and_keeps_trading(self) -> None:
         amounts = compute_martingale_amounts(1.0, 0.86, levels=3)
@@ -778,6 +887,110 @@ class MartingaleCliTest(unittest.TestCase):
         )
         self.assertEqual(2, code)
         self.assertIn("above the resolved payout floor", err)
+
+    def test_set_account_scope_disables_dynamic_stake(self) -> None:
+        raw = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        raw["accounts"]["test"]["stake_mode"] = "dynamic"
+        raw["accounts"]["test"]["dynamic_stake"] = {
+            "enabled": True,
+            "max_multiplier": 2.0,
+            "max_stake": 10.0,
+            "max_stake_pct_balance": 0.0,
+            "stake_step": 0.01,
+        }
+        self.settings_path.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+        code, out, err = self._run(
+            [
+                "set",
+                "test",
+                "--stake",
+                "3",
+                "--max-level",
+                "4",
+                "--scope",
+                "account",
+                "--enable",
+                "--json",
+            ]
+        )
+        self.assertEqual(0, code, err)
+        updated = json.loads(self.settings_path.read_text(encoding="utf-8"))
+        account = updated["accounts"]["test"]
+        self.assertEqual("martingale", account["stake_mode"])
+        self.assertEqual(3.0, account["stake"])
+        self.assertFalse(account["dynamic_stake"]["enabled"])
+        martingale = account["martingale"]
+        self.assertTrue(martingale["enabled"])
+        self.assertEqual("account", martingale["scope"])
+        self.assertEqual(4, martingale["max_level"])
+        self.assertEqual(
+            {"level_1": 3.0, "level_2": 7.0, "level_3": 15.0, "level_4": 33.0},
+            martingale["amounts"],
+        )
+        payload = json.loads(out)
+        self.assertEqual("account", payload["scope"])
+
+    def test_show_account_scope_state_and_reset(self) -> None:
+        code, _, _ = self._run(
+            [
+                "set",
+                "test",
+                "--stake",
+                "3",
+                "--max-level",
+                "4",
+                "--scope",
+                "account",
+                "--enable",
+            ]
+        )
+        self.assertEqual(0, code)
+        settings = load_settings(self.settings_path, repo_root=self.root)
+        key = martingale_state_key(settings, "BTCUSD_otc")
+        self.assertEqual("live:test:ACCOUNT", key)
+        MartingaleStateStore(martingale_state_path(settings)).save(
+            key,
+            {"level": 2, "consecutive_losses": 1, "max_level": 4, "busts": 0},
+        )
+        code, out, _ = self._run(["show", "test", "--json"])
+        self.assertEqual(0, code)
+        payload = json.loads(out)
+        self.assertEqual("account", payload["scope"])
+        self.assertIn(key, payload["states"])
+        code, out, _ = self._run(["reset", "test", "--asset", "XAUUSD_op", "--json"])
+        self.assertEqual(0, code)
+        self.assertEqual([key], json.loads(out)["reset"])
+
+    def test_runner_builds_shared_policy_only_for_account_scope(self) -> None:
+        import runner
+
+        lane_settings = write_settings(
+            self.root,
+            mode="live",
+            payout=None,
+            execution={
+                "stake": 3.0,
+                "demo_only": False,
+                "live_balance_id": 900000001,
+                "martingale": {
+                    "enabled": True,
+                    "scope": "lane",
+                    "max_level": 2,
+                    "amounts": {"level_1": 3.0, "level_2": 7.0},
+                },
+            },
+        )
+        self.assertIsNone(runner._account_stake_policy(lane_settings))
+        code, _, _ = self._run(
+            ["set", "test", "--stake", "3", "--max-level", "2", "--scope", "account", "--enable"]
+        )
+        self.assertEqual(0, code)
+        account_settings = load_settings(self.settings_path, repo_root=self.root)
+        shared = runner._account_stake_policy(account_settings)
+        self.assertIsNotNone(shared)
+        assert shared is not None
+        self.assertEqual("account", shared.scope)
+        self.assertEqual("live:test:ACCOUNT", shared.state_key)
 
     def test_show_and_reset_state(self) -> None:
         code, out, _ = self._run(

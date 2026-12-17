@@ -68,6 +68,7 @@ class BlitzExecutionEngine:
         balance_id: Optional[int] = None,
         live_ledger: Optional[Any] = None,
         portfolio: Optional[Portfolio] = None,
+        stake_policy: Optional[Any] = None,
     ) -> None:
         self.settings = settings
         self.client = client
@@ -84,7 +85,9 @@ class BlitzExecutionEngine:
         self.portfolio = portfolio or Portfolio(settings, live_ledger=live_ledger)
         self._live_ledger = live_ledger or self.portfolio.live_ledger
         self.risk_engine = RiskEngine(
-            settings, asset=getattr(settings.asset, "symbol", None)
+            settings,
+            asset=getattr(settings.asset, "symbol", None),
+            stake_policy=stake_policy,
         )
         # Backwards-compatible name: the risk engine exposes the stake policy surface.
         self.stake_policy = self.risk_engine

@@ -46,7 +46,8 @@ only over-recovers.
 ## Runtime behavior
 
 - The account ladder lives under `accounts.<name>.martingale`; `enabled: false` keeps fixed stake.
-- Enabled uses one ladder per asset lane with `max_level` levels; `accounts.<name>.stake` is level 1.
+- Enabled uses one ladder with `max_level` levels; `accounts.<name>.stake` is level 1.
+- `scope` defaults to `lane` (one streak per asset). `scope: account` shares one persisted ladder across every trading lane in the account; the state key is `{mode}:{account}:ACCOUNT`. A single shared policy object is used by all lanes in a run, so one lane's loss advances the account level and any lane's win resets it.
 - A **win** resets to level 1.
 - A **draw stays on the same level** and keeps the loss streak.
 - A loss advances one level.
@@ -56,11 +57,13 @@ only over-recovers.
     (`martingale_bust_halted`); other lanes keep trading;
   - `halt` with `halt_scope: "account"`: halt through the shared guard so every
     lane stops.
-- State persists per account/asset in `data/trade/martingale-state.json` (the key includes the account name).
+- State persists in `data/trade/martingale-state.json` (the key includes mode/account; `scope: account` uses the shared `ACCOUNT` key instead of the asset symbol).
   A persisted lane halt also survives restarts; `tools martingale reset <account> --asset ...`
   clears both the streak and the lane halt. If a persisted level exceeds a
   lowered `max_level`, startup fails closed and tells the operator to run
   `tools martingale reset`.
-- `set` validates payout against the configured floor, backs up the settings
-  file under `data/backups/settings/`, and writes atomically.
+- `set --scope account` selects account-wide tracking and disables an enabled
+  `dynamic_stake` block when martingale is enabled. `set` validates payout against
+  the configured floor, backs up the settings file under `data/backups/settings/`,
+  and writes atomically.
 - Data files are local/gitignored; no broker connection is made by this tool.
