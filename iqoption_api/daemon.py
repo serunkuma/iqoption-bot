@@ -34,6 +34,7 @@ from .transport import (
     CAPTURE_SOURCE,
     CONTROL_SOURCE,
     STATUS_SOURCE,
+    SYSTEM_STATUS_SOURCE,
     ExtensionBridge,
     payload_dict,
 )
@@ -56,6 +57,7 @@ class BridgeDaemon(ExtensionBridge):
         self.runner_statuses: Dict[str, Dict[str, Any]] = {}
         self._runner_status_bases: Dict[str, Dict[str, Any]] = {}
         self.last_combined_status: Optional[Dict[str, Any]] = None
+        self.last_daemon_status: Optional[Dict[str, Any]] = None
         self.duplicates = 0
         self._seen_frames: Dict[int, "OrderedDict[tuple, float]"] = {}
         #: Called for every decoded inbound capture payload ``(data, received_at)``.
@@ -182,6 +184,11 @@ class BridgeDaemon(ExtensionBridge):
         if self.last_combined_status is not None and self.clients:
             try:
                 await self.publish_status(self.last_combined_status)
+            except Exception:
+                pass
+        if self.last_daemon_status is not None and self.clients:
+            try:
+                await self.publish_status(self.last_daemon_status)
             except Exception:
                 pass
         try:
@@ -399,9 +406,63 @@ class BridgeDaemon(ExtensionBridge):
         combined["updated_at"] = time.time()
         return combined
 
+    async def publish_status(self, payload: Mapping[str, Any]) -> int:
+        """Send operator status to extensions without letting one stale tab block."""
+
+        message = {
+            "source": SYSTEM_STATUS_SOURCE,
+            "status": dict(payload),
+        }
+        try:
+            text = json.dumps(message, ensure_ascii=False, default=str)
+        except Exception:
+            LOGGER.exception("status serialization failed")
+            return 0
+        sent = 0
+        for websocket in list(self.clients):
+            try:
+                await asyncio.wait_for(websocket.send(text), timeout=1.0)
+                sent += 1
+            except Exception:
+                self.clients.discard(websocket)
+                self.client_ids.pop(websocket, None)
+        return sent
+
+    def _daemon_heartbeat_payload(self) -> Dict[str, Any]:
+        daemon_doc = self._status_document()
+        runner_runs = [
+            self._runner_summary(status)
+            for _rid, status in sorted(self.runner_statuses.items())
+        ]
+        return {
+            "schema_version": 1,
+            "daemon_only": True,
+            "status": "running" if self.runners else "idle",
+            "updated_at": time.time(),
+            "daemon": daemon_doc,
+            "daemon_collection": daemon_doc.get("collection"),
+            "runner_runs": runner_runs,
+            "runner_count": len(runner_runs),
+            "lane_sets": sorted(
+                {
+                    str(row.get("lane_set"))
+                    for row in runner_runs
+                    if row.get("lane_set")
+                }
+            ),
+            "halted": bool((daemon_doc.get("coordinator") or {}).get("halted")),
+        }
+
+    async def publish_daemon_heartbeat(self) -> int:
+        payload = self._daemon_heartbeat_payload()
+        self.last_daemon_status = payload
+        if not self.clients:
+            return 0
+        return await self.publish_status(payload)
+
     async def refresh_combined_status(self) -> int:
         if not self._runner_status_bases:
-            return 0
+            return await self.publish_daemon_heartbeat()
         latest = max(
             self._runner_status_bases.items(),
             key=lambda item: float(item[1].get("published_at") or 0.0),
@@ -410,7 +471,7 @@ class BridgeDaemon(ExtensionBridge):
         self.last_combined_status = combined
         if not self.clients:
             return 0
-        return await ExtensionBridge.publish_status(self, combined)
+        return await self.publish_status(combined)
 
     # -- runner protocol ---------------------------------------------------
 
@@ -538,7 +599,7 @@ class BridgeDaemon(ExtensionBridge):
                     self._runner_status_bases[run_id] = payload
                 combined = self._combine_status(payload)
                 self.last_combined_status = combined
-                result = await ExtensionBridge.publish_status(self, combined)
+                result = await self.publish_status(combined)
             elif action in (
                 "coordinator",
                 "coordinator_request",

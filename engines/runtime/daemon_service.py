@@ -811,7 +811,7 @@ class BridgeDaemonService:
             await self.daemon.broadcast_runner_event(
                 {"action": "coordinator_state", "state": snapshot}
             )
-            await self.daemon.refresh_combined_status()
+            await self.daemon.publish_daemon_heartbeat()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -887,7 +887,7 @@ class BridgeDaemonService:
                     last_flush = now
                     snapshot = await self.coordinator.snapshot()
                     self.cached_snapshot = snapshot
-                    await self.daemon.refresh_combined_status()
+                    await self.daemon.publish_daemon_heartbeat()
                 if now - last_registry >= 1.0:
                     last_registry = now
                     await self._write_registry()

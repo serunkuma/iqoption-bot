@@ -92,19 +92,50 @@ async function handleContentMessage(message, sender) {
   const now = Date.now();
   const tab = sender && sender.tab ? sender.tab : null;
   if (message.action === "system_status") {
-    await patchState({
-      runner: {
-        status: message.status || null,
+    const status = message.status || null;
+    const patch = {};
+    const bridgeMeta = {
+      bridge_connected: Boolean(message.bridge_connected),
+      bridge_configured: Boolean(message.bridge_configured),
+      bridge_port: message.bridge_port || null,
+      bridge_url: message.bridge_url || null,
+    };
+    if (status && status.daemon_only) {
+      // Daemon-only heartbeat: keep the collection card alive even when no
+      // runner process is active; do not refresh the runner heartbeat age.
+      patch.daemon = {
+        collection: status.daemon_collection || null,
+        daemon: status.daemon || null,
+        runner_runs: Array.isArray(status.runner_runs) ? status.runner_runs : [],
+        runner_count: Number(status.runner_count || 0),
+        halted: Boolean(status.halted),
         received_at: now,
-        bridge_connected: Boolean(message.bridge_connected),
-        bridge_configured: Boolean(message.bridge_configured),
-        bridge_port: message.bridge_port || null,
-        bridge_url: message.bridge_url || null,
+        ...bridgeMeta,
+        tab_id: tab && typeof tab.id === "number" ? tab.id : null,
+      };
+    } else {
+      patch.runner = {
+        status,
+        received_at: now,
         frames_forwarded: Number(message.frames_forwarded || 0),
         last_frame_at: message.last_frame_at || null,
         tab_id: tab && typeof tab.id === "number" ? tab.id : null,
-      },
-    });
+        ...bridgeMeta,
+      };
+      if (status && (status.daemon || status.daemon_collection)) {
+        patch.daemon = {
+          collection: status.daemon_collection || null,
+          daemon: status.daemon || null,
+          runner_runs: Array.isArray(status.runner_runs) ? status.runner_runs : [],
+          runner_count: Number(status.runner_count || 0),
+          halted: Boolean(status.halted),
+          received_at: now,
+          ...bridgeMeta,
+          tab_id: tab && typeof tab.id === "number" ? tab.id : null,
+        };
+      }
+    }
+    await patchState(patch);
     return;
   }
   if (message.action === "bridge_state") {

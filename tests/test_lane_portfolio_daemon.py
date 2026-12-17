@@ -744,14 +744,51 @@ class DaemonIntegrationTest(unittest.IsolatedAsyncioTestCase):
         await client.connect(timeout=5)
         sent = await client.send_frame({"name": "get-balances"}, active_id=1473)
         self.assertEqual(1, sent)
-        received = await asyncio.wait_for(us.recv(), timeout=1.0)
-        self.assertIn("get-balances", received)
-        # otc tab must not receive the command for the US 2000 chart.
-        with self.assertRaises(asyncio.TimeoutError):
-            await asyncio.wait_for(otc.recv(), timeout=0.2)
+
+        async def collect_for(websocket, timeout):
+            found = []
+            deadline = time.time() + timeout
+            while True:
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    break
+                try:
+                    found.append(
+                        await asyncio.wait_for(websocket.recv(), timeout=remaining)
+                    )
+                except asyncio.TimeoutError:
+                    break
+            return found
+
+        us_messages = await collect_for(us, 0.6)
+        self.assertTrue(any("get-balances" in item for item in us_messages))
+        # otc tab must not receive the command for the US 2000 chart; daemon
+        # status heartbeats are fine.
+        otc_messages = await collect_for(otc, 0.3)
+        self.assertFalse(any("get-balances" in item for item in otc_messages))
         await client.close()
         await us.close()
         await otc.close()
+
+    async def test_daemon_only_heartbeat_with_no_runner_keeps_collection(self) -> None:
+        ext = await self._extension()
+        payload = None
+        for _ in range(20):
+            try:
+                raw = await asyncio.wait_for(ext.recv(), timeout=1.0)
+            except asyncio.TimeoutError:
+                break
+            data = json.loads(raw)
+            if data.get("source") == "IQ_SYSTEM_STATUS":
+                status = data.get("status") or {}
+                if status.get("daemon_only"):
+                    payload = status
+                    break
+        self.assertIsNotNone(payload)
+        self.assertEqual(0, payload["runner_count"])
+        self.assertIsNotNone(payload["daemon_collection"])
+        self.assertIn("written", payload["daemon_collection"])
+        await ext.close()
 
     async def test_coordinator_over_runner_protocol_and_status_aggregation(
         self,
