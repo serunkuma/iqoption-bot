@@ -18,11 +18,19 @@ state below.
 
 - `settings.json` (schema 5) is the single tracked document:
   - `lanes[]`: global assets (`US2000_N`, `XAUUSD_op`, `USSPX500_N`,
-    `USOUSD_op`, `DXY`) with tick sizes and UTC+03:00 schedules.
-  - `signal_sets`: `trained_v4`, `trained_v4_live`, and `manual`.
-  - `accounts`: `demo` (port 8767, demo balance `108121381`, `trained_v4`) and
-    `live1` (port 8766, pinned live balance, `trained_v4_live`), both fixed $1,
-    max 5 open trades, one per asset.
+    `USOUSD_op`) with tick sizes and UTC+03:00 schedules; DXY is excluded from
+    active lanes because no feasible manual profile exists.
+  - `signal_sets`: `manual` (active for every account; pinned aggressive
+    profiles for the four lanes), plus retained `trained_v4`,
+    `trained_v4_live`.
+  - `accounts`: `live` (REAL ACCOUNT, balance `12633665`, port 8766, fixed $1,
+    max open 1), `tournament1` (New Year Global Tournament, balance
+    `1178575504`, port 8767, fixed $1, max open 2), `tournament2` (TOURNAMENT IQ
+    LAUNCH, balance `1178610277`, port 8768, dynamic base $5 max multiplier 2.0
+    / max stake $10, max open 4), `tournament3` (TOURNAMENT WEEKEND TREAT,
+    balance `1178610290`, port 8769, fixed $1, max open 4), and `demo`
+    (PRACTICE ACCOUNT, balance `108121381`, port 8777, fixed $1, max open 4).
+    All use `signal_set: manual` and `playbook.mode: shadow`.
 - `settings.test.json` is a local gitignored full-copy sandbox selected by
   runner commands with `--test`; tools always read `settings.json`.
 - `config/manual/{asset}/search-policy.json` is the frozen per-asset v2 search
@@ -38,9 +46,9 @@ state below.
   stability. Current preflight passes for all five assets; feasible profiles
   written by search live at `{asset}/{conservative,balanced,aggressive}.json`
   with profile-local calibration, canonical break-even 8-band ladder,
-  `condition_risk`, and all ten families, and no profile is pinned in the
-  committed `settings.json`. There is no registry, router, auto-route,
-  hysteresis, or mid-run profile switching. Preflight:
+  `condition_risk`, and all ten families; all five committed accounts pin the
+  four active-lane aggressive profiles. There is no registry, router,
+  auto-route, hysteresis, or mid-run profile switching. Preflight:
   `tools manual check-search --asset <asset>`.
 - `config/risk/{asset}/risk-v1.json` holds pinned trained risk profiles
   (`condition_risk`); `signal_sets.trained_v4` / `trained_v4_live` require
@@ -64,12 +72,11 @@ state below.
 
 ```powershell
 .\.venv\Scripts\python.exe runner.py demo
-.\.venv\Scripts\python.exe runner.py live1
-.\.venv\Scripts\python.exe runner.py demo --paper
+.\.venv\Scripts\python.exe runner.py tournament2
+.\.venv\Scripts\python.exe runner.py live --paper
 .\.venv\Scripts\python.exe runner.py demo --signal-only
-.\.venv\Scripts\python.exe runner.py check demo
-.\.venv\Scripts\python.exe runner.py check live1
-.\.venv\Scripts\python.exe runner.py demo --test
+.\.venv\Scripts\python.exe runner.py check tournament2
+.\.venv\Scripts\python.exe runner.py check live --test
 .\.venv\Scripts\python.exe runner.py replay demo --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
 .\.venv\Scripts\python.exe -m tools manual journal --run latest --format md
 .\.venv\Scripts\python.exe -m tools manual compare --run latest --model v4

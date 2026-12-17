@@ -245,70 +245,20 @@
           "sun": []
         }
       }
-    },
-    {
-      "symbol": "DXY",
-      "active_id": 2325,
-      "display_name": "Dollar Index",
-      "min_tick_size": 1e-05,
-      "pip_size": 0.001,
-      "schedule": {
-        "timezone_offset_hours": 3.0,
-        "entry_buffer_seconds": 60,
-        "weekly": {
-          "mon": [
-            [
-              "03:00",
-              "23:59"
-            ]
-          ],
-          "tue": [
-            [
-              "00:00",
-              "01:00"
-            ],
-            [
-              "02:00",
-              "23:59"
-            ]
-          ],
-          "wed": [
-            [
-              "00:00",
-              "01:00"
-            ],
-            [
-              "02:00",
-              "23:59"
-            ]
-          ],
-          "thu": [
-            [
-              "00:00",
-              "01:00"
-            ],
-            [
-              "02:00",
-              "23:59"
-            ]
-          ],
-          "fri": [
-            [
-              "00:00",
-              "01:00"
-            ],
-            [
-              "02:00",
-              "23:59"
-            ]
-          ],
-          "sat": [],
-          "sun": []
-        }
-      }
     }
   ],
   "signal_sets": {
+    "manual": {
+      "engine": "event_driven",
+      "mode": "manual",
+      "payout_floor": 0.86,
+      "profiles": {
+        "XAUUSD_op": "config/manual/XAUUSD_op/aggressive.json",
+        "US2000_N": "config/manual/US2000_N/aggressive.json",
+        "USSPX500_N": "config/manual/USSPX500_N/aggressive.json",
+        "USOUSD_op": "config/manual/USOUSD_op/aggressive.json"
+      }
+    },
     "trained_v4": {
       "engine": "event_driven",
       "mode": "trained",
@@ -319,15 +269,13 @@
         "US2000_N": "data/models/US2000_N/v4.json",
         "XAUUSD_op": "data/models/XAUUSD_op/v4.json",
         "USSPX500_N": "data/models/USSPX500_N/v4.json",
-        "USOUSD_op": "data/models/USOUSD_op/v4.json",
-        "DXY": "data/models/DXY/v4.json"
+        "USOUSD_op": "data/models/USOUSD_op/v4.json"
       },
       "risk_profiles": {
         "US2000_N": "config/risk/US2000_N/risk-v1.json",
         "XAUUSD_op": "config/risk/XAUUSD_op/risk-v1.json",
         "USSPX500_N": "config/risk/USSPX500_N/risk-v1.json",
-        "USOUSD_op": "config/risk/USOUSD_op/risk-v1.json",
-        "DXY": "config/risk/DXY/risk-v1.json"
+        "USOUSD_op": "config/risk/USOUSD_op/risk-v1.json"
       }
     },
     "trained_v4_live": {
@@ -340,42 +288,83 @@
         "US2000_N": "data/models/US2000_N/v4-live.json",
         "XAUUSD_op": "data/models/XAUUSD_op/v4-live.json",
         "USSPX500_N": "data/models/USSPX500_N/v4-live.json",
-        "USOUSD_op": "data/models/USOUSD_op/v4-live.json",
-        "DXY": "data/models/DXY/v4-live.json"
+        "USOUSD_op": "data/models/USOUSD_op/v4-live.json"
       },
       "risk_profiles": {
         "US2000_N": "config/risk/US2000_N/risk-v1.json",
         "XAUUSD_op": "config/risk/XAUUSD_op/risk-v1.json",
         "USSPX500_N": "config/risk/USSPX500_N/risk-v1.json",
-        "USOUSD_op": "config/risk/USOUSD_op/risk-v1.json",
-        "DXY": "config/risk/DXY/risk-v1.json"
+        "USOUSD_op": "config/risk/USOUSD_op/risk-v1.json"
       }
     }
   },
   "accounts": {
+    "live": {
+      "kind": "live",
+      "balance_id": 12633665,
+      "bridge_port": 8766,
+      "signal_set": "manual",
+      "stake": 1.0,
+      "stake_mode": "fixed",
+      "max_open_trades": 1,
+      "max_open_trades_per_asset": 1,
+      "journal_path": "data/trade/live-orders.jsonl",
+      "day_ledger_root": "data/trade/live-ledger"
+    },
+    "tournament1": {
+      "kind": "live",
+      "balance_id": 1178575504,
+      "bridge_port": 8767,
+      "signal_set": "manual",
+      "stake": 1.0,
+      "stake_mode": "fixed",
+      "max_open_trades": 2,
+      "max_open_trades_per_asset": 1,
+      "journal_path": "data/trade/tournament1-orders.jsonl",
+      "day_ledger_root": "data/trade/tournament1-ledger"
+    },
+    "tournament2": {
+      "kind": "live",
+      "balance_id": 1178610277,
+      "bridge_port": 8768,
+      "signal_set": "manual",
+      "stake": 5.0,
+      "stake_mode": "dynamic",
+      "max_open_trades": 4,
+      "max_open_trades_per_asset": 1,
+      "dynamic_stake": {
+        "enabled": true,
+        "max_multiplier": 2.0,
+        "max_stake": 10.0,
+        "max_stake_pct_balance": 0.0,
+        "stake_step": 0.01
+      },
+      "journal_path": "data/trade/tournament2-orders.jsonl",
+      "day_ledger_root": "data/trade/tournament2-ledger"
+    },
+    "tournament3": {
+      "kind": "live",
+      "balance_id": 1178610290,
+      "bridge_port": 8769,
+      "signal_set": "manual",
+      "stake": 1.0,
+      "stake_mode": "fixed",
+      "max_open_trades": 4,
+      "max_open_trades_per_asset": 1,
+      "journal_path": "data/trade/tournament3-orders.jsonl",
+      "day_ledger_root": "data/trade/tournament3-ledger"
+    },
     "demo": {
       "kind": "demo",
       "balance_id": 108121381,
-      "bridge_port": 8767,
-      "signal_set": "trained_v4",
+      "bridge_port": 8777,
+      "signal_set": "manual",
       "stake": 1.0,
       "stake_mode": "fixed",
-      "max_open_trades": 5,
+      "max_open_trades": 4,
       "max_open_trades_per_asset": 1,
       "journal_path": "data/trade/demo-orders.jsonl",
       "day_ledger_root": "data/trade/demo-ledger"
-    },
-    "live1": {
-      "kind": "live",
-      "balance_id": 1178575504,
-      "bridge_port": 8766,
-      "signal_set": "trained_v4_live",
-      "stake": 1.0,
-      "stake_mode": "fixed",
-      "max_open_trades": 5,
-      "max_open_trades_per_asset": 1,
-      "journal_path": "data/trade/live1-orders.jsonl",
-      "day_ledger_root": "data/trade/live1-ledger"
     }
   },
   "bridge": {

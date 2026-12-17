@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -188,11 +189,18 @@ class TrainedRiskTest(unittest.TestCase):
         self.assertIsNone(second)
         self.assertEqual("condition_risk", trigger.last_rejection["gate"])
 
+    def _trained_settings(self, account: str = "demo"):
+        raw = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
+        raw["accounts"][account]["signal_set"] = (
+            "trained_v4" if account == "demo" else "trained_v4_live"
+        )
+        path = self.root / "trained-settings.json"
+        path.write_text(json.dumps(raw), encoding="utf-8")
+        return load_settings(path, account=account, repo_root=ROOT)
+
     def test_trained_lanes_resolve_pinned_risk_profiles(self) -> None:
-        for account in ("demo", "live1"):
-            settings = load_settings(
-                "settings.json", account=account, repo_root=ROOT
-            )
+        for account in ("demo", "live"):
+            settings = self._trained_settings(account)
             self.assertIsNotNone(settings.signal.risk_profile_path)
             lane = build_lane(settings.with_lane("XAUUSD_op"))
             self.assertTrue(lane.calibration.condition_risk.get("conditions"))
@@ -204,7 +212,7 @@ class TrainedRiskTest(unittest.TestCase):
         self.assertTrue(profile["condition_risk"]["conditions"])
 
     def test_manual_and_trained_coexist_with_separate_admission(self) -> None:
-        demo = load_settings("settings.json", account="demo", repo_root=ROOT)
+        demo = self._trained_settings("demo")
         trained = build_lane(demo.with_lane("XAUUSD_op"))
         self.assertEqual("trained", trained.mode)
         # Manual lane: same engine/calibration class, static profile own bands,

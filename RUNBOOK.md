@@ -2,15 +2,15 @@
 
 Status: Current
 
-> Two accounts, one document. `runner.py demo` trades the demo account and `runner.py live1` trades the pinned real account. `--paper` settles locally with the account's risk; `--signal-only` journals signals/risk without orders; `--test` swaps to the local untracked `settings.test.json` sandbox.
+> Five accounts, one document. `runner.py demo|live|tournament1|tournament2|tournament3` trades the selected pinned account; all accounts currently use the `manual` signal set. `--paper` settles locally with the account's risk; `--signal-only` journals signals/risk without orders; `--test` swaps to the local untracked `settings.test.json` sandbox.
 
 ---
 
 ## Core Rules
 
 1. **Documentation is authority.** Read `AGENTS.md` before changing or operating the system.
-2. **The account is the environment.** `settings.json` schema 5 declares five global lanes, named signal sets, and the `demo` and `live1` accounts. There is no `--settings` flag and no live confirmation flag; a live account command sends real orders.
-3. **Live is pinned.** `live1` pins its balance id; a wrong type is refused. There is no loss cap; every settlement is recorded in `data/trade/live1-ledger/`. Never widen the pin.
+2. **The account is the environment.** `settings.json` schema 5 declares four global manual lanes, named signal sets, and the `live`, `tournament1`, `tournament2`, `tournament3`, and `demo` accounts. There is no `--settings` flag and no live confirmation flag; a live account command sends real orders.
+3. **Live is pinned.** Every account pins its balance id; a wrong type is refused. There is no loss cap; every live settlement is recorded in the account's day ledger (`data/trade/<account>-ledger/`). Never widen the pin.
 4. **Check the status label.** Only follow docs marked `Status: Current`.
 5. **Use the virtual environment.** Never run bare `python`.
 6. **Do not commit secrets beyond the owner-approved balance ids.** Credentials, tokens, and SSIDs stay local. `settings.test.json` is gitignored.
@@ -22,12 +22,15 @@ Status: Current
 
 | Account | Kind | Bridge port | Signal set | Stake / risk | Max open | Records |
 |---|---|---|---|---|---|---|
-| `demo` | demo | `8767` | `trained_v4` (paper-scope v4 packages) | fixed $1; martingale off | 5 (1 per asset) | `data/trade/demo-orders.jsonl`, `data/trade/demo-ledger/` |
-| `live1` | live | `8766` | `trained_v4_live` (live-scope v4 packages) | fixed $1; martingale off | 5 (1 per asset) | `data/trade/live1-orders.jsonl`, `data/trade/live1-ledger/` |
+| `demo` (PRACTICE ACCOUNT) | demo | `8777` | `manual` | fixed $1 | 4 (1 per asset) | `data/trade/demo-orders.jsonl`, `data/trade/demo-ledger/` |
+| `live` (REAL ACCOUNT) | live | `8766` | `manual` | fixed $1 | 1 (1 per asset) | `data/trade/live-orders.jsonl`, `data/trade/live-ledger/` |
+| `tournament1` (old live1 / New Year Global Tournament) | live | `8767` | `manual` | fixed $1 | 2 (1 per asset) | `data/trade/tournament1-orders.jsonl`, `data/trade/tournament1-ledger/` |
+| `tournament2` (TOURNAMENT IQ LAUNCH) | live | `8768` | `manual` | dynamic base $5, max multiplier 2.0 / max stake $10 | 4 (1 per asset) | `data/trade/tournament2-orders.jsonl`, `data/trade/tournament2-ledger/` |
+| `tournament3` (TOURNAMENT WEEKEND TREAT) | live | `8769` | `manual` | fixed $1 | 4 (1 per asset) | `data/trade/tournament3-orders.jsonl`, `data/trade/tournament3-ledger/` |
 
-Both accounts trade the same five lanes: `US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op`, `DXY` (schedules UTC+03:00, 60s pre-close buffer). Each needs its own open chart in the matching Chrome profile. Ticks, candidates, and decision journals are shared by asset; order journals and day ledgers are per account.
+All accounts trade the same four lanes: `US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op` (schedules UTC+03:00, 60s pre-close buffer). DXY has no feasible manual profile and is not in the active lane list. Each asset needs its own open chart in the matching Chrome profile. Ticks, candidates, and decision journals are shared by asset; order journals and day ledgers are per account.
 
-A third signal set `manual` exists (`config/manual/`). Set `accounts.<name>.signal_set` to `manual` to run manual mode on an account (or in `settings.test.json` for experiments). Manual mode is hard-gated by the matcher probability bands, so it requires `playbook.enabled` with `shadow` or `enforce`.
+All accounts use the `manual` signal set with pinned `XAUUSD_op`, `US2000_N`, `USSPX500_N`, and `USOUSD_op` aggressive profiles (`config/manual/{asset}/aggressive.json`). Manual mode is hard-gated by the profile probability bands and requires `playbook.enabled` with `shadow` or `enforce` (currently `shadow`). Dynamic stake requires an enabled playbook and amplifies only on matcher-pass `allow` conditions in bands above `edge_low_*`; cautious conditions stay at base stake.
 
 ---
 
@@ -36,15 +39,15 @@ A third signal set `manual` exists (`config/manual/`). Set `accounts.<name>.sign
 ```powershell
 # Normal trading (sends Blitz orders; no confirmation flag)
 .\.venv\Scripts\python.exe runner.py demo
-.\.venv\Scripts\python.exe runner.py live1
+.\.venv\Scripts\python.exe runner.py live
 
 # Local paper settlement using the account's lanes and risk
 .\.venv\Scripts\python.exe runner.py demo --paper
-.\.venv\Scripts\python.exe runner.py live1 --paper
+.\.venv\Scripts\python.exe runner.py live --paper
 
 # Signal-only: journal signals and risk; no orders; hypothetical 60s settlements
 .\.venv\Scripts\python.exe runner.py demo --signal-only
-.\.venv\Scripts\python.exe runner.py live1 --signal-only
+.\.venv\Scripts\python.exe runner.py live --signal-only
 
 # Bounded session: stops cleanly after 10 minutes
 .\.venv\Scripts\python.exe runner.py demo --paper --seconds 600
@@ -67,23 +70,23 @@ A third signal set `manual` exists (`config/manual/`). Set `accounts.<name>.sign
 
 ```powershell
 # Confirm the account balance / quote (positional account)
-.\.venv\Scripts\python.exe -m tools trade balance live1
-.\.venv\Scripts\python.exe -m tools trade quote live1 --asset US2000_N
+.\.venv\Scripts\python.exe -m tools trade balance tournament2
+.\.venv\Scripts\python.exe -m tools trade quote tournament2 --asset US2000_N
 
 # Validate the account, lanes, signal set, packages, playbook, and executor
-.\.venv\Scripts\python.exe runner.py check live1
+.\.venv\Scripts\python.exe runner.py check live
 .\.venv\Scripts\python.exe runner.py check demo
-.\.venv\Scripts\python.exe runner.py check live1 --test
+.\.venv\Scripts\python.exe runner.py check tournament2 --test
 ```
 
-`check` prints one line per lane with engine, mode, tick size, payout floor, package scope, calibration/signal set, schedule state, and the playbook mode. It fails closed if a manifest, package preflight, calibration, or schedule is invalid. `live1` is five lanes with five concurrent fixed-$1 positions ($5 base exposure); the four non-US2000 live manifests were promoted by owner authorization and have no live-tick edge evidence.
+`check` prints one line per lane with engine, mode, tick size, payout floor, package scope, calibration/signal set, schedule state, and the playbook mode. It fails closed if a profile, calibration, or schedule is invalid. `tournament2` is four lanes with four concurrent slots and dynamic base $5 stake (max $10); the other live accounts use fixed $1. Manual-profile holdout/live evidence is not proven and `live` still awaits its planned max-2-consecutive-loss guard.
 
 ### Live/session notes
 
-- `mode` is `live` for `live1` normal trading, `demo` for `demo`, and `paper` for `--paper` or replay. `--signal-only` keeps the account kind and sets `execution_policy=signal_only`.
+- `mode` is `live` for live/tournament accounts, `demo` for `demo`, and `paper` for `--paper` or replay. `--signal-only` keeps the account kind and sets `execution_policy=signal_only`.
 - Order journals and day ledgers are per account; `tools report` reads the broker journal path recorded in `run.json`.
 - A lane that cannot be quoted refuses the whole run (`start()` fails closed); every lane must be tradable at start.
-- `--test` on a live account can place real orders at the test file's risk. Verify `settings.test.json` before using it on `live1`.
+- `--test` on a live account can place real orders at the test file's risk. Verify `settings.test.json` before using it on a live/tournament account.
 
 ---
 
@@ -124,9 +127,9 @@ Martingale is opt-in per account (`accounts.<name>.martingale`, 86% floor, `amou
 .\.venv\Scripts\python.exe -m tools martingale calc --stake 1 --max-level 5 --balance 8.06
 
 # Configure an account in settings.json (backup + atomic validate/write)
-.\.venv\Scripts\python.exe -m tools martingale set live1 --stake 1 --enable --dry-run
-.\.venv\Scripts\python.exe -m tools martingale show live1
-.\.venv\Scripts\python.exe -m tools martingale reset live1 --asset US2000_N
+.\.venv\Scripts\python.exe -m tools martingale set tournament2 --stake 5 --enable --dry-run
+.\.venv\Scripts\python.exe -m tools martingale show tournament2
+.\.venv\Scripts\python.exe -m tools martingale reset tournament2 --asset US2000_N
 ```
 
 Persisted per-account/per-asset ladder state lives in `data/trade/martingale-state.json`; keys include the account name. A draw keeps the level and loss streak. With `on_bust=reset` the account lane resets to level 1; `halt` stops the lane (`halt_scope=lane`) or account (`halt_scope=account`).
@@ -137,7 +140,7 @@ Persisted per-account/per-asset ladder state lives in `data/trade/martingale-sta
 
 Manual configuration lives in `config/manual/`:
 
-- `{asset}/search-policy.json`: frozen per-asset v2 search/validation policy (all five assets).
+- `{asset}/search-policy.json`: frozen per-asset v2 search/validation policy (for the searched assets; DXY has no feasible manual profile).
 - `{asset}/{conservative,balanced,aggressive}.json`: feasible v2 profiles written by the discovery-only search; profile-only writes, never edits `settings.json`. No router/auto-route/hysteresis or mid-run profile switching; no manual profile is pinned in the committed `settings.json`.
 
 To run manual mode, set an account's `signal_set` to `manual` (in `settings.json` or `settings.test.json`), then validate and run:
@@ -200,7 +203,7 @@ History is collected on demand from an account's Chrome profile: open the chart,
 .\.venv\Scripts\python.exe -m tools history_data status
 ```
 
-Output: `data/history/assets/{asset}/candles-{size}s.csv` (`broker_seed`) and `derived-ticks.csv` (`candle_derived`). Use `--from yesterday`, `--from friday-close`, `--last 12h` as needed. One process/bridge port at a time; the extension profile must match the account's port (`demo` 8767, `live1` 8766).
+Output: `data/history/assets/{asset}/candles-{size}s.csv` (`broker_seed`) and `derived-ticks.csv` (`candle_derived`). Use `--from yesterday`, `--from friday-close`, `--last 12h` as needed. One process/bridge port at a time; the extension profile must match the account's port (`live` 8766, `tournament1` 8767, `tournament2` 8768, `tournament3` 8769, `demo` 8777).
 
 ---
 
@@ -251,9 +254,9 @@ The test suite covers accounts/schema 5, manual and trained coexistence, probabi
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `unknown account` | account not declared in `settings.json` | use `demo` or `live1`; bare `runner.py` lists them |
+| `unknown account` | account not declared in `settings.json` | use `live`, `tournament1`, `tournament2`, `tournament3`, or `demo`; bare `runner.py` lists them |
 | `settings.test.json` not found | local sandbox copy missing | copy `settings.json` to `settings.test.json` (gitignored) |
-| `promotion_scope` error | live account using paper-scope manifest | use `trained_v4_live` for live accounts or a live-scope manifest |
+| `promotion_scope` error | trained live account using paper-scope manifest | use `trained_v4_live` for trained live accounts or a live-scope manifest |
 | `probability_unknown` / `probability_band` rejection | manual mode with playbook off or no probability estimate | enable playbook `shadow`/`enforce`; check manual calibration |
 | `dynamic_stake requires playbook...` | dynamic risk without enabled playbook | enable playbook or use fixed stake |
 | `live requires balance_id` | account missing pinned balance | set `accounts.<name>.balance_id` to the exact account id |

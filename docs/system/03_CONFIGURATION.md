@@ -16,7 +16,7 @@ Status: Current
 
 `load_settings(path, account=name, repo_root=root)` resolves one account into the runtime view (`mode`, `lanes` with resolved signal settings, `execution` with account risk, `bridge` with the account port, `manual` for manual sets). `account` may be omitted by offline tools (first declared account). Unknown accounts fail with the list of known accounts. Replay forces paper mode. `Settings.settings_hash()` hashes the source document plus every referenced profile, scoring file, and trained manifest.
 
-Runtime modifiers (`runner.py`): `<account>` normal trading (`demo`/`live` by account kind); `--paper` local settlement with the account's lanes/risk (`mode=paper`); `--signal-only` journals signals/risk with no orders and keeps the account kind; `--paper` and `--signal-only` are mutually exclusive. `--test` exists only on runner commands. Tools take the account positionally where needed (`tools trade balance live1`, `tools martingale show live1`, `tools history_data harvest demo`).
+Runtime modifiers (`runner.py`): `<account>` normal trading (`demo`/`live` by account kind); `--paper` local settlement with the account's lanes/risk (`mode=paper`); `--signal-only` journals signals/risk with no orders; `--paper` and `--signal-only` are mutually exclusive. `--test` exists only on runner commands. Tools take the account positionally where needed (`tools trade balance tournament2`, `tools martingale show tournament2`, `tools history_data harvest demo`).
 
 ---
 
@@ -27,7 +27,7 @@ Runtime modifiers (`runner.py`): `<account>` normal trading (`demo`/`live` by ac
 | `schema_version` | `5`; old schema 3/4 documents are rejected |
 | `lanes[]` | Global traded assets, shared by every account |
 | `signal_sets.<name>` | Named signal-engine configuration selectable per account |
-| `accounts.<name>` | Named trading environments (`demo`, `live1`) |
+| `accounts.<name>` | Named trading environments (`live`, `tournament1`, `tournament2`, `tournament3`, `demo`) |
 | `bridge` | `host` (`127.0.0.1`); ports live on accounts |
 | `execution` | Shared execution defaults (payout, floor, timings, global kill switch) |
 | `playbook` | Static global matcher config (`off`/`shadow`/`enforce`; policy and bundle) |
@@ -66,9 +66,9 @@ Every account uses the same lanes. `Settings.symbols`, `lane(symbol)`, `with_lan
 
 Committed sets:
 
-- `trained_v4`: `mode: trained`, `reentry_chain: chainG`, `signal_cooldown_seconds: 60`, paper-scope `packages` for all five lanes (`data/models/{asset}/v4.json`) plus `risk_profiles` (`config/risk/{asset}/risk-v1.json`).
-- `trained_v4_live`: `mode: trained`, `reentry_chain: chainF`, `signal_cooldown_seconds: 60`, live-scope `packages` (`data/models/{asset}/v4-live.json`) plus the same pinned `risk_profiles`. A live account expects `promotion_scope: live` even under `--paper`; a demo account expects `paper`.
-- `manual`: `mode: manual`, static `profiles: {symbol: profile path}`; feasible v2 profiles are written by `tools manual search-profiles` under `config/manual/{asset}/{conservative,balanced,aggressive}.json`; no manual signal set is pinned in the committed `settings.json`.
+- `manual` (active for every committed account): `mode: manual`, static `profiles` pinned to `config/manual/{XAUUSD_op,US2000_N,USSPX500_N,USOUSD_op}/aggressive.json`.
+- `trained_v4`: retained for legacy trained mode; `mode: trained`, `reentry_chain: chainG`, `signal_cooldown_seconds: 60`, paper-scope `packages` for the four active lanes (`data/models/{asset}/v4.json`) plus `risk_profiles` (`config/risk/{asset}/risk-v1.json`).
+- `trained_v4_live`: retained legacy live-scope trained set (`reentry_chain: chainF`, live-scope `packages` and the same pinned `risk_profiles`); a live account expects `promotion_scope: live` even under `--paper`; a demo account expects `paper`.
 
 Trained risk profiles (`config/risk/{asset}/risk-v1.json`) are pinned per asset in `signal_sets.<trained>.risk_profiles`; every event-driven trained lane requires one and fails closed at startup if missing/invalid. They carry the same `condition_risk` schema used by manual profiles: hierarchical `volatility.state` / `+auction_state.label` / `+walk_relation` conditions with `allow` / `cautious` / `wait`, condition drawdown/streak limits, and shadow recovery. Trained `cautious` policies use probability + expected-value floors (no manual score curve) and force fixed stake / no ladder or dynamic amplification. The discovery-derived v1 profiles remain pinned; refine them with out-of-sample v5 package decisions at promotion time.
 
@@ -97,7 +97,7 @@ A v2 manual profile owns only the v2 fields: `calibration` (asset-specific `prob
 | Key | Meaning |
 |---|---|
 | `kind` | `demo` or `live`; derives the demo-only execution flag and package scope expectations |
-| `balance_id` | Required positive pinned id (committed; 108121381 for demo; real id for live1) |
+| `balance_id` | Required positive pinned id (committed; demo `108121381`, live `12633665`, tournament1 `1178575504`, tournament2 `1178610277`, tournament3 `1178610290`) |
 | `bridge_port` | Required 1..65535; bridge port for this account/Chrome profile |
 | `signal_set` | Required name declared in `signal_sets` |
 | `stake`, `stake_mode` | Positive stake and `fixed`/`martingale`/`dynamic` (must agree with risk blocks) |
@@ -107,10 +107,15 @@ A v2 manual profile owns only the v2 fields: `calibration` (asset-specific `prob
 | `martingale` | Optional ladder: `enabled` (default false), `payout_rate` (0.86, must not exceed floor), `max_level` (>=1), `amounts` (`level_1..level_N`, strictly increasing; `level_1 == stake`), `on_bust` (`reset`/`halt`), `halt_scope` (`lane`/`account`) |
 | `dynamic_stake` | Optional conviction sizing, mutually exclusive with martingale: `enabled`, `max_multiplier` (>=1, default 2.0), `max_stake` (>= stake), `max_stake_pct_balance` (0..1), `stake_step` (positive) |
 
-Committed accounts:
+Committed accounts (all `signal_set: manual`, all four active lanes):
 
-- `demo`: kind `demo`, balance `108121381`, port `8767`, signal set `trained_v4`, stake `1`, fixed, max open 5 (1 per asset), journal `data/trade/demo-orders.jsonl`, day ledger `data/trade/demo-ledger`.
-- `live1`: kind `live`, pinned real balance, port `8766`, signal set `trained_v4_live`, stake `1`, fixed (martingale disabled), max open 5 (1 per asset), journal `data/trade/live1-orders.jsonl`, day ledger `data/trade/live1-ledger`.
+- `demo` (PRACTICE ACCOUNT): kind `demo`, balance `108121381`, port `8777`, stake `1`, fixed, max open 4 (1 per asset), journal `data/trade/demo-orders.jsonl`, day ledger `data/trade/demo-ledger`.
+- `live` (REAL ACCOUNT): kind `live`, balance `12633665`, port `8766`, stake `1`, fixed, max open 1 (1 per asset), journal `data/trade/live-orders.jsonl`, day ledger `data/trade/live-ledger`.
+- `tournament1` (old live1 / New Year Global Tournament): kind `live`, balance `1178575504`, port `8767`, stake `1`, fixed, max open 2 (1 per asset), journal `data/trade/tournament1-orders.jsonl`, day ledger `data/trade/tournament1-ledger`.
+- `tournament2` (TOURNAMENT IQ LAUNCH): kind `live`, balance `1178610277`, port `8768`, stake `5`, `stake_mode: dynamic`, `dynamic_stake` enabled with `max_multiplier: 2.0`, `max_stake: 10.0`, `max_stake_pct_balance: 0.0`, `stake_step: 0.01`, max open 4 (1 per asset), journal `data/trade/tournament2-orders.jsonl`, day ledger `data/trade/tournament2-ledger`.
+- `tournament3` (TOURNAMENT WEEKEND TREAT): kind `live`, balance `1178610290`, port `8769`, stake `1`, fixed, max open 4 (1 per asset), journal `data/trade/tournament3-orders.jsonl`, day ledger `data/trade/tournament3-ledger`.
+
+DXY was removed from the active lanes because no feasible manual profile exists and manual accounts require a pinned profile for every lane.
 
 Order records are per account; ticks (`data/ticks`), candidates, and decisions (`data/decisions`) are shared by asset. Per-account martingale state keys include the account name in `data/trade/martingale-state.json`.
 
@@ -122,7 +127,7 @@ Order records are per account; ticks (`data/ticks`), candidates, and decisions (
 |---|---|---|
 | `host` | required (`127.0.0.1`) | Bind address for the extension bridge |
 
-Ports are declared per account (`accounts.<name>.bridge_port`). One process binds each port and receives frames from every open IQ tab in that Chrome profile; a subscription filters by `active_id` and a command goes to exactly one owning tab. The staleness window (`STALE_AFTER_SECONDS = 5`) and queue depth (`DEFAULT_QUEUE = 4096`) are fixed in `iqoption_api/ticks.py` and not configurable. The extension requires an explicit per-profile bridge port (`8766` live profile, `8767` demo profile).
+Ports are declared per account (`accounts.<name>.bridge_port`). One process binds each port and receives frames from every open IQ tab in that Chrome profile; a subscription filters by `active_id` and a command goes to exactly one owning tab. The staleness window (`STALE_AFTER_SECONDS = 5`) and queue depth (`DEFAULT_QUEUE = 4096`) are fixed in `iqoption_api/ticks.py` and not configurable. The extension requires an explicit per-profile bridge port (`live` 8766, `tournament1` 8767, `tournament2` 8768, `tournament3` 8769, `demo` 8777).
 
 ---
 

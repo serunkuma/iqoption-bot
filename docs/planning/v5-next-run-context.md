@@ -12,21 +12,32 @@ Status: Planning
 - **Trading repo:** IQ Option Bot; **not** Pocket Auto v3. Do not import donor
   artifacts or restore the removed `engine/` package.
 - **Configuration:** single tracked `settings.json` schema 5 with global
-  `lanes`, inline `signal_sets`, and `accounts` (`demo`, `live1`).
-  `settings.test.json` is local/gitignored and selected only by runner
-  `--test`.
-- **Accounts:** `demo` (bridge `8767`, demo balance `108121381`,
-  `trained_v4`, fixed $1, max 5 open); `live1` (bridge `8766`, pinned live
-  balance, `trained_v4_live`, fixed $1, max 5 open, no martingale).
-- **Lanes:** `US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op`, `DXY`.
+  `lanes`, inline `signal_sets`, and `accounts` (`live`, `tournament1`,
+  `tournament2`, `tournament3`, `demo`). `settings.test.json` is
+  local/gitignored and selected only by runner `--test`.
+- **Accounts:** all five use `signal_set: manual` with pinned aggressive profiles
+  for the four active lanes and `playbook.mode: shadow`:
+  - `live` (REAL ACCOUNT): bridge `8766`, balance `12633665`, fixed $1, max 1.
+  - `tournament1` (old live1 / New Year Global Tournament): bridge `8767`,
+    balance `1178575504`, fixed $1, max 2.
+  - `tournament2` (TOURNAMENT IQ LAUNCH): bridge `8768`, balance `1178610277`,
+    dynamic base $5 max multiplier 2.0 / max stake $10, max 4 (all four assets).
+  - `tournament3` (TOURNAMENT WEEKEND TREAT): bridge `8769`, balance
+    `1178610290`, fixed $1, max 4.
+  - `demo` (PRACTICE ACCOUNT): bridge `8777`, balance `108121381`, fixed $1,
+    max 4.
+- **Lanes:** `US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op`; DXY is excluded
+  because no feasible manual profile exists and manual accounts require a
+  profile for every lane.
 - **Manual set:** per-asset `config/manual/{asset}/search-policy.json` exists
   for all five assets; feasible discovery-search profiles are written to
-  `config/manual/{asset}/{conservative,balanced,aggressive}.json` and would be
-  pinned via `signal_sets.manual.profiles.<symbol> -> path`, but none is pinned
-  in the committed settings. Preflight: `tools manual check-search --asset
-  <asset>`; search writes feasible profiles only and leaves `settings.json`
-  untouched; validation is read-only once on holdout/live. Calibration uses
-  day-blocked OOF Beta-Binomial/PAVA plus stability-gated family offsets
+  `config/manual/{asset}/{conservative,balanced,aggressive}.json`. All five
+  committed accounts use `signal_set: manual` with pinned aggressive profiles
+  for the four active lanes (`XAUUSD_op`, `US2000_N`, `USSPX500_N`,
+  `USOUSD_op`). Preflight: `tools manual check-search --asset <asset>`; search
+  writes feasible profiles only and leaves `settings.json` untouched;
+  validation is read-only once on holdout/live. Calibration uses day-blocked
+  OOF Beta-Binomial/PAVA plus stability-gated family offsets
   (`family_offset_mode: stable`). Active hours are schedule-aware from source
   synthetic ticks for discovery/holdout and the live tick store for live
   validation. Legacy offline fit commands and `scoring.json` were removed. No
@@ -58,7 +69,7 @@ Status: Planning
 | Old (historical) | Current |
 |---|---|
 | `runner.py paper` | `runner.py <account>` with `--paper` or `--signal-only` |
-| `--settings settings.live.json` | `settings.json` account name (`live1`, `demo`); sandbox `--test` |
+| `--settings settings.live.json` | `settings.json` account name (`live`, `tournament1`-`tournament3`, `demo`); sandbox `--test` |
 | `--i-understand-live` | Removed by owner decision; live account command is explicit |
 | `settings.live.json`, `settings.demo.json`, `settings.manual.json` | Deleted; schema 5 `accounts` / `signal_sets` |
 | `config/event_driven.*.json`, `config/manual_profiles.json`, `config/manual/profiles.json` | Deleted; pinned `config/manual/<asset>/<profile>.json` + inline `signal_sets` |
@@ -97,7 +108,7 @@ Existing v4 trained packages are legacy for the next phase:
   `21_SIGNAL_ENGINES.md`, `RUNBOOK.md`, `README.md`, `AGENTS.md`: schema 5,
   accounts, bands, manual/trained coexistence.
 - Closeout verification passed: **579 tests**, `tools/check_docs.py` clean,
-  `runner.py check demo/live1` OK, `tools playbook verify --version v1` OK.
+  `runner.py check demo/live/tournament2` OK, `tools playbook verify --version v2` OK.
 
 ---
 

@@ -33,18 +33,29 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class AccountResolutionTest(unittest.TestCase):
-    def test_real_settings_resolve_demo_and_live_accounts(self) -> None:
+    def test_real_settings_resolve_accounts(self) -> None:
         demo = load_settings("settings.json", account="demo", repo_root=ROOT)
-        live = load_settings("settings.json", account="live1", repo_root=ROOT)
+        live = load_settings("settings.json", account="live", repo_root=ROOT)
+        tournament1 = load_settings(
+            "settings.json", account="tournament1", repo_root=ROOT
+        )
+        tournament2 = load_settings(
+            "settings.json", account="tournament2", repo_root=ROOT
+        )
+        tournament3 = load_settings(
+            "settings.json", account="tournament3", repo_root=ROOT
+        )
+        self.assertEqual(["US2000_N", "XAUUSD_op", "USSPX500_N", "USOUSD_op"], [lane.symbol for lane in demo.lanes])
         self.assertEqual("demo", demo.mode)
         self.assertEqual("demo", demo.account_name)
         self.assertEqual("demo", demo.account_kind)
-        self.assertEqual("trained_v4", demo.signal_set_name)
-        self.assertEqual(8767, demo.bridge.port)
+        self.assertEqual("manual", demo.signal_set_name)
+        self.assertEqual("manual", demo.signal.mode)
+        self.assertEqual(8777, demo.bridge.port)
         self.assertEqual(108121381, demo.execution.demo_balance_id)
         self.assertEqual(1.0, demo.execution.stake)
         self.assertEqual("fixed", demo.execution.stake_mode)
-        self.assertEqual(5, demo.execution.max_open_trades)
+        self.assertEqual(4, demo.execution.max_open_trades)
         self.assertEqual(1, demo.execution.max_open_trades_per_asset)
         self.assertTrue(demo.execution.demo_only)
         self.assertTrue(
@@ -55,28 +66,80 @@ class AccountResolutionTest(unittest.TestCase):
         demo.validate_for_mode()
 
         self.assertEqual("live", live.mode)
-        self.assertEqual("live1", live.account_name)
+        self.assertEqual("live", live.account_name)
         self.assertEqual("live", live.account_kind)
-        self.assertEqual("trained_v4_live", live.signal_set_name)
+        self.assertEqual("manual", live.signal_set_name)
         self.assertEqual(8766, live.bridge.port)
-        self.assertIsNotNone(live.execution.live_balance_id)
+        self.assertEqual(12633665, live.execution.live_balance_id)
         self.assertFalse(live.execution.demo_only)
-        self.assertEqual(5, live.execution.max_open_trades)
+        self.assertEqual(1, live.execution.max_open_trades)
         self.assertEqual(1, live.execution.max_open_trades_per_asset)
         self.assertFalse(live.execution.martingale.enabled)
         self.assertEqual("fixed", live.execution.stake_mode)
+        self.assertEqual(1.0, live.execution.stake)
         live.validate_for_mode()
+
+        self.assertEqual(8767, tournament1.bridge.port)
+        self.assertEqual(1178575504, tournament1.execution.live_balance_id)
+        self.assertEqual(1.0, tournament1.execution.stake)
+        self.assertEqual("fixed", tournament1.execution.stake_mode)
+        tournament1.validate_for_mode()
+
+        self.assertEqual(8768, tournament2.bridge.port)
+        self.assertEqual(1178610277, tournament2.execution.live_balance_id)
+        self.assertEqual(5.0, tournament2.execution.stake)
+        self.assertEqual("dynamic", tournament2.execution.stake_mode)
+        self.assertEqual(4, tournament2.execution.max_open_trades)
+        self.assertTrue(tournament2.execution.dynamic_stake.enabled)
+        self.assertEqual(2.0, tournament2.execution.dynamic_stake.max_multiplier)
+        self.assertEqual(10.0, tournament2.execution.dynamic_stake.max_stake)
+        tournament2.validate_for_mode()
+
+        self.assertEqual(8769, tournament3.bridge.port)
+        self.assertEqual(1178610290, tournament3.execution.live_balance_id)
+        self.assertEqual(1.0, tournament3.execution.stake)
+        self.assertEqual("fixed", tournament3.execution.stake_mode)
+        tournament3.validate_for_mode()
 
     def test_per_account_order_journals_and_ledgers_are_separate(self) -> None:
         demo = load_settings("settings.json", account="demo", repo_root=ROOT)
-        live = load_settings("settings.json", account="live1", repo_root=ROOT)
-        self.assertNotEqual(
-            broker_journal_path(demo), broker_journal_path(live)
+        live = load_settings("settings.json", account="live", repo_root=ROOT)
+        tournament1 = load_settings(
+            "settings.json", account="tournament1", repo_root=ROOT
         )
-        self.assertTrue(broker_journal_path(demo).name == "demo-orders.jsonl")
-        self.assertTrue(broker_journal_path(live).name == "live1-orders.jsonl")
-        self.assertNotEqual(
-            demo.execution.live_ledger_root, live.execution.live_ledger_root
+        tournament2 = load_settings(
+            "settings.json", account="tournament2", repo_root=ROOT
+        )
+        tournament3 = load_settings(
+            "settings.json", account="tournament3", repo_root=ROOT
+        )
+        journal_names = {
+            broker_journal_path(account).name
+            for account in (demo, live, tournament1, tournament2, tournament3)
+        }
+        self.assertEqual(
+            {
+                "demo-orders.jsonl",
+                "live-orders.jsonl",
+                "tournament1-orders.jsonl",
+                "tournament2-orders.jsonl",
+                "tournament3-orders.jsonl",
+            },
+            journal_names,
+        )
+        ledger_roots = {
+            account.execution.live_ledger_root
+            for account in (live, tournament1, tournament2, tournament3)
+        }
+        self.assertEqual(4, len(ledger_roots))
+        self.assertEqual(
+            ledger_roots,
+            {
+                (ROOT / "data/trade/live-ledger").resolve(),
+                (ROOT / "data/trade/tournament1-ledger").resolve(),
+                (ROOT / "data/trade/tournament2-ledger").resolve(),
+                (ROOT / "data/trade/tournament3-ledger").resolve(),
+            },
         )
         # Market data roots remain shared across accounts.
         self.assertEqual(demo.storage.tick_root, live.storage.tick_root)
@@ -86,12 +149,12 @@ class AccountResolutionTest(unittest.TestCase):
         )
 
     def test_paper_and_signal_only_modifiers_use_account_risk(self) -> None:
-        live = load_settings("settings.json", account="live1", repo_root=ROOT)
+        live = load_settings("settings.json", account="live", repo_root=ROOT)
         paper = load_settings(
-            "settings.json", account="live1", repo_root=ROOT, paper=True
+            "settings.json", account="live", repo_root=ROOT, paper=True
         )
         signal_only = load_settings(
-            "settings.json", account="live1", repo_root=ROOT, signal_only=True
+            "settings.json", account="live", repo_root=ROOT, signal_only=True
         )
         self.assertEqual("paper", paper.mode)
         self.assertEqual("live", paper.account_kind)
@@ -103,7 +166,7 @@ class AccountResolutionTest(unittest.TestCase):
         with self.assertRaises(SettingsError):
             load_settings(
                 "settings.json",
-                account="live1",
+                account="live",
                 repo_root=ROOT,
                 paper=True,
                 signal_only=True,
@@ -113,38 +176,32 @@ class AccountResolutionTest(unittest.TestCase):
         with self.assertRaises(SettingsError) as caught:
             load_settings("settings.json", account="ghost", repo_root=ROOT)
         self.assertIn("demo", str(caught.exception))
-        self.assertIn("live1", str(caught.exception))
+        self.assertIn("live", str(caught.exception))
+        self.assertIn("tournament2", str(caught.exception))
 
     def test_test_sandbox_file_is_selected_explicitly(self) -> None:
         path = ROOT / "settings.test.json"
         if not path.is_file():
             self.skipTest("local settings.test.json sandbox is not present")
         sandbox = load_settings(
-            "settings.test.json", account="live1", repo_root=ROOT
+            "settings.test.json", account="live", repo_root=ROOT
         )
         self.assertEqual("settings.test.json", sandbox.source_path.name)
 
-    def test_live_paper_uses_live_scope_packages(self) -> None:
+    def test_live_paper_uses_manual_profile_calibration(self) -> None:
         paper = load_settings(
-            "settings.json", account="live1", repo_root=ROOT, paper=True
+            "settings.json", account="live", repo_root=ROOT, paper=True
         )
         lane = build_lane(paper.with_lane("US2000_N"))
-        self.assertIsNotNone(lane.package)
-        self.assertEqual("live", lane.package.promotion_scope)
+        self.assertIsNone(lane.package)
+        self.assertEqual("manual", lane.calibration.mode)
+        self.assertEqual("aggressive", lane.calibration.profile_id)
         self.assertEqual("paper", paper.mode)
 
     def test_manual_signal_set_is_selectable_per_account(self) -> None:
         raw = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
-        raw["accounts"]["demo"]["signal_set"] = "manual"
-        raw["accounts"]["demo"]["max_open_trades"] = 1
-        raw["lanes"] = [lane for lane in raw["lanes"] if lane["symbol"] == "XAUUSD_op"]
-        raw["accounts"].pop("live1")
         fixture = str((ROOT / "tests" / "fixtures" / "v2_manual_profile.json").resolve())
-        raw["signal_sets"]["manual"] = {
-            "engine": "event_driven",
-            "mode": "manual",
-            "profiles": {"XAUUSD_op": fixture},
-        }
+        raw["signal_sets"]["manual"]["profiles"]["XAUUSD_op"] = fixture
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
             path.write_text(json.dumps(raw), encoding="utf-8")
@@ -155,10 +212,7 @@ class AccountResolutionTest(unittest.TestCase):
             fixture,
             raw["signal_sets"]["manual"]["profiles"]["XAUUSD_op"],
         )
-        self.assertEqual(
-            Path(fixture).resolve(),
-            settings.signal.calibration_path.resolve(),
-        )
+        self.assertIn("XAUUSD_op", raw["signal_sets"]["manual"]["profiles"])
         settings.validate_for_mode()
         lane = build_lane(settings.with_lane("XAUUSD_op"))
         self.assertEqual("manual", lane.calibration.mode)

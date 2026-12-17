@@ -18,38 +18,42 @@ Four layers:
 IQ trains **its own models on its own data**. No Pocket-trained artifact is imported.
 
 > [!WARNING]
-> Not a working trading bot. Live trading is an owner-authorized trial: fixed $1 stake by default (optional payout-aware martingale ladder disabled by default) on pinned accounts, no loss cap, kill switch, and per-account day ledgers. There is no demonstrated edge on real data.
+> Not a working trading bot. Live trading is an owner-authorized trial on pinned accounts: manual profiles, fixed $1 on most accounts and dynamic base $5 / max $10 on `tournament2`, no loss cap, kill switch, and per-account day ledgers. There is no demonstrated edge on real data.
 
 ## Accounts and Commands
 
-`settings.json` (schema 5) declares five global lanes, named signal sets, and accounts. The account name is the runner command:
+`settings.json` (schema 5) declares four global manual lanes, named signal sets, and five accounts. The account name is the runner command:
 
 ```powershell
 # normal trading (Blitz orders; no confirmation flag)
 .\.venv\Scripts\python.exe runner.py demo
-.\.venv\Scripts\python.exe runner.py live1
+.\.venv\Scripts\python.exe runner.py live
+.\.venv\Scripts\python.exe runner.py tournament2
 
 # local paper settlement using the account's lanes and risk
-.\.venv\Scripts\python.exe runner.py demo --paper
-.\.venv\Scripts\python.exe runner.py live1 --paper
+.\.venv\Scripts\python.exe runner.py live --paper
+.\.venv\Scripts\python.exe runner.py tournament2 --paper
 
 # signal-only journaling (no orders; tracks hypothetical 60s risk settlements)
-.\.venv\Scripts\python.exe runner.py demo --signal-only
-.\.venv\Scripts\python.exe runner.py live1 --signal-only
+.\.venv\Scripts\python.exe runner.py live --signal-only
 
 # validate one account; add --test for the local untracked settings.test.json
 .\.venv\Scripts\python.exe runner.py check demo
-.\.venv\Scripts\python.exe runner.py check live1 --test
+.\.venv\Scripts\python.exe runner.py check tournament2 --test
 
 # fixture replay (always paper; account supplies lanes/signal set)
 .\.venv\Scripts\python.exe runner.py replay demo --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
 ```
 
-- `demo`: demo kind, bridge port `8767`, signal set `trained_v4` (paper-scope v4 packages), fixed $1, `max_open_trades=5` (one per asset).
-- `live1`: live kind, bridge port `8766`, signal set `trained_v4_live` (live-scope v4 packages for US2000, gold, SPX, oil, DXY), fixed $1, `max_open_trades=5`, no martingale. Gold, SPX, oil, and DXY live manifests were owner-authorized without live-tick validation.
+- `demo`, `live`, `tournament1`, `tournament2`, `tournament3` all use `signal_set: manual` with the four pinned manual profiles (`XAUUSD_op` aggressive, `US2000_N` aggressive, `USSPX500_N` aggressive, `USOUSD_op` aggressive).
+- `demo` (PRACTICE ACCOUNT): kind `demo`, balance `108121381`, port `8777`, fixed $1, max open 4.
+- `live` (REAL ACCOUNT): kind `live`, balance `12633665`, port `8766`, fixed $1, max open 1.
+- `tournament1` (old live1 / New Year Global Tournament): balance `1178575504`, port `8767`, fixed $1, max open 2.
+- `tournament2` (TOURNAMENT IQ LAUNCH): balance `1178610277`, port `8768`, dynamic stake base $5, max multiplier 2.0 / max stake $10, max open 4 (all four assets).
+- `tournament3` (TOURNAMENT WEEKEND TREAT): balance `1178610290`, port `8769`, fixed $1, max open 4.
 - `--paper` and `--signal-only` are mutually exclusive. `--test` selects the gitignored full-copy `settings.test.json` sandbox on runner commands.
 - No `--settings` flag and no live confirmation flag. Bare `runner.py` lists known accounts and exits 2.
-- Signal sets: `trained_v4`, `trained_v4_live`, `manual` (`config/manual/`). The active playbook is the **v2 hard cut** (`playbook.version: v2`, production statuses): deterministic integer scorecard points (15 max) -> shared day-blocked-OOF probability lookup table -> per-family integer score offset -> canonical **8-band** table (`below_breakeven`, `edge_low_1..3`, `edge_moderate_1..2`, `edge_high_1..2`; caps 1.0/1.0/1.0/1.0/1.25/1.5/1.75/2.0). `below_breakeven`/unknown deny, the three `edge_low_*` bands are fixed-only, the higher bands allow dynamic stake up to their caps. Manual accounts require `playbook.enabled` with `shadow` or `enforce`; manual probability is the v2 scorecard table lookup. Legacy manual profile files (currently pinned for gold) are untouched and their old four-band tables are ignored until profiles are recreated on v2.
+- Signal sets: `manual` (active for all accounts), plus retained `trained_v4` / `trained_v4_live`. The active playbook is the **v2 hard cut** (`playbook.version: v2`, production statuses, `mode: shadow`): deterministic five-axis integer scorecard (max 15) -> profile-local calibration table + stable family offsets -> canonical **8-band** table (`below_breakeven`, `edge_low_1..3`, `edge_moderate_1..2`, `edge_high_1..2`; caps 1.0/1.0/1.0/1.0/1.25/1.5/1.75/2.0). Manual admission is hard-gated by the pinned profile's bands; dynamic stake only amplifies on `allow` conditions with matcher pass and a moderate/high band cap.
 - Playbook `shadow` is order-neutral; only `enforce` uses scorecard ranking/conflict gates.
 
 ## Data Collection
@@ -73,7 +77,7 @@ Orders go through the same extension bridge as the data tool. Tools take the acc
 ```powershell
 # balance / positions / quote
 .\.venv\Scripts\python.exe -m tools trade balance demo
-.\.venv\Scripts\python.exe -m tools trade positions live1
+.\.venv\Scripts\python.exe -m tools trade positions tournament2
 .\.venv\Scripts\python.exe -m tools trade quote demo --asset US2000_N
 
 # print the exact frame, send nothing
@@ -92,7 +96,7 @@ Order journals and day ledgers are per account (`data/trade/{account}-orders.jso
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset US2000_N
-.\.venv\Scripts\python.exe -m tools playbook verify --version v1
+.\.venv\Scripts\python.exe -m tools playbook verify --version v2
 .\.venv\Scripts\python.exe -m tools manual journal --run latest --format md
 .\.venv\Scripts\python.exe -m tools report --run latest
 .\.venv\Scripts\python.exe -m tools eval_trade --asset US2000_N --time "2026-12-15 10:56"
@@ -109,7 +113,7 @@ py -m pip install -r requirements.txt
 
 The hook installer points `core.hooksPath` at `.githooks/`, so the documentation checker runs before each commit.
 
-Load the extension: open `chrome://extensions`, enable Developer mode, **Load unpacked**, select `chrome-extension/`, set the per-profile bridge port (`8766` live profile, `8767` demo profile), then reload an IQ Option page. The forwarder reconnects every two seconds and queues up to 2000 frames while disconnected. On macOS use separate `--user-data-dir` Chrome instances.
+Load the extension: open `chrome://extensions`, enable Developer mode, **Load unpacked**, select `chrome-extension/`, set the per-profile bridge port (`live` 8766, `tournament1` 8767, `tournament2` 8768, `tournament3` 8769, `demo` 8777), then reload an IQ Option page. The forwarder reconnects every two seconds and queues up to 2000 frames while disconnected. On macOS use separate `--user-data-dir` Chrome instances.
 
 ## Verify Ticks
 
@@ -127,7 +131,7 @@ If the prices match the platform, capture is working. `volume` is not verified t
 IQ Option Traderoom (one tab per traded asset)
   -> chrome-extension/inject.js       observe page WebSocket (MAIN world)
   -> chrome-extension/content.js      validated forwarder, reconnect + queue
-  -> ws://127.0.0.1:<account.port>    demo 8767 / live1 8766 per Chrome profile
+  -> ws://127.0.0.1:<account.port>    live 8766 / tournament1 8767 / tournament2 8768 / tournament3 8769 / demo 8777
   -> iqoption_api/transport.py        bridge: envelope, frame memory, sinks,
                                       one client id per tab, active_id -> owner
   -> iqoption_api/ticks.py            per-asset subscription, received_at, stale guard
@@ -163,8 +167,9 @@ iqoption-bot/
 ## What It Does Not Do Yet
 
 - No complete risk manager beyond fixed stake or optional explicit martingale/dynamic sizing, one position per asset, account max-open, payout floor, kill switch, and per-account day ledgers; the owner disabled daily-loss and session caps.
-- Manual mode is hard-gated by the canonical 8-band v2 table (`below_breakeven`/unknown deny, `edge_low_1..3` fixed only, graduated dynamic caps 1.25/1.5/1.75/2.0) and needs the playbook matcher enabled; the committed accounts use trained sets, so selecting manual is a `signal_set` config edit. The checked-in gold manual profile files predate v2 and must be recreated on the v2 scorecard/table before they are used.
-- `live1` runs five lanes with five concurrent fixed-$1 positions; four promoted live packages have no live-tick validation and five simultaneous positions have not been observed live.
+- Manual mode is hard-gated by the canonical 8-band v2 table (`below_breakeven`/unknown deny, `edge_low_1..3` fixed only, graduated dynamic caps 1.25/1.5/1.75/2.0) and needs the playbook matcher enabled; all five committed accounts currently use `signal_set: manual` with the four pinned v2 profiles.
+- `tournament2` runs four lanes with four concurrent slots, base `$5` dynamic stake capped at `$10` (max multiplier 2.0); the other live accounts and demo use fixed `$1`. `live` has max open 1, `tournament1` max open 2; `tournament3` and `demo` max open 4.
+- Holdout/live manual-profile evidence is weak or negative for `USSPX500_N`/`USOUSD_op` and live samples are tiny; no edge is demonstrated. `live` still lacks the planned max-2-consecutive-loss restriction.
 - Every traded asset needs its own open chart; `-op`/`:N` instruments stream only during exchange hours.
 - No evidence of positive expected value after payout. `settings.test.json` is a local sandbox; `--test` on a live account can place real orders.
 
