@@ -89,7 +89,28 @@ def _atomic_write(path: Path, payload: Mapping[str, Any]) -> None:
         json.dumps(dict(payload), indent=2, sort_keys=True, default=str) + "\n",
         encoding="utf-8",
     )
-    os.replace(tmp, path)
+    # Windows can reject os.replace with a sharing violation when another
+    # process/thread is reading the destination JSON at that instant (for
+    # example ensure_daemon probing the registry, or status reading leases).
+    # Retry briefly and clean up the temporary file on final failure so a
+    # transient read race cannot kill the daemon heartbeat or tick writer.
+    last_error: Optional[BaseException] = None
+    for attempt in range(8):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError as exc:
+            last_error = exc
+            time.sleep(0.01 * (attempt + 1))
+        except OSError as exc:
+            last_error = exc
+            break
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
+    if last_error is not None:
+        raise last_error
 
 
 def _read_json(path: Path) -> Optional[Dict[str, Any]]:
@@ -856,19 +877,24 @@ class BridgeDaemonService:
         last_flush = 0.0
         last_registry = 0.0
         while not stop_event.is_set():
-            now = time.time()
-            if self._stop_marker.exists():
-                stop_event.set()
-                break
-            self.collector.flush(now=now)
-            if now - last_flush >= 1.0:
-                last_flush = now
-                snapshot = await self.coordinator.snapshot()
-                self.cached_snapshot = snapshot
-                await self.daemon.refresh_combined_status()
-            if now - last_registry >= 1.0:
-                last_registry = now
-                await self._write_registry()
+            try:
+                now = time.time()
+                if self._stop_marker.exists():
+                    stop_event.set()
+                    break
+                self.collector.flush(now=now)
+                if now - last_flush >= 1.0:
+                    last_flush = now
+                    snapshot = await self.coordinator.snapshot()
+                    self.cached_snapshot = snapshot
+                    await self.daemon.refresh_combined_status()
+                if now - last_registry >= 1.0:
+                    last_registry = now
+                    await self._write_registry()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.exception("daemon background heartbeat failed; continuing")
             await asyncio.sleep(0.2)
 
     async def run(self, *, stop_event: Optional[asyncio.Event] = None) -> None:
