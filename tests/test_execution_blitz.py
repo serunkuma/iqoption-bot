@@ -181,6 +181,37 @@ class BlitzExecutionTest(unittest.IsolatedAsyncioTestCase):
         for expected in ("order_intent", "order_confirmed", "settlement"):
             self.assertIn(expected, kinds)
 
+    async def test_draw_settlement_does_not_halt(self) -> None:
+        client = FakeBrokerClient(
+            order=make_order(),
+            settlement=make_settlement(result="equal"),
+        )
+        engine = self._engine(client)
+        await engine.start()
+        trade = await engine.on_signal(
+            make_signal(signal_expires_at=10_000.0), 100.0, 100.5
+        )
+        self.assertIsNotNone(trade)
+        await engine._settle_task
+        settlement = await engine.on_tick(160.0, 100.5)
+        self.assertIsNotNone(settlement)
+        assert settlement is not None
+        self.assertTrue(settlement.settled)
+        self.assertEqual("draw", settlement.trade.outcome)
+        self.assertEqual(0.0, settlement.trade.profit)
+        self.assertFalse(engine.guard.halted)
+        self.assertFalse(self.state.trading_halted)
+        self.assertIsNone(engine.active_trade)
+        retry_time = time.time() + 5.0
+        retry = await engine.on_signal(
+            make_signal(signal_expires_at=retry_time + 10.0),
+            retry_time,
+            100.5,
+        )
+        self.assertIsNotNone(retry, self.events)
+        self.assertEqual(2, len(client.buy_calls))
+        await engine._settle_task
+
     async def test_start_refuses_low_payout(self) -> None:
         client = FakeBrokerClient(payout=80, order=make_order())
         engine = self._engine(client)

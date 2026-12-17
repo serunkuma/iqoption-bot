@@ -437,6 +437,69 @@ class TransportTest(unittest.TestCase):
     def test_minimum_blitz_expiry_is_thirty_seconds(self) -> None:
         self.assertEqual(30, protocol.MIN_BLITZ_EXPIRATION)
 
+    def test_wait_settlement_accepts_draw_result_aliases(self) -> None:
+        from iqoption_api.client import IQClient
+
+        def position_changed(result: str) -> dict:
+            return {
+                "name": "position-changed",
+                "msg": {
+                    "raw_event": {
+                        "binary_options_option_changed1": {
+                            "option_id": 777,
+                            "result": result,
+                            "amount": 5.0,
+                            "profit_amount": 5.0,
+                            "value": 7010.305,
+                            "expiration_value": 7010.305,
+                        }
+                    }
+                },
+            }
+
+        for result in ("draw", "equal", "tie", "EQUAL"):
+            with self.subTest(result=result):
+                bridge = self.bridge_with(position_changed(result))
+                client = IQClient()
+                client.bridge = bridge
+                settlement = asyncio.run(
+                    client.wait_settlement(777, timeout=0.05)
+                )
+                self.assertIsNotNone(settlement)
+                assert settlement is not None
+                self.assertEqual(result.strip().lower(), settlement.result)
+                self.assertAlmostEqual(0.0, settlement.net)
+
+    def test_wait_settlement_ignores_opened_and_other_option(self) -> None:
+        from iqoption_api.client import IQClient
+
+        def position_changed(option_id: int, result: str) -> dict:
+            return {
+                "name": "position-changed",
+                "msg": {
+                    "raw_event": {
+                        "binary_options_option_changed1": {
+                            "option_id": option_id,
+                            "result": result,
+                            "amount": 5.0,
+                            "profit_amount": 0.0,
+                        }
+                    }
+                },
+            }
+
+        for frame in (
+            position_changed(777, "opened"),
+            position_changed(778, "win"),
+        ):
+            with self.subTest(frame=frame):
+                bridge = self.bridge_with(frame)
+                client = IQClient()
+                client.bridge = bridge
+                self.assertIsNone(
+                    asyncio.run(client.wait_settlement(777, timeout=0.05))
+                )
+
     def test_request_ids_are_never_reused(self) -> None:
         from iqoption_api.client import IQClient
 
@@ -576,6 +639,35 @@ class SettlementModelTest(unittest.TestCase):
         )
         self.assertAlmostEqual(-1.0, settlement.net)
         self.assertTrue(settlement.lost)
+
+    def test_draw_net_is_zero(self) -> None:
+        for result in ("equal", "draw", "tie"):
+            with self.subTest(result=result):
+                settlement = Settlement(
+                    option_id=1,
+                    result=result,
+                    profit=1.0,
+                    amount=1.0,
+                    open_price=185.0,
+                    expiration_value=185.0,
+                )
+                self.assertAlmostEqual(0.0, settlement.net)
+                self.assertFalse(settlement.won)
+                self.assertFalse(settlement.lost)
+
+    def test_loss_aliases_are_lost(self) -> None:
+        for result in ("lose", "lost", "LOOSE"):
+            with self.subTest(result=result):
+                settlement = Settlement(
+                    option_id=1,
+                    result=result,
+                    profit=0.0,
+                    amount=1.0,
+                    open_price=185.0,
+                    expiration_value=184.6,
+                )
+                self.assertAlmostEqual(-1.0, settlement.net)
+                self.assertTrue(settlement.lost)
 
 
 class JournalTest(unittest.TestCase):

@@ -721,7 +721,7 @@ class IQClient:
         try:
             settlement = Settlement(
                 option_id=int(event.get("option_id", option_id)),
-                result=str(event.get("result", "")),
+                result=str(event.get("result", "")).strip().lower(),
                 profit=float(event.get("profit_amount") or 0.0),
                 amount=float(event.get("amount") or 0.0),
                 open_price=float(event.get("value") or 0.0),
@@ -754,4 +754,7 @@ def _is_settlement(frame: Any, option_id: int) -> bool:
         return False
     if int(event.get("option_id", 0)) != int(option_id):
         return False
-    return str(event.get("result")) in (protocol.RESULT_WIN, protocol.RESULT_LOSE)
+    result = event.get("result")
+    if not isinstance(result, str):
+        return False
+    return result.strip().lower() in protocol.SETTLEMENT_RESULTS

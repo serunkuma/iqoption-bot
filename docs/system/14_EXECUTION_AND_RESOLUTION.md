@@ -121,7 +121,7 @@ A background task waits for `position-changed` by option id. The mapping is:
 |---|---|---|
 | `win` | `win` | `profit_amount − amount` |
 | `loose` | `loss` | `−amount` |
-| `draw` / `equal` | `draw` | broker net |
+| `draw` / `equal` / `tie` | `draw` | broker net |
 | anything else | `unknown` | broker net, never a win |
 
 `expiration_value` is recorded as the exit price. A missing settlement within the

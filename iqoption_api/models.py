@@ -68,12 +68,12 @@ class Settlement:
 
     @property
     def won(self) -> bool:
-        return self.result == "win"
+        return self.result.strip().lower() == "win"
 
     @property
     def lost(self) -> bool:
-        # The broker spells it "loose".
-        return self.result == "loose"
+        # The broker spells it "loose"; accept the common aliases too.
+        return self.result.strip().lower() in ("loose", "lose", "lost")
 
     @property
     def net(self) -> float:

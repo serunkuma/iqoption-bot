@@ -31,6 +31,21 @@ MIN_BLITZ_EXPIRATION = 30
 RESULT_OPENED = "opened"
 RESULT_WIN = "win"
 RESULT_LOSE = "loose"
+#: Draw/tie results may arrive as one of these aliases. A draw returns the
+#: stake (net 0), so it must be recognized as a terminal settlement instead of
+#: timing out and halting the account.
+RESULT_DRAW = "equal"
+SETTLEMENT_RESULTS = frozenset(
+    {
+        RESULT_WIN,
+        RESULT_LOSE,
+        "lose",
+        "lost",
+        "draw",
+        RESULT_DRAW,
+        "tie",
+    }
+)
 
 
 def build_open_option(
