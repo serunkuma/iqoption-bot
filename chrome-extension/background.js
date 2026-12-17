@@ -11,6 +11,22 @@ async function cleanupLegacyState() {
   }
 }
 
+async function reloadIqTabs() {
+  try {
+    const tabs = await chrome.tabs.query({ url: "*://*.iqoption.com/*" });
+    for (const tab of tabs) {
+      if (typeof tab.id !== "number") continue;
+      try {
+        await chrome.tabs.reload(tab.id);
+      } catch {
+        // A closed or restricted tab must not break extension startup.
+      }
+    }
+  } catch {
+    // Tab refresh is best-effort; manual page reload still works.
+  }
+}
+
 async function readState() {
   try {
     const got = await chrome.storage.session.get(STORAGE_KEY);
@@ -183,6 +199,10 @@ chrome.runtime.onInstalled.addListener(() => {
   cleanupLegacyState();
   ensureSweepAlarm();
   updateBadge();
+  // An extension reload invalidates content scripts already injected into open
+  // tabs. Refresh IQ Option tabs so the new content script connects to the
+  // bridge without leaving the user with silently stale tabs.
+  reloadIqTabs();
 });
 chrome.runtime.onStartup.addListener(() => {
   cleanupLegacyState();
