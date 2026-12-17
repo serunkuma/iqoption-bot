@@ -137,7 +137,7 @@ See [AMT on OTC](../research/AMT_ON_OTC.md).
 2. **Ticks first, candles second.** TPO/Value Area is computed from the macro tick window; candles provide context layers, not decision points.
 3. **One definition per feature.** No duplicate formulas in code and docs.
 4. **Payout-aware evaluation.** A model that is accurate but below the payout breakeven loses money.
-5. **No silent data loss.** Gaps, duplicates, and reconnects are recorded, not hidden.
+5. **No silent data loss.** Gaps, duplicates, and reconnects are observed and counted; duplicate deliveries of the same broker frame are dropped at tick ingress and counted as `duplicate`.
 6. **No-trade is a valid output.** The system must be able to abstain.
 
 ---

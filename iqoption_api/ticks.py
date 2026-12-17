@@ -17,19 +17,24 @@ Rules carried over from the receiver this replaces:
 
 * only inbound ``candle-generated`` frames are ticks;
 * ``received_at`` is stamped locally and is the only event timestamp;
-* the broker's ``at`` is kept as ``broker_at`` for staleness only;
+* the broker's ``at`` is kept as ``broker_at`` for staleness and duplicate-frame identity only;
 * a tick older than :data:`STALE_AFTER_SECONDS` is dropped, because the
   extension replays its queue on reconnect and old prices must not reach the
-  signal engine.
+  signal engine;
+* duplicate deliveries of the same broker frame (for example the same
+  ``candle-generated`` update forwarded by two open tabs) are dropped, keyed by
+  the broker ``at`` timestamp per asset; distinct updates at the same price are
+  preserved because their ``at`` differs.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import time
-from collections import Counter, deque
+from collections import Counter, OrderedDict, deque
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Mapping, Optional, Protocol, runtime_checkable
 
@@ -42,6 +47,14 @@ CANDLE_FRAME = "candle-generated"
 
 #: A frame whose broker timestamp is older than this is a replay, not a tick.
 STALE_AFTER_SECONDS = 5.0
+
+#: How long a broker frame identity is remembered for duplicate suppression.
+#: Duplicate clients can lag by about a second; ten seconds comfortably covers
+#: that while staying far below the age where identities could collide.
+DEDUPE_AT_WINDOW_SECONDS = 10.0
+
+#: Fallback duplicate window when a frame carries no broker ``at`` field.
+DEDUPE_FALLBACK_WINDOW_SECONDS = 1.0
 
 #: Default per-subscription queue depth.
 DEFAULT_QUEUE = 4096
@@ -247,15 +260,74 @@ class TickFeed:
         *,
         stale_after: float = STALE_AFTER_SECONDS,
         names: Optional[Mapping[str, str]] = None,
+        dedupe_at_window: float = DEDUPE_AT_WINDOW_SECONDS,
+        dedupe_fallback_window: float = DEDUPE_FALLBACK_WINDOW_SECONDS,
     ) -> None:
         self.bridge = bridge
         self.stale_after = float(stale_after)
         self.names = dict(names or {})
+        self.dedupe_at_window = float(dedupe_at_window)
+        self.dedupe_fallback_window = float(dedupe_fallback_window)
         self._subscriptions: list[TickSubscription] = []
         self._sequence = 0
         self._counters: Counter[str] = Counter()
         self._by_active_id: Counter[int] = Counter()
+        self._seen_frames: dict[int, "OrderedDict[tuple, float]"] = {}
+        self._duplicate_warned: set[int] = set()
         self._attached = False
+
+    # -- duplicate suppression ---------------------------------------------
+
+    @staticmethod
+    def _frame_identity(
+        active_id: int, message: Mapping[str, Any]
+    ) -> tuple[Any, ...]:
+        """Identity of one broker update, shared across tabs that receive it.
+
+        The broker ``at`` (nanoseconds) changes on every real update, so two
+        frames with the same active_id and ``at`` are the same update delivered
+        twice. Without ``at`` the full message content is used as a fallback.
+        """
+
+        raw_at = message.get("at")
+        if (
+            isinstance(raw_at, int)
+            and not isinstance(raw_at, bool)
+            and raw_at > 0
+        ):
+            return ("at", active_id, raw_at)
+        canonical = json.dumps(
+            message, sort_keys=True, separators=(",", ":"), default=str
+        )
+        return ("hash", active_id, canonical)
+
+    def _is_duplicate(
+        self,
+        active_id: int,
+        key: tuple[Any, ...],
+        now: float,
+    ) -> bool:
+        window = (
+            self.dedupe_at_window
+            if key[0] == "at"
+            else self.dedupe_fallback_window
+        )
+        seen = self._seen_frames.setdefault(active_id, OrderedDict())
+        cutoff = now - max(self.dedupe_at_window, self.dedupe_fallback_window)
+        while seen:
+            _first_key, first_seen = next(iter(seen.items()))
+            if first_seen < cutoff:
+                seen.popitem(last=False)
+            else:
+                break
+        previous = seen.get(key)
+        if previous is not None and now - float(previous) <= window:
+            seen[key] = now
+            seen.move_to_end(key)
+            return True
+        seen[key] = now
+        seen.move_to_end(key)
+        return False
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -278,6 +350,8 @@ class TickFeed:
         for subscription in list(self._subscriptions):
             subscription.close()
         self._subscriptions.clear()
+        self._seen_frames.clear()
+        self._duplicate_warned.clear()
 
     def close(self) -> None:
         self.stop()
@@ -319,7 +393,9 @@ class TickFeed:
 
     @property
     def stats(self) -> dict[str, int]:
-        return dict(self._counters)
+        counters = dict(self._counters)
+        counters.setdefault("duplicate", 0)
+        return counters
 
     @property
     def active_ids(self) -> dict[int, int]:
@@ -352,6 +428,18 @@ class TickFeed:
             return
 
         self._counters["received"] += 1
+        identity = self._frame_identity(active_id, message)
+        if self._is_duplicate(active_id, identity, received_at):
+            self._counters["duplicate"] += 1
+            if active_id not in self._duplicate_warned:
+                self._duplicate_warned.add(active_id)
+                LOGGER.warning(
+                    "duplicate candle-generated frames for %s; "
+                    "dropping repeated broker updates (deduplicated)",
+                    format_tick_identity(active_id, message, self.names),
+                )
+            return
+
         self._sequence += 1
         tick = TickEvent(
             active_id=active_id,

@@ -110,6 +110,10 @@ class ExtensionBridge:
     #: A tab only pushes ``candle-generated`` for the chart it has open, so this
     #: is also the tab that can quote and place an order for that asset.
     owner_of: dict = field(default_factory=dict, repr=False)
+    #: ``active_id`` -> {client_id: last_seen}. More than one open tab can
+    #: stream the same asset; tick subscriptions dedupe those repeated frames.
+    active_clients: dict = field(default_factory=dict, repr=False)
+    _multi_client_warned: dict = field(default_factory=dict, repr=False)
     _client_seq: int = 0
     #: Latest control request from the extension (for example ``stop``).
     control_requested: Optional[str] = None
@@ -151,6 +155,26 @@ class ExtensionBridge:
                 self.client_ids.pop(websocket, None)
                 self.client_last_frame.pop(client_id, None)
                 self.client_status.pop(client_id, None)
+                for active_id, clients in list(self.active_clients.items()):
+                    clients.pop(client_id, None)
+                    if not clients:
+                        self.active_clients.pop(active_id, None)
+                        if self.owner_of.get(active_id) == client_id:
+                            self.owner_of.pop(active_id, None)
+                        continue
+                    if self.owner_of.get(active_id) == client_id:
+                        connected = set(self.client_ids.values())
+                        available = {
+                            cid: seen
+                            for cid, seen in clients.items()
+                            if cid in connected
+                        }
+                        if available:
+                            self.owner_of[active_id] = max(
+                                available, key=lambda cid: available[cid]
+                            )
+                        else:
+                            self.owner_of.pop(active_id, None)
                 for active_id, owner in list(self.owner_of.items()):
                     if owner == client_id:
                         self.owner_of.pop(active_id, None)
@@ -239,16 +263,45 @@ class ExtensionBridge:
         if client_id is not None and str(envelope.get("direction")) == "in":
             active_id = protocol.parse_tick_active_id(data)
             if active_id is not None:
-                self.owner_of[int(active_id)] = client_id
+                aid = int(active_id)
+                now = time.time()
+                self.owner_of[aid] = client_id
+                clients = self.active_clients.setdefault(aid, {})
+                clients[client_id] = now
+                connected = set(self.client_ids.values())
+                streaming = sorted(cid for cid in clients if cid in connected)
+                if len(streaming) > 1:
+                    signature = tuple(streaming)
+                    if self._multi_client_warned.get(aid) != signature:
+                        self._multi_client_warned[aid] = signature
+                        LOGGER.warning(
+                            "active_id=%d is streamed by %d extension clients %s; "
+                            "duplicate frames are deduplicated at tick ingress",
+                            aid,
+                            len(streaming),
+                            streaming,
+                        )
+                else:
+                    self._multi_client_warned.pop(aid, None)
 
     def client_for(self, active_id: int) -> Optional[int]:
         """The client whose chart streams ``active_id``, if it is still open."""
 
-        owner = self.owner_of.get(int(active_id))
+        aid = int(active_id)
+        connected = set(self.client_ids.values())
+        clients = self.active_clients.get(aid) or {}
+        available = {
+            cid: seen for cid, seen in clients.items() if cid in connected
+        }
+        if available:
+            owner = max(available, key=lambda cid: available[cid])
+            self.owner_of[aid] = owner
+            return owner
+        owner = self.owner_of.get(aid)
         if owner is None:
             return None
-        if owner not in set(self.client_ids.values()):
-            self.owner_of.pop(int(active_id), None)
+        if owner not in connected:
+            self.owner_of.pop(aid, None)
             return None
         return owner
 

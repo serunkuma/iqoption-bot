@@ -200,7 +200,8 @@ the broker what it holds before failing: if a position exists on the
 | Demo only | in demo mode, refuses unless the balance type is 4 |
 | One position per asset | asks `portfolio.get-positions` and counts positions on **this** `active_id` |
 | Account position cap | the same reply counts every open position against `max_open_positions_total` |
-| Command routing | an order frame goes to one client: the tab whose chart streams the `active_id` |
+| Command routing | an order frame goes to one client: a connected tab that streams the `active_id` |
+| Duplicate tick frames | overlapping tabs are deduplicated at tick ingress by broker `at` per asset |
 | Stake cap | `max_stake`, default 1.0 |
 | Session cap | `max_trades_per_session` |
 | Journal | intent written and fsynced before the frame leaves |

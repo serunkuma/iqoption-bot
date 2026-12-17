@@ -84,8 +84,9 @@ Only **inbound** frames (`direction == "in"`) are ticks. Outbound frames are the
 3. Require `msg` to be an object with `active_id` and a finite, positive `close`.
 4. Convert `msg.at` (nanoseconds) to seconds as `broker_at`.
 5. Drop the tick as `stale` when `now - broker_at > 5` seconds (`STALE_AFTER_SECONDS`), because the extension replays its queue on reconnect.
-6. Stamp `received_at` from the local clock.
-7. Fan the tick out to every subscription whose `active_id` matches, or that subscribed to all assets.
+6. Drop duplicate deliveries of the same broker frame per `active_id`, keyed by the raw broker `at` timestamp (10 s window); a frame without `at` falls back to its full message content (1 s window). This removes repeated frames when two open tabs stream the same asset while preserving distinct updates at the same price. Each dropped frame is counted as `duplicate`.
+7. Stamp `received_at` from the local clock.
+8. Fan the tick out to every subscription whose `active_id` matches, or that subscribed to all assets.
 
 ### Subscription Semantics
 
@@ -105,7 +106,7 @@ async for tick in subscription:
 | Overflow | The oldest tick is dropped and counted as `dropped` |
 | History | Optional `history=n` keeps the last `n` events in memory |
 | Close | `close()` ends the iterator; `stop()` on the feed closes every subscription |
-| Counters | `received`, `dropped`, `queued` per subscription; `received`, `stale`, `malformed`, `delivered`, `dropped` on the feed |
+| Counters | `dropped`, `queued` per subscription; `received`, `stale`, `malformed`, `duplicate`, `delivered`, `dropped` on the feed |
 
 Many subscriptions may run at once. The account lanes each use their own asset subscription; `runner.py asset-discover <account>` uses the wildcard subscription (`subscribe_all()`) to report every `active_id` the page is pushing.
 
@@ -143,7 +144,8 @@ The staleness guard assumes the local clock and the broker clock are roughly ali
 - `msg` must be an object carrying `active_id` and a finite, positive `close`.
 - Only inbound frames are ticks.
 - Every accepted tick is stamped with `received_at`.
-- Duplicate prices and repeated frames are preserved; each accepted tick gets a stream `sequence`.
+- Duplicate prices and distinct repeated updates are preserved; each delivered tick gets a stream `sequence`.
+- Duplicate delivery of the same broker frame (same `active_id` and broker `at`, for example from two open tabs streaming the same asset) is dropped and counted as `duplicate`; a frame without `at` uses full message identity over a short window.
 - A frame older than `STALE_AFTER_SECONDS` is rejected as `stale`.
 
 ### Not Implemented
@@ -176,14 +178,16 @@ Run journals are session-scoped, not training data. See [Dataset Store](11_DATAS
 
 ### Duplicate Policy
 
-Accepted ticks are never deduplicated. Identical timestamps and prices remain distinct observations and receive distinct sequence numbers.
+The bridge may receive the same broker update more than once when several IQ Option tabs are open on the same account and profile (for example one tab holding an asset while another tab still streams it). Tick ingress suppresses these duplicate deliveries per `active_id` by broker frame identity (raw `msg.at`, or the full message when `at` is absent) before a `TickEvent` or `sequence` is assigned. Rejected duplicates increment the feed's `duplicate` counter and are logged once per asset.
+
+Distinct broker updates are never merged, even when their price is unchanged: a new `msg.at` is a new tick with its own `sequence`. A true gap or reconnect is not filled or replayed; stale frames still drop via the staleness guard. Multi-tab overlap is therefore safe for tick consumers, while the bridge logs a warning naming the clients streaming the same `active_id`.
 
 ---
 
 ## Open Questions
 
 - Does the page stream `candle-generated` for assets other than the one on the visible chart?
-- Does the feed send repeated identical frames, and what do those repeats mean for tick density?
+- Does the feed send repeated identical frames, and what do those repeats mean for tick density? (Answered: multiple open tabs can forward the same broker frame; `TickFeed` dedupes by broker `at` per asset.)
 - Are there other message types that carry price updates and should be captured?
 - What is the expected message rate per `active_id` during an active session?
 

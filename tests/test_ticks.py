@@ -51,6 +51,127 @@ class TickSubscriptionTest(unittest.IsolatedAsyncioTestCase):
     def push(self, payload: dict, direction: str = "in") -> None:
         self.client.bridge._handle(envelope(payload, direction))
 
+    def push_from(self, payload: dict, client_id: int) -> None:
+        self.client.bridge._handle(envelope(payload), client_id=client_id)
+
+    async def test_same_frame_from_two_clients_is_delivered_once(self) -> None:
+        subscription = self.feed.subscribe(ACTIVE_ID)
+        at_ns = int((time.time() - 1.0) * 1_000_000_000)
+        frame = {
+            "name": CANDLE_FRAME,
+            "msg": {"active_id": ACTIVE_ID, "close": 186.5, "at": at_ns},
+        }
+        self.push_from(frame, 1)
+        self.push_from(frame, 2)
+
+        event = await subscription.next(timeout=0.5)
+        assert event is not None
+        self.assertAlmostEqual(186.5, event.price)
+        self.assertEqual(1, event.sequence)
+        self.assertIsNone(await subscription.next(timeout=0.05))
+        self.assertEqual(1, subscription.stats["received"])
+        self.assertEqual(1, self.feed.stats["duplicate"])
+        self.assertEqual(1, self.feed.active_ids[ACTIVE_ID])
+
+    async def test_three_clients_streaming_one_asset_deliver_one_tick(self) -> None:
+        subscription = self.feed.subscribe(ACTIVE_ID)
+        at_ns = int((time.time() - 1.0) * 1_000_000_000)
+        frame = {
+            "name": CANDLE_FRAME,
+            "msg": {"active_id": ACTIVE_ID, "close": 186.5, "at": at_ns},
+        }
+        for client_id in (1, 2, 3):
+            self.push_from(frame, client_id)
+
+        event = await subscription.next(timeout=0.5)
+        assert event is not None
+        self.assertIsNone(await subscription.next(timeout=0.05))
+        self.assertEqual(2, self.feed.stats["duplicate"])
+        self.assertEqual(3, self.feed.stats["received"])
+
+    async def test_same_price_with_new_broker_time_is_preserved(self) -> None:
+        subscription = self.feed.subscribe(ACTIVE_ID)
+        base_ns = int((time.time() - 2.0) * 1_000_000_000)
+        first = {
+            "name": CANDLE_FRAME,
+            "msg": {"active_id": ACTIVE_ID, "close": 186.5, "at": base_ns},
+        }
+        second = {
+            "name": CANDLE_FRAME,
+            "msg": {
+                "active_id": ACTIVE_ID,
+                "close": 186.5,
+                "at": base_ns + 1_000_000_000,
+            },
+        }
+        self.push_from(first, 1)
+        self.push_from(second, 1)
+
+        one = await subscription.next(timeout=0.5)
+        two = await subscription.next(timeout=0.5)
+        assert one is not None and two is not None
+        self.assertEqual(1, one.sequence)
+        self.assertEqual(2, two.sequence)
+        self.assertEqual(0, self.feed.stats["duplicate"])
+
+    async def test_duplicate_suppression_is_scoped_to_asset(self) -> None:
+        first = self.feed.subscribe(ACTIVE_ID)
+        second = self.feed.subscribe(1)
+        at_ns = int((time.time() - 1.0) * 1_000_000_000)
+        for active_id, subscription in ((ACTIVE_ID, first), (1, second)):
+            frame = {
+                "name": CANDLE_FRAME,
+                "msg": {"active_id": active_id, "close": 10.0, "at": at_ns},
+            }
+            self.push_from(frame, 1)
+            self.push_from(frame, 2)
+            event = await subscription.next(timeout=0.5)
+            assert event is not None
+            self.assertEqual(active_id, event.active_id)
+        self.assertEqual(2, self.feed.stats["duplicate"])
+
+    async def test_duplicate_without_broker_time_uses_payload_identity(self) -> None:
+        subscription = self.feed.subscribe(ACTIVE_ID)
+        frame = candle(ACTIVE_ID, 186.5)
+        self.push_from(frame, 1)
+        self.push_from(frame, 2)
+
+        event = await subscription.next(timeout=0.5)
+        assert event is not None
+        self.assertIsNone(await subscription.next(timeout=0.05))
+        self.assertEqual(1, subscription.stats["received"])
+        self.assertEqual(1, self.feed.stats["duplicate"])
+
+    async def test_delayed_duplicate_copies_do_not_enter_the_tick_path(self) -> None:
+        subscription = self.feed.subscribe(ACTIVE_ID)
+        base_ns = int((time.time() - 3.0) * 1_000_000_000)
+        unique = [100.0, 100.5, 100.2, 101.0, 100.8]
+        frames = []
+        for index, price in enumerate(unique):
+            frame = {
+                "name": CANDLE_FRAME,
+                "msg": {
+                    "active_id": ACTIVE_ID,
+                    "close": price,
+                    "at": base_ns + index * 1_000_000_000,
+                },
+            }
+            frames.append(frame)
+            self.push_from(frame, 1)
+        # A second tab lags and replays the earlier frames out of order.
+        for frame in frames[1:4]:
+            self.push_from(frame, 2)
+
+        received = []
+        while len(received) < len(unique):
+            event = await subscription.next(timeout=0.5)
+            assert event is not None
+            received.append(event)
+        self.assertEqual(unique, [event.price for event in received])
+        self.assertEqual([1, 2, 3, 4, 5], [event.sequence for event in received])
+        self.assertIsNone(await subscription.next(timeout=0.05))
+        self.assertEqual(3, self.feed.stats["duplicate"])
+
     async def test_two_assets_stream_independently(self) -> None:
         first = self.feed.subscribe(ACTIVE_ID)
         second = self.feed.subscribe(1)

@@ -247,6 +247,20 @@ class BridgeRoutingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, sent)
         self.assertEqual(1, len(self.index.sent))
 
+    async def test_overlapping_tabs_fall_back_to_the_remaining_streamer(self) -> None:
+        self.bridge._handle(tick_envelope(1912), client_id=1)
+        self.bridge._handle(tick_envelope(1912), client_id=2)
+        self.assertEqual({1, 2}, set(self.bridge.active_clients[1912]))
+
+        # The last writer closes; the other tab still has the asset open.
+        self.bridge.clients.discard(self.index)
+        self.bridge.client_ids.pop(self.index, None)
+        self.assertEqual(1, self.bridge.client_for(1912))
+        sent = await self.bridge.send_frame({"name": "open-option"}, active_id=1912)
+        self.assertEqual(1, sent)
+        self.assertEqual(1, len(self.gold.sent))
+        self.assertEqual([], self.index.sent)
+
 
 class PortfolioTest(unittest.TestCase):
     def setUp(self) -> None:

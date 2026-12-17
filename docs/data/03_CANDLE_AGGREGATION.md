@@ -118,7 +118,7 @@ If no ticks arrive during a minute:
 
 ### Duplicate Ticks
 
-Repeated events, including exact `(timestamp, price)` duplicates, are preserved and each has a distinct sequence. Their effect on tick density must be evaluated against real traffic.
+Distinct broker updates are preserved even at the same price; each delivered tick has a distinct sequence. Duplicate delivery of the same broker frame (same `active_id` and broker `at`, e.g. from overlapping open tabs) is removed at tick ingress before candles see it and counted as `duplicate`; see [Tick Stream Contract](01_TICK_STREAM.md#duplicate-policy).
 
 ---
 

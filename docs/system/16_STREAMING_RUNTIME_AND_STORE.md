@@ -36,7 +36,7 @@ Each accepted input becomes a `TickEvent` containing:
 | `utc_offset_seconds` | Offset of the receipt timestamp |
 | `raw` | Original receiver payload, persisted as JSON |
 
-The payload's `at` field remains untrusted and is not promoted to event time. Duplicate prices, including equal timestamp/price events, are preserved as distinct accepted events. Batch `TickStore` loading assigns or preserves a sequence, then stable-sorts by timestamp and sequence; live ingestion preserves accepted arrival order.
+The payload's `at` field remains untrusted and is not promoted to event time, but it identifies duplicate deliveries of the same broker frame at tick ingress. Distinct updates, including equal-price updates with a new `at`, are preserved as separate accepted events; duplicate deliveries from overlapping tabs are dropped and counted as `duplicate`. Batch `TickStore` loading assigns or preserves a sequence, then stable-sorts by timestamp and sequence; live ingestion preserves accepted arrival order.
 
 Minute buckets are half-open intervals `[K * interval, (K + 1) * interval)` in absolute time. The first accepted event in a later bucket finalizes the previous non-empty candle and opens the new forming candle. Empty minutes do not get synthetic candles; they are counted as gaps. A candle is never rewritten. Events from an already-finalized minute or older than the forming candle are rejected and counted as late.
 

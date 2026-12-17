@@ -49,7 +49,7 @@ data/
 - **Validation rules explicit** — "must be positive", not "validated".
 - **Provenance everywhere** — a row says whether it came from live ticks or broker history.
 - **Causality** — anything used at decision time must be computable at decision time.
-- **No deduplication of accepted events** — duplicate observations are reported, not removed.
+- **No silent data loss** - distinct broker updates are preserved; duplicate deliveries of the same broker frame are dropped at tick ingress and counted as `duplicate`.
 
 ---
 

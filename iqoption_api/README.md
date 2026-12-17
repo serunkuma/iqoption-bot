@@ -48,20 +48,23 @@ socket and cannot fight over the port.
 ## Command routing
 
 Each open IQ tab runs its own `content.js` and therefore its own WebSocket to the
-bridge. The bridge gives every connection a client id and remembers which client last
-streamed each `active_id`, because a tab only pushes `candle-generated` for the chart
-it has open.
+bridge. The bridge gives every connection a client id and tracks every client that
+streamed each `active_id` (the most recent connected streamer is the owner), because a
+tab only pushes `candle-generated` for the charts it has open. Multiple tabs can
+stream the same asset; the bridge logs a warning naming the clients and tick ingress
+deduplicates the repeated frames.
 
 ```python
-await bridge.send_frame(frame, active_id=1912)   # the gold tab, and only it
+await bridge.send_frame(frame, active_id=1912)   # an owner tab for gold
 await bridge.send_frame(frame)                   # one arbitrary client
 await bridge.send_all(message)                   # explicit broadcast (history tool)
 ```
 
 An order must be addressed: broadcasting `open-option` would inject the same frame
 into every open chart, and each page would send it to the broker on its own socket.
-Verified against a real server with two connected clients — the addressed tab receives
-the frame and the other receives nothing.
+Verified against a real server with two connected clients - the addressed tab receives
+the frame and the other receives nothing. If one streaming tab disconnects, ownership
+falls back to another connected tab that streamed the same asset.
 
 ---
 
@@ -85,11 +88,12 @@ event.active_id, event.price, event.received_at, event.broker_at, event.sequence
 |---|---|
 | Accepted frame | inbound, `name == "candle-generated"`, finite positive `close` |
 | Event timestamp | `received_at`, local epoch seconds |
-| Broker `at` | kept as `broker_at`; used only to reject replayed frames |
+| Broker `at` | kept as `broker_at`; used to reject replays and identify duplicate deliveries |
 | Staleness | frames older than `STALE_AFTER_SECONDS = 5` are dropped and counted |
+| Duplicates | same `active_id` + broker `at` within 10 s (message hash within 1 s without `at`) dropped and counted as `duplicate`; distinct same-price updates are preserved |
 | Queue | `DEFAULT_QUEUE = 4096`; overflow drops the oldest tick |
 | Many readers | any number of subscriptions per feed, plus `subscribe_all()` |
-| Counters | `received`, `stale`, `malformed`, `delivered`, `dropped` |
+| Counters | `received`, `stale`, `malformed`, `duplicate`, `delivered`, `dropped` |
 
 `candles-generated` is deliberately **not** accepted as a tick: widening the
 allowlist would change what the paper lane consumes and needs its own decision.

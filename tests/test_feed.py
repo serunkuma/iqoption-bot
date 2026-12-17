@@ -85,6 +85,21 @@ class BridgeFeedTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, stats.get("subscription_received"))
         self.assertEqual(1, stats.get("bridge_received"))
 
+    async def test_duplicate_frame_is_dropped_and_counted(self) -> None:
+        self.start()
+        payload = candle(1, 100.5)
+        self.push(payload)
+        tick = await asyncio.wait_for(self.feed.next_tick(), timeout=1.0)
+        self.assertAlmostEqual(100.5, tick.current_price)
+
+        self.push(payload)
+        with self.assertRaises(asyncio.TimeoutError):
+            await asyncio.wait_for(self.feed.next_tick(), timeout=0.05)
+        stats = self.feed.stats
+        self.assertEqual(1, stats.get("accepted"))
+        self.assertEqual(1, stats.get("bridge_duplicate"))
+        self.assertEqual(1, stats.get("subscription_received"))
+
 
 if __name__ == "__main__":
     unittest.main()
