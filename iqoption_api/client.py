@@ -16,6 +16,7 @@ from typing import Any, Mapping, Optional
 
 from . import protocol
 from .errors import (
+    PortInUse,
     IQOptionError,
     NoPayout,
     NoPrice,
@@ -130,26 +131,62 @@ class IQClient:
 
     async def connect(self, timeout: float = CONNECT_TIMEOUT) -> None:
         self._server = asyncio.create_task(self.bridge.serve())
-        if not await self.bridge.wait_for_client(timeout):
-            self._server.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await self._server
-            raise NotConnected(
-                "the Chrome extension did not connect. Is the IQ page open with "
-                "the extension loaded?"
-            )
-        # The extension replays its queue on connect; let it drain, then forget
-        # those frames so the clock and prices come from live traffic only.
-        await asyncio.sleep(1.0)
-        self.bridge.clear()
-        # Subscriptions start after the clear, so a replayed backlog never
-        # reaches a subscriber as a burst of old ticks.
-        self.ticks.start()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + float(timeout)
+        connected = False
+        try:
+            while True:
+                if self._server.done():
+                    exc = self._server.exception()
+                    if isinstance(exc, OSError):
+                        raise PortInUse(
+                            f"bridge port {self.bridge.port} on "
+                            f"{self.bridge.host} is already in use or "
+                            f"unavailable: {exc}. Stop the existing runner or "
+                            "choose another account/port."
+                        ) from exc
+                    raise NotConnected(
+                        f"bridge failed to start on port {self.bridge.port}: "
+                        f"{exc}"
+                    ) from exc
+                if self.bridge.clients:
+                    connected = True
+                    break
+                if loop.time() >= deadline:
+                    break
+                await asyncio.sleep(0.05)
+            if not connected:
+                raise NotConnected(
+                    "the Chrome extension did not connect on port "
+                    f"{self.bridge.port}. Is the IQ page open with the "
+                    "extension loaded?"
+                )
+            # The extension replays its queue on connect; let it drain, then
+            # forget those frames so the clock and prices come from live
+            # traffic only.
+            await asyncio.sleep(1.0)
+            self.bridge.clear()
+            # Subscriptions start after the clear, so a replayed backlog never
+            # reaches a subscriber as a burst of old ticks.
+            self.ticks.start()
+        except BaseException:
+            if self._server is not None:
+                if not self._server.done():
+                    self._server.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await self._server
+                self._server = None
+            raise
+
+    def take_control(self) -> Optional[str]:
+        """Return and clear the latest control request from the extension."""
+        return self.bridge.take_control()
 
     async def close(self) -> None:
         self.ticks.stop()
         if self._server is not None:
-            self._server.cancel()
+            if not self._server.done():
+                self._server.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._server
             self._server = None

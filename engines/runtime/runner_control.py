@@ -1,0 +1,182 @@
+"""Runner lifecycle helpers: active registry and graceful stop markers.
+
+The registry is one small JSON file per bridge port under ``data/runs/active``
+so two runners on different accounts/ports never race on a shared file. The
+operator tools and the Chrome extension status can inspect it without binding
+the account's bridge port.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional
+
+#: A registry entry older than this is shown as stale by the status tool.
+ACTIVE_STALE_SECONDS = 30.0
+
+GLOBAL_STOP_NAME = "STOP"
+ACCOUNT_STOP_SUFFIX = ".stop"
+
+
+def active_dir(settings: Any) -> Path:
+    root = Path(getattr(getattr(settings, "storage", None), "data_root", "") or "data")
+    return root / "trade" / "active-runners"
+
+
+def active_path(settings: Any, port: int) -> Path:
+    return active_dir(settings) / f"{int(port)}.json"
+
+
+def _atomic_write(path: Path, payload: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(
+        json.dumps(dict(payload), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(tmp, path)
+
+
+def _has_storage(settings: Any) -> bool:
+    return (
+        getattr(getattr(settings, "storage", None), "run_root", None) is not None
+        and getattr(getattr(settings, "storage", None), "data_root", None) is not None
+    )
+
+
+def register_active_runner(
+    settings: Any,
+    *,
+    run_id: str,
+    account: str,
+    port: int,
+    pid: Optional[int] = None,
+    mode: str = "",
+    account_kind: str = "",
+    signal_set: str = "",
+    signal_mode: str = "",
+    stake_mode: str = "",
+    status: str = "starting",
+    started_at: Optional[float] = None,
+) -> Path:
+    if not _has_storage(settings):
+        return active_path(settings, port)
+    now = time.time()
+    payload = {
+        "run_id": str(run_id),
+        "account": str(account),
+        "port": int(port),
+        "pid": int(pid if pid is not None else os.getpid()),
+        "mode": str(mode),
+        "account_kind": str(account_kind),
+        "signal_set": str(signal_set),
+        "signal_mode": str(signal_mode),
+        "stake_mode": str(stake_mode),
+        "status": str(status),
+        "started_at": float(started_at if started_at is not None else now),
+        "updated_at": now,
+    }
+    path = active_path(settings, port)
+    _atomic_write(path, payload)
+    return path
+
+
+def update_active_runner(settings: Any, *, port: int, run_id: str, **fields: Any) -> None:
+    if not _has_storage(settings):
+        return
+    path = active_path(settings, port)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        payload = {}
+    if str(payload.get("run_id") or "") != str(run_id):
+        return
+    payload.update({key: value for key, value in fields.items() if value is not None})
+    payload["updated_at"] = time.time()
+    _atomic_write(path, payload)
+
+
+def unregister_active_runner(settings: Any, *, port: int, run_id: Optional[str] = None) -> None:
+    if not _has_storage(settings):
+        return
+    path = active_path(settings, port)
+    if run_id is not None:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if str(payload.get("run_id") or "") != str(run_id):
+            return
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def list_active_runners(
+    settings: Any,
+    *,
+    now: Optional[float] = None,
+    stale_after: float = ACTIVE_STALE_SECONDS,
+) -> List[Dict[str, Any]]:
+    if not _has_storage(settings):
+        return []
+    moment = time.time() if now is None else float(now)
+    root = active_dir(settings)
+    if not root.is_dir():
+        return []
+    found: List[Dict[str, Any]] = []
+    for path in sorted(root.glob("*.json")):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        updated = payload.get("updated_at")
+        age = None
+        if isinstance(updated, (int, float)) and not isinstance(updated, bool):
+            age = round(max(0.0, moment - float(updated)), 1)
+        payload["registry_path"] = str(path)
+        payload["age_seconds"] = age
+        payload["stale"] = bool(age is None or age > float(stale_after))
+        found.append(payload)
+    found.sort(key=lambda row: (int(row.get("port") or 0), str(row.get("account") or "")))
+    return found
+
+
+def stop_paths(settings: Any, account: str) -> tuple[Path, Path]:
+    trade_root = Path(getattr(getattr(settings, "storage", None), "data_root", "") or "data") / "trade"
+    return trade_root / GLOBAL_STOP_NAME, trade_root / f"{account}{ACCOUNT_STOP_SUFFIX}"
+
+
+def request_stop(settings: Any, account: Optional[str] = None) -> Path:
+    global_path, account_path = stop_paths(settings, str(account or ""))
+    path = global_path if account is None else account_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"requested_at={time.time():.3f}\n"
+        + (f"account={account}\n" if account else "scope=global\n"),
+        encoding="utf-8",
+    )
+    return path
+
+
+def pending_stop_reason(settings: Any, account: str) -> Optional[str]:
+    global_path, account_path = stop_paths(settings, account)
+    if global_path.exists():
+        return "stop_file"
+    if account_path.exists():
+        return f"stop_file:{account}"
+    return None
+
+
+def clear_account_stop(settings: Any, account: str) -> None:
+    _global, account_path = stop_paths(settings, account)
+    try:
+        account_path.unlink()
+    except FileNotFoundError:
+        pass

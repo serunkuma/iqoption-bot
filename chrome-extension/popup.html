@@ -51,7 +51,7 @@
             placeholder="8766 or 8767"
           />
           <button id="saveBridgePort" class="icon-button" type="button">Apply</button>
-          <span id="bridgePortStatus" class="hint">Set 8766 for live, 8767 for gold demo</span>
+          <span id="bridgePortStatus" class="hint">live 8766 / tournament1 8767 / tournament2 8768 / tournament3 8769 / demo 8777</span>
         </div>
         <div class="small dim">
           One Chrome profile/user-data-dir per account. This port applies to every IQ Option
@@ -75,6 +75,23 @@
         <div class="meta-row">
           <span id="updatedAge">never updated</span>
           <span id="runId" class="mono"></span>
+        </div>
+      </section>
+
+      <section class="card" id="runnerCard">
+        <div class="card-title">
+          <span>Runner process</span>
+          <span id="runnerIdentityPill" class="mini-pill">-</span>
+        </div>
+        <div class="kv"><span>Account</span><span id="runnerAccount">-</span></div>
+        <div class="kv"><span>PID / bridge port</span><span id="runnerPidPort">-</span></div>
+        <div class="kv"><span>Run ID</span><span id="runnerRunId" class="mono">-</span></div>
+        <div class="kv"><span>Mode / signal set</span><span id="runnerModeSet">-</span></div>
+        <div class="kv"><span>Stake mode</span><span id="runnerStakeMode">-</span></div>
+        <div class="kv"><span>Started / heartbeat</span><span id="runnerTimes">-</span></div>
+        <div class="bridge-config">
+          <button id="stopRunnerButton" class="icon-button" type="button" disabled>Stop runner</button>
+          <span id="stopRunnerStatus" class="hint">no active runner</span>
         </div>
       </section>
 

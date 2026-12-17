@@ -8,6 +8,24 @@ python -m tools <command> [args]
 
 ---
 
+## runner
+
+Inspect registered runner processes and request graceful shutdown.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools runner status
+.\.venv\Scripts\python.exe -m tools runner stop tournament2
+.\.venv\Scripts\python.exe -m tools runner stop --all
+```
+
+`status` reads `data/trade/active-runners/<port>.json`. `stop <account>` writes
+`data/trade/<account>.stop`; the runner heartbeat consumes it, settles open
+trades, writes final status/report, and releases the bridge port. `stop --all`
+writes the global `data/trade/STOP` marker. `KILL` remains the order-blocking
+kill switch.
+
+---
+
 ## history_data
 
 Two commands. That's the whole tool.

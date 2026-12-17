@@ -137,6 +137,43 @@ if (detachButton) {
   }
 }
 
+const stopRunnerButton = byId("stopRunnerButton");
+if (stopRunnerButton) {
+  stopRunnerButton.addEventListener("click", async () => {
+    if (!window.confirm("Request graceful stop of the active runner? Open trades will settle before the process exits.")) {
+      return;
+    }
+    setText("stopRunnerStatus", "sending graceful stop request...");
+    try {
+      const tabs = await chrome.tabs.query({ url: "*://*.iqoption.com/*" });
+      let sent = false;
+      let lastReason = "no IQ Option tab found";
+      for (const tab of tabs) {
+        if (typeof tab.id !== "number") continue;
+        try {
+          const response = await chrome.tabs.sendMessage(tab.id, {
+            source: "IQ_POPUP",
+            action: "stop_runner",
+          });
+          if (response && response.ok) {
+            sent = true;
+            break;
+          }
+          if (response && response.reason) lastReason = response.reason;
+        } catch (error) {
+          lastReason = String(error);
+        }
+      }
+      setText(
+        "stopRunnerStatus",
+        sent ? "stop requested - waiting for settlement and exit" : `stop failed: ${lastReason}`
+      );
+    } catch (error) {
+      setText("stopRunnerStatus", `stop failed: ${String(error)}`);
+    }
+  });
+}
+
 const saveBridgePortButton = byId("saveBridgePort");
 if (saveBridgePortButton) {
   saveBridgePortButton.addEventListener("click", async () => {
@@ -237,6 +274,61 @@ function renderHeader(state, runner) {
   setText("footerExt", `extension ${chrome.runtime.getManifest ? chrome.runtime.getManifest().version : "?"}`);
 }
 
+function renderRunnerCard(state, status, runnerAge) {
+  const now = Date.now();
+  const pill = byId("runnerIdentityPill");
+  const button = byId("stopRunnerButton");
+  const bridge = (state && state.bridge) || {};
+  const activePort = bridgePort !== null ? bridgePort : (bridge.port || null);
+  const stale = Boolean(status) && (!Number.isFinite(runnerAge) || runnerAge > OFFLINE_AFTER_MS);
+  if (!status || stale) {
+    if (pill) {
+      pill.textContent = stale ? "STALE" : "NO RUNNER";
+      pill.className = `mini-pill ${stale ? "warn" : ""}`;
+    }
+    setText("runnerAccount", status && status.account_name ? `${status.account_name} (${status.account_kind || "-"})` : "-");
+    setText("runnerPidPort", status && status.pid ? `pid ${status.pid} / port ${status.port || activePort || "-"}` : (activePort ? `no runner on port ${activePort}` : "no port configured"));
+    setText("runnerRunId", status && status.run_id ? status.run_id : "-");
+    setText("runnerModeSet", status ? `${String(status.mode || "-").toUpperCase()} / ${status.signal_set || "-"}` : "-");
+    setText("runnerStakeMode", status && status.stake_mode ? status.stake_mode : "-");
+    setText("runnerTimes", stale ? `last heartbeat ${formatAge(runnerAge)}` : "no heartbeat");
+    if (button) button.disabled = true;
+    if (stale) {
+      setText("stopRunnerStatus", "runner heartbeat stale - cannot request stop");
+    } else if (bridge.connected === false) {
+      setText("stopRunnerStatus", `bridge disconnected${bridge.error ? ` (${bridge.error})` : ""} - no runner listening`);
+    } else if (bridge.connected === true) {
+      setText("stopRunnerStatus", "bridge connected but no runner heartbeat");
+    } else {
+      setText("stopRunnerStatus", "no active runner");
+    }
+    return;
+  }
+  const stateName = String(status.state || "unknown");
+  const runnerStatus = String(status.runner_status || stateName);
+  const paused = ["stopped", "stopping"].includes(stateName) || ["stopped", "stopping"].includes(runnerStatus);
+  if (pill) {
+    pill.textContent = runnerStatus.toUpperCase();
+    const good = ["live_trading", "trading", "ready_waiting_event"].includes(stateName);
+    const bad = ["halted", "error", "needs_manual_recovery"].includes(stateName);
+    pill.className = `mini-pill ${paused ? "warn" : good ? "good" : bad ? "bad" : ""}`;
+  }
+  setText("runnerAccount", `${status.account_name || "-"} (${status.account_kind || "-"})`);
+  setText("runnerPidPort", `pid ${status.pid || "-"} / port ${status.port || activePort || "-"}`);
+  setText("runnerRunId", status.run_id || "-");
+  setText("runnerModeSet", `${String(status.mode || "-").toUpperCase()} / ${status.signal_set || "-"}`);
+  setText("runnerStakeMode", status.stake_mode || "-");
+  const started = status.started_at ? formatClock(Number(status.started_at) * 1000) : "-";
+  setText("runnerTimes", `started ${started} / heartbeat ${formatAge(runnerAge)}`);
+  if (button) button.disabled = paused;
+  setText(
+    "stopRunnerStatus",
+    paused ? "runner stopping or stopped"
+      : bridge.connected === false ? "bridge disconnected - stop may be unavailable"
+      : "graceful stop waits for open trades to settle"
+  );
+}
+
 function renderOffline(state, runnerStatus, runnerAge) {
   const banner = byId("offlineBanner");
   const offline = !runnerStatus || !Number.isFinite(runnerAge) || runnerAge > OFFLINE_AFTER_MS;
@@ -259,17 +351,41 @@ function renderOffline(state, runnerStatus, runnerAge) {
     setClass(byId("stateCard"), "card state-card state-offline");
     return true;
   }
-  const bridgeUrl = `ws://127.0.0.1:${bridgePort}`;
+  const bridge = (state && state.bridge) || {};
+  const activePort = bridge.port || bridgePort;
+  const bridgeUrl = `ws://127.0.0.1:${activePort}`;
   if (!runnerStatus) {
-    setText(
-      "offlineText",
-      `No status received on ${bridgeUrl} yet. Start the runner for port ${bridgePort}.`
-    );
-    setText("stateHeadline", "WAITING FOR RUNNER");
-    setText(
-      "stateDetail",
-      `Start runner.py bound to port ${bridgePort}; this popup updates when the first heartbeat arrives.`
-    );
+    if (bridge.connected === false) {
+      setText(
+        "offlineText",
+        `Bridge disconnected on ${bridgeUrl}${bridge.error ? ` (${bridge.error})` : ""}. No runner is listening on port ${activePort}.`
+      );
+      setText("stateHeadline", "NO RUNNER LISTENING");
+      setText(
+        "stateDetail",
+        `Start runner.py for port ${activePort} or check the account/port mapping.`
+      );
+    } else if (bridge.connected === true) {
+      setText(
+        "offlineText",
+        `Bridge connected on ${bridgeUrl}, but no runner heartbeat has arrived.`
+      );
+      setText("stateHeadline", "BRIDGE CONNECTED / NO RUNNER");
+      setText(
+        "stateDetail",
+        `The extension reached port ${activePort}, but no runner status was received. Check the bound account/runner.`
+      );
+    } else {
+      setText(
+        "offlineText",
+        `No status received on ${bridgeUrl} yet. Start the runner for port ${activePort}.`
+      );
+      setText("stateHeadline", "WAITING FOR RUNNER");
+      setText(
+        "stateDetail",
+        `Start runner.py bound to port ${activePort}; this popup updates when the first heartbeat arrives.`
+      );
+    }
     setText("updatedAge", "no heartbeat");
   } else {
     setText(
@@ -690,6 +806,7 @@ function render(state) {
   const runnerStatus = runner && runner.status ? runner.status : null;
   const runnerAge = runner ? now - Number(runner.received_at || 0) : Number.POSITIVE_INFINITY;
   renderHeader(state, runner);
+  renderRunnerCard(state, runnerStatus, runnerAge);
   const offline = renderOffline(state, runnerStatus, runnerAge);
   if (offline) {
     setText("recoveryFeedState", "offline");

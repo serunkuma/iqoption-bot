@@ -24,6 +24,7 @@ COMMANDS: dict[str, str] = {
     "martingale": "tools.martingale.cli",
     "playbook": "tools.playbook.cli",
     "report": "tools.report.cli",
+    "runner": "tools.runner.cli",
     "signal": "tools.signal.cli",
     "trade": "tools.trade.cli",
 }
@@ -35,6 +36,7 @@ DESCRIPTIONS: dict[str, str] = {
     "martingale": "Calculate and configure payout-aware martingale ladders",
     "playbook": "Create, calibrate, validate and freeze versioned playbooks",
     "report": "Summarise a run and reconcile it with the broker journal",
+    "runner": "Inspect active runners and request graceful shutdown",
     "signal": "Build bars-only signal reports and inspect the rule gate",
     "trade": "Place and inspect Blitz orders on a named account",
 }

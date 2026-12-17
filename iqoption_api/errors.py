@@ -11,6 +11,10 @@ class NotConnected(IQOptionError):
     """The Chrome extension bridge is not connected."""
 
 
+class PortInUse(IQOptionError):
+    """The local bridge port is already bound or unavailable."""
+
+
 class NoPrice(IQOptionError):
     """No recent tick price is available for the asset."""
 

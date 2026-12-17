@@ -63,6 +63,9 @@ class Forwarder {
     this.maxQueue = maxQueue;
     this.onMessage = onMessage;
     this.onStateChange = null;
+    this.lastError = null;
+    this.lastErrorAt = 0;
+    this.lastConnectedAt = 0;
     this.socket = null;
     this.timer = null;
     this.queue = [];
@@ -87,6 +90,8 @@ class Forwarder {
 
       this.socket.onopen = () => {
         console.info(`[Tick Bridge] ${this.label} connected to ${this.url}.`);
+        this.lastError = null;
+        this.lastConnectedAt = Date.now();
         while (
           this.queue.length > 0 &&
           this.socket.readyState === WebSocket.OPEN
@@ -94,7 +99,7 @@ class Forwarder {
           this.socket.send(this.queue.shift());
         }
         if (this.onStateChange) {
-          this.onStateChange(true);
+          this.onStateChange(true, null);
         }
       };
 
@@ -106,17 +111,24 @@ class Forwarder {
 
       this.socket.onclose = () => {
         this.socket = null;
+        const reason = this.lastError || "bridge_disconnected";
         if (this.onStateChange) {
-          this.onStateChange(false);
+          this.onStateChange(false, reason);
         }
         this.scheduleReconnect();
       };
 
       this.socket.onerror = () => {
-        this.socket.close();
+        this.lastError = "connection_refused_or_closed";
+        this.lastErrorAt = Date.now();
+        if (this.socket) {
+          this.socket.close();
+        }
       };
     } catch (error) {
       console.error(`[Tick Bridge] ${this.label} could not connect.`, error);
+      this.lastError = String(error || "connection_error");
+      this.lastErrorAt = Date.now();
       this.socket = null;
       this.scheduleReconnect();
     }
@@ -168,6 +180,29 @@ class Forwarder {
       }
     }
   }
+}
+
+// Popup actions over the same bridge socket (for example graceful stop).
+if (chrome.runtime && chrome.runtime.onMessage) {
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!message || message.source !== "IQ_POPUP") {
+      return;
+    }
+    if (message.action === "stop_runner") {
+      if (!bridgeConnected()) {
+        sendResponse({ ok: false, reason: "bridge_not_connected" });
+        return;
+      }
+      try {
+        captureForwarder.socket.send(
+          JSON.stringify({ source: "IQ_CONTROL", action: "stop" })
+        );
+        sendResponse({ ok: true });
+      } catch (error) {
+        sendResponse({ ok: false, reason: String(error) });
+      }
+    }
+  });
 }
 
 // Commands arrive from the Python tool and are relayed into the page.
@@ -254,6 +289,7 @@ function startForwarder(port) {
       bridge_configured: false,
       bridge_port: null,
       bridge_url: null,
+      error: "no_port",
     });
     reportHealth();
     return;
@@ -277,13 +313,15 @@ function startForwarder(port) {
   while (pendingFrames.length > 0) {
     forwarder.send(pendingFrames.shift());
   }
-  forwarder.onStateChange = (connected) => {
+  forwarder.onStateChange = (connected, error) => {
     sendToBackground({
       action: "bridge_state",
       connected,
       bridge_configured: true,
       bridge_port: normalized,
       bridge_url: url,
+      error: error || null,
+      last_connected_at: forwarder.lastConnectedAt || null,
     });
   };
   reportHealth();
@@ -298,6 +336,8 @@ function reportHealth() {
     bridge_url: bridgeUrlForPort(bridgePort),
     frames_forwarded: framesForwarded,
     last_frame_at: lastFrameAt,
+    bridge_error: captureForwarder ? captureForwarder.lastError : null,
+    last_connected_at: captureForwarder ? captureForwarder.lastConnectedAt || null : null,
   });
 }
 

@@ -62,6 +62,18 @@ All accounts use the `manual` signal set with pinned `XAUUSD_op`, `US2000_N`, `U
 
 `--paper` and `--signal-only` are mutually exclusive parameters on the account command. Normal trading is the default when neither is passed. Ctrl+C waits for the broker settlement of every open lane, bounded by the contract plus `execution.shutdown_settle_seconds`; a second Ctrl+C forces exit. A global kill switch (`data/trade/KILL`) and optional per-account kill file stop broker starts.
 
+### Runner lifecycle, ports, and graceful stop
+
+- Only one runner can own an account's bridge port. A second start fails immediately with a clear port-in-use error; it no longer waits 60 seconds and reports a misleading extension connection failure.
+- Active runners register under `data/trade/active-runners/<port>.json` with `account`, `pid`, `port`, `run_id`, `mode`, `status`, and heartbeat age; the entry is removed on graceful exit.
+- `tools runner status` lists registered runners; `tools runner stop <account>` writes `data/trade/<account>.stop`, which the runner heartbeat consumes and performs normal graceful shutdown (settle open trades, write final status/report, close the bridge port). `tools runner stop --all` writes the global `data/trade/STOP` marker.
+- `KILL` blocks new orders; `STOP`/`<account>.stop` stop the runner process cleanly. The extension popup also has a **Stop runner** button and displays the active runner identity (`pid`, `port`, `run_id`, account, signal set, stake mode, heartbeat age).
+
+```powershell
+.\.venv\Scripts\python.exe -m tools runner status
+.\.venv\Scripts\python.exe -m tools runner stop tournament2
+```
+
 ### The `settings.test.json` sandbox
 
 `--test` selects the local full-copy `settings.test.json` (gitignored) instead of `settings.json` on runner commands (`run`, `check`, `asset-discover`, `replay`). Same accounts, ports, and records; edit it for experimental stakes or to point an account at another signal set (for example `manual`). Tools always read `settings.json`.
@@ -262,6 +274,10 @@ The test suite covers accounts/schema 5, manual and trained coexistence, probabi
 | `live requires balance_id` | account missing pinned balance | set `accounts.<name>.balance_id` to the exact account id |
 | `feed_stalled` | chart closed/quiet feed | open the chart; the runner waits, other lanes continue |
 | kill switch present | `data/trade/KILL` or per-account kill file exists | remove it only when ready to trade |
+| port already in use / `PortInUse` | another runner owns the account bridge port | check `tools runner status`; stop the old runner with `tools runner stop <account>` or use a free account/port |
+| `extension did not connect` | no extension tab is connected to that port (or wrong Chrome profile port) | check the extension Bridge port for that profile, reload the IQ Option tab, verify `tools runner status` |
+| ghost runner trading after terminal closed | runner started in background or lost Ctrl+C | check `tools runner status`; use `tools runner stop <account>`; extension popup shows active PID/port/run |
+| stale stop marker | old `data/trade/<account>.stop` | runner clears its account marker at startup; global `data/trade/STOP` must be removed explicitly |
 | calibration/package error | missing lane tick sizes or manifest | check lane `min_tick_size`/`pip_size` and manifest paths |
 
 ---

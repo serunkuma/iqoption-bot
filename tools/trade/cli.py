@@ -188,8 +188,8 @@ async def _run(args, action):
         limits=limits,
         frame_log=frame_log,
     )
-    await client.connect()
     try:
+        await client.connect()
         await client.sync_time()
         return await action(client)
     finally:

@@ -44,6 +44,9 @@ function badgeFor(state) {
   if (["needs_manual_recovery", "halted", "error"].includes(status)) {
     return { text: "ERR", color: "#dc2626" };
   }
+  if (["stopping", "stopped"].includes(status)) {
+    return { text: "STOP", color: "#d97706" };
+  }
   if (["warming_up", "waiting_for_feed", "market_closed"].includes(status)) {
     return { text: "WAIT", color: "#d97706" };
   }
@@ -95,6 +98,8 @@ async function handleContentMessage(message, sender) {
         configured: Boolean(message.bridge_configured),
         port: message.bridge_port || null,
         url: message.bridge_url || null,
+        error: message.error || null,
+        last_connected_at: message.last_connected_at || null,
         at: now,
       },
     });
@@ -122,6 +127,8 @@ async function handleContentMessage(message, sender) {
         bridge_url: message.bridge_url || null,
         frames_forwarded: Number(message.frames_forwarded || 0),
         last_frame_at: message.last_frame_at || null,
+        bridge_error: message.bridge_error || null,
+        last_connected_at: message.last_connected_at || null,
         received_at: now,
       },
     });

@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import signal
 import sys
 import threading
@@ -40,6 +41,14 @@ from engines.market.assets import AssetRegistry, default_registry_path
 from engines.market.feed import BridgeFeed
 from engines.market.ticks import TickRejected, normalize_tick
 from engines.risk.stake import max_stake_limit
+from engines.runtime.runner_control import (
+    clear_account_stop,
+    pending_stop_reason,
+    register_active_runner,
+    stop_paths,
+    unregister_active_runner,
+    update_active_runner,
+)
 from engines.runtime.session import (
     RunSession,
     broker_journal_path,
@@ -59,6 +68,7 @@ from engines.storage.ticks import TickStore
 from engines.telemetry.operator import SessionStats, build_operator_status
 from engines.telemetry.status import StatusReporter
 from iqoption_api import IQClient, IQOptionError, OrderLimits
+from iqoption_api.transport import ensure_port_available
 from iqoption_api.ticks import IDENTITY_FIELDS
 from settings import Settings, SettingsError, available_accounts, load_settings
 from engines.contracts import Signal
@@ -444,6 +454,7 @@ def _heartbeat_payload(
     run_id: str,
     status: str,
     portfolio: Optional[Any] = None,
+    started_at: Optional[float] = None,
 ) -> dict[str, Any]:
     lanes = list(lanes)
     totals = Counter()
@@ -454,6 +465,14 @@ def _heartbeat_payload(
         "run_id": run_id,
         "status": status,
         "mode": settings.mode,
+        "pid": os.getpid(),
+        "port": int(getattr(getattr(settings, "bridge", None), "port", 0) or 0),
+        "account_name": getattr(settings, "account_name", ""),
+        "account_kind": getattr(settings, "account_kind", ""),
+        "signal_set": getattr(settings, "signal_set_name", ""),
+        "signal_mode": getattr(getattr(settings, "signal", None), "mode", ""),
+        "stake_mode": getattr(getattr(settings, "execution", None), "stake_mode", ""),
+        "started_at": round(float(started_at if started_at is not None else time.time()), 3),
         "asset": settings.asset.symbol,
         "assets": list(settings.symbols),
         "active_id": settings.asset.active_id,
@@ -726,6 +745,17 @@ async def _heartbeat_loop(
             await asyncio.sleep(settings.telemetry.heartbeat_seconds)
         first = False
         now = time.time()
+        if stop is not None and not stop.event.is_set() and getattr(getattr(settings, "storage", None), "data_root", None) is not None:
+            account_name = getattr(settings, "account_name", "") or ""
+            pending = pending_stop_reason(settings, account_name)
+            if pending:
+                stop.request(pending)
+        if client is not None and stop is not None:
+            take_control = getattr(client, "take_control", None)
+            if callable(take_control):
+                control = take_control()
+                if control in ("stop", "stop_runner", "shutdown"):
+                    stop.request("extension_stop")
         for lane in lanes:
             # Broker settlements land in the engine's queue even when the feed
             # is silent; drain them here so counters and cooldown do not wait
@@ -813,8 +843,17 @@ async def _heartbeat_loop(
             run_id=run_id,
             status="stopping" if stop is not None and stop.event.is_set() else "running",
             portfolio=portfolio,
+            started_at=started,
         )
         status.heartbeat(payload)
+        bridge_port = getattr(getattr(settings, "bridge", None), "port", None)
+        if bridge_port is not None:
+            update_active_runner(
+                settings,
+                port=int(bridge_port),
+                run_id=run_id,
+                status=payload["status"],
+            )
         publisher = getattr(client, "publish_system_status", None)
         if (
             client is not None
@@ -1259,6 +1298,16 @@ async def _run_paper_async(
                     f"kill switch present at {kill_switch}; refusing to start "
                     f"account {settings.account_name or settings.mode!r}"
                 )
+    global_stop, _account_stop = stop_paths(settings, settings.account_name)
+    if global_stop.exists():
+        raise SettingsError(
+            f"global stop marker present at {global_stop}; remove it before starting"
+        )
+    clear_account_stop(settings, settings.account_name)
+    try:
+        ensure_port_available(settings.bridge.host, settings.bridge.port)
+    except IQOptionError as exc:
+        raise SettingsError(str(exc)) from exc
     plans = _build_plans(settings)
     primary = plans[0]
     session = RunSession.open(
@@ -1297,6 +1346,8 @@ async def _run_paper_async(
     heartbeat_task: Optional[asyncio.Task] = None
     worker_tasks: list[asyncio.Task] = []
     failed = False
+    registered = False
+    started_at = time.time()
     stop = StopController()
     stop.install()
     shutdown_reason = "finished"
@@ -1355,6 +1406,21 @@ async def _run_paper_async(
 
     try:
         await client.connect()
+        register_active_runner(
+            settings,
+            run_id=run_id,
+            account=settings.account_name,
+            port=settings.bridge.port,
+            pid=os.getpid(),
+            mode=settings.mode,
+            account_kind=settings.account_kind,
+            signal_set=settings.signal_set_name,
+            signal_mode=settings.signal.mode,
+            stake_mode=settings.execution.stake_mode,
+            status="starting",
+            started_at=started_at,
+        )
+        registered = True
         for index, plan in enumerate(plans):
             lane = await _open_lane(
                 plan,
@@ -1454,7 +1520,45 @@ async def _run_paper_async(
                 lane.counters[key] += 1
                 if close_settlement.trade is not None:
                     session_stats.record_settlement(close_settlement.trade)
+        if lanes and client is not None and session_stats is not None:
+            try:
+                final_payload = _heartbeat_payload(
+                    settings,
+                    lanes,
+                    run_id=run_id,
+                    status="stopped",
+                    portfolio=portfolio,
+                    started_at=started_at,
+                )
+                schedule_map = {
+                    getattr(getattr(lane, "plan", None), "symbol", "?"): _lane_schedule(lane)
+                    for lane in lanes
+                }
+                recent = getattr(status, "recent_events", None)
+                events = recent() if callable(recent) else []
+                operator = build_operator_status(
+                    payload=final_payload,
+                    session_stats=session_stats,
+                    lanes=lanes,
+                    client=client,
+                    schedules=schedule_map,
+                    events=events,
+                    now=time.time(),
+                )
+                await client.publish_system_status(operator)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.debug("final stopped status publish failed", exc_info=True)
         await client.close()
+        if registered:
+            unregister_active_runner(
+                settings,
+                port=settings.bridge.port,
+                run_id=run_id,
+            )
+            registered = False
+        clear_account_stop(settings, settings.account_name)
         archives: dict[str, Any] = {}
         for lane in lanes:
             archives[lane.plan.symbol] = lane.runtime.shutdown(

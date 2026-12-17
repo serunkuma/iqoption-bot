@@ -102,7 +102,7 @@ Replay remaps every storage root under `--data-root`, forces paper mode, and use
 
 ## Shutdown
 
-The first SIGINT/SIGTERM sets a shared stop event. Lanes stop taking signals, the runner waits for every open trade (bounded by the contract plus `execution.shutdown_settle_seconds`), then writes `run.json`, final `status.json`, `summary.json`, and the report. The console prints stop reason, report paths, trades, win rate, net PnL, runtime, and day ledger. A second signal forces exit.
+The first SIGINT/SIGTERM sets a shared stop event. The heartbeat also consumes `data/trade/STOP`, the account `data/trade/{account}.stop` marker, and an extension bridge `IQ_CONTROL stop` request (popup **Stop runner**). Lanes stop taking signals, the runner waits for every open trade (bounded by the contract plus `execution.shutdown_settle_seconds`), publishes a final stopped status, writes `run.json`, final `status.json`, `summary.json`, and the report, and closes the bridge port. The console prints stop reason, report paths, trades, win rate, net PnL, runtime, and day ledger. A second signal forces exit.
 
 A feed with no ticks for 90s logs `feed_stalled` and moves the lane to `feed_waiting`; it does not stop the run. During open market, a flat lane silent for 120s asks the owning extension tab to reload (300s cooldown, up to three attempts, then manual-recovery waiting). Open trades are never interrupted by a reload. Missing `IQ_ACK` is logged as `page_reload_unacked`. On tick resume the lane resets market state and requires fresh warm-up. Scheduled closures use the same wait semantics without reloads. Completed settlements are drained by the heartbeat so counters/cooldown do not wait for a tick; only Ctrl+C/SIGTERM or fatal errors end the run.
 
@@ -110,9 +110,9 @@ A feed with no ticks for 90s logs `feed_stalled` and moves the lane to `feed_wai
 
 ## Operator Status Popup
 
-Each heartbeat (and on start) the runner builds an operator status document (`engines/telemetry/operator.py`) and pushes `IQ_SYSTEM_STATUS` over the bridge. The extension v1.2+ content script forwards it to its background worker and the **IQ Bot Status** popup. Extension v1.7 requires an explicit per-Chrome-profile **Bridge port** selection (top popup card; `8766` live profile, `8767` demo profile), does not auto-connect until a port is chosen, and connects to `ws://127.0.0.1:<port>` for macOS IPv4-only bridges.
+Each heartbeat (and on start) the runner builds an operator status document (`engines/telemetry/operator.py`) and pushes `IQ_SYSTEM_STATUS` over the bridge. The extension content script forwards it to its background worker and the **IQ Bot Status** popup. Extension v1.8 requires an explicit per-Chrome-profile **Bridge port** selection (top popup card; `live` 8766, `tournament1` 8767, `tournament2` 8768, `tournament3` 8769, `demo` 8777), does not auto-connect until a port is chosen, and connects to `ws://127.0.0.1:<port>` for macOS IPv4-only bridges.
 
-The popup shows overall state, warm-up progress/ETA, session statistics, persistent UTC-day ledger totals, open trade countdown, feed health, recovery state, and recent events; the Detach button opens the same dashboard in a normal Chrome window.
+The heartbeat includes runner identity (`pid`, `port`, `account`, `account_kind`, `signal_set`, `stake_mode`, `started_at`, `run_id`). The popup shows a **Runner process** card with that identity, heartbeat age/stale state, distinct `NO RUNNER LISTENING` / `BRIDGE CONNECTED / NO RUNNER` / `RUNNER OFFLINE` states, and a **Stop runner** button that sends `IQ_CONTROL stop` over the bridge. The popup also shows overall state, warm-up progress/ETA, session statistics, persistent UTC-day ledger totals, open trade countdown, feed health, recovery state, and recent events; the Detach button opens the same dashboard in a normal Chrome window. A runner process registers in `data/trade/active-runners/<port>.json` while active and removes the entry on graceful exit.
 
 ---
 

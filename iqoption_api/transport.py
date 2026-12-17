@@ -8,8 +8,10 @@ credentials, no TLS handshake, no second session.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
+import socket
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -26,6 +28,7 @@ COMMAND_SOURCE = "IQ_COMMAND"
 ACK_SOURCE = "IQ_ACK"
 STATUS_SOURCE = "IQ_STATUS"
 SYSTEM_STATUS_SOURCE = "IQ_SYSTEM_STATUS"
+CONTROL_SOURCE = "IQ_CONTROL"
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8766
@@ -34,6 +37,32 @@ DEFAULT_PORT = 8766
 FRAME_MEMORY = 20_000
 
 POLL_SECONDS = 0.05
+
+
+def ensure_port_available(host: str, port: int) -> None:
+    """Raise ``PortInUse`` immediately if the local bridge port cannot bind."""
+    from .errors import PortInUse
+
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind((str(host), int(port)))
+    except OSError as exc:
+        in_use = getattr(exc, "errno", None) in {
+            errno.EADDRINUSE,
+            getattr(errno, "WSAEADDRINUSE", 10048),
+            getattr(errno, "WSAEACCES", 10013),
+        } or "address already in use" in str(exc).lower() or "only one usage" in str(exc).lower()
+        detail = (
+            "already in use by another runner or process"
+            if in_use
+            else "unavailable"
+        )
+        raise PortInUse(
+            f"bridge port {int(port)} on {host} is {detail} ({exc}). "
+            "Stop the existing runner or choose another account/port."
+        ) from exc
+    finally:
+        probe.close()
 
 
 def payload_dict(envelope: Mapping[str, Any]) -> Optional[dict[str, Any]]:
@@ -82,6 +111,8 @@ class ExtensionBridge:
     #: is also the tab that can quote and place an order for that asset.
     owner_of: dict = field(default_factory=dict, repr=False)
     _client_seq: int = 0
+    #: Latest control request from the extension (for example ``stop``).
+    control_requested: Optional[str] = None
 
     def __post_init__(self) -> None:
         if self.sink is not None and self.sink not in self.sinks:
@@ -96,6 +127,11 @@ class ExtensionBridge:
     def remove_sink(self, sink: Callable[[Mapping[str, Any]], None]) -> None:
         if sink in self.sinks:
             self.sinks.remove(sink)
+
+    def take_control(self) -> Optional[str]:
+        """Return and clear the latest extension control action."""
+        action, self.control_requested = self.control_requested, None
+        return action
 
     async def serve(self, *, stop: Optional[asyncio.Event] = None) -> None:
         async def handler(websocket: Any) -> None:
@@ -133,10 +169,17 @@ class ExtensionBridge:
             max_size=8 * 1024 * 1024,
         ):
             LOGGER.info("listening on ws://%s:%d", self.host, self.port)
-            if stop is None:
-                await asyncio.Future()
-            else:
-                await stop.wait()
+            try:
+                if stop is None:
+                    await asyncio.Future()
+                else:
+                    await stop.wait()
+            finally:
+                for websocket in list(self.clients):
+                    try:
+                        await websocket.close()
+                    except Exception:
+                        pass
 
     def _handle(self, raw: Any, *, client_id: Optional[int] = None) -> None:
         try:
@@ -170,6 +213,12 @@ class ExtensionBridge:
                     "visibility": str(envelope.get("visibility", "unknown")),
                     "received_at": time.time(),
                 }
+            return
+        if source == CONTROL_SOURCE:
+            action = str(envelope.get("action") or "").strip().lower()
+            if action:
+                self.control_requested = action
+                LOGGER.info("extension control request: %s", action)
             return
         if source != CAPTURE_SOURCE:
             return
