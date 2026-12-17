@@ -113,6 +113,27 @@ Filtering is additive: bars already stored are never removed.
 
 ---
 
+## Automated backfill through the daemon
+
+With the account's tabs open and streaming 5s bars, the daemon routes our own
+`get-candles` requests to the owning tab and pages backwards without scrolling:
+
+```powershell
+.\.venv\Scripts\python.exe -m tools history_data harvest tournament2 --symbol "US2000:N" --backfill --from 2026-12-09 --to 2026-12-17
+```
+
+`--symbol` selects the tab by `active_id` and names the stored asset. A daemon
+capture starts after the tabs loaded, so the one-time `underlying-list-changed`
+catalogue is usually absent; the explicit `--symbol` is resolved through the
+asset registry instead of writing under `asset_<active_id>`. If the chart tabs
+are not streaming right now, `--anchor-session <existing-session>` can seed the
+candle-id anchor from an earlier capture (for example a session recorded just
+before the tabs stopped) as long as the requested window ends below that anchor.
+A symbol-scoped harvest stores only the requested asset even if other frames
+appear in the same capture, and request ids are unique per process.
+
+---
+
 ## Limits
 
 - **Depth is whatever the platform serves.** The report shows the oldest bar reached; scroll further or switch timeframe for more.
@@ -130,4 +151,4 @@ Filtering is additive: bars already stored are never removed.
 
 ---
 
-*Last updated: 2026-12-13*
+*Last updated: 2026-12-17*

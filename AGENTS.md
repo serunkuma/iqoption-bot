@@ -530,6 +530,8 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 
 | 2026-12-17 | Extension v1.11: daemon-only heartbeat (`daemon_only: true` with `daemon_collection`) now keeps the popup Data collection card live while no runner is active; background stores daemon state separately from runner heartbeat; popup renders daemon collection/status independently (`runner idle, collection continues`), while runner card/offline state remains driven by runner heartbeats. JS syntax checked. | Owner noted collecting card disappeared/went empty when runner stopped even though daemon kept collecting; split daemon collection state from runner state. |
 
+| 2026-12-17 | `tools history_data harvest` backfill hardening: per-process request id ranges (concurrent harvests cannot collide), `--symbol` registry fallback naming when a daemon capture lacks its one-time catalogue frame, symbol-scoped writes when `--symbol` is given, and `--anchor-session` to seed `--backfill` from an earlier capture when tabs are not currently streaming. Collected 5s candles for the 10 non-OTC lanes into `data/history/assets/` (broker 5s retention now starts 2026-12-10 for the seven new lanes; existing US2000_N/XAUUSD_op/USOUSD_op history retains 2026-12-09). | Owner requested Dec 9–16 5s candles for the 10 non-OTC tabs for the next tuning round; fixed backfill naming and anchor gaps found during collection. |
+
 ### Known Limitations
 
 - History is **bars, not ticks**: no tick density, no real POC, no volume (`volume` is `0` on every frame).
@@ -744,6 +746,7 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 | 2026-12-17 | Martingale concurrency semantics: ladder anchor + fixed one-off concurrent/cautious trades, authoritative coordinator quote, max_concurrent_trades default 3, startup/graceful shutdown ladder reset for account and lane scopes, ladder audit journal, CLI/settings/tests updated. | Implementation agent |
 | 2026-12-17 | Extension v1.11: daemon-only status heartbeat + separate popup daemon collection state so Data collection stays visible with no runner active; daemon safe publish timeouts, background exception resilience, atomic JSON retry/cleanup. | Implementation agent |
 | 2026-12-17 | Extension v1.12: restored the original Data collection card renderer and fed it either live runner status or a live daemon-only snapshot when no runner is active; kept it updating every second from the daemon. Restored the Bridge port Apply button in detached dashboard mode via a higher-specificity CSS override. | Implementation agent |
+| 2026-12-17 | Backfill harvesting: `--symbol` uses the registry name when no catalogue frame was captured, per-process request ids avoid concurrent collision, symbol-scoped runs write only the requested asset, and `--anchor-session` seeds the backfill anchor from an earlier capture; tests/docs updated. Collected Dec 9–16 5s history for all 10 non-OTC lanes (broker retention starts Dec 10 for seven new lanes; Dec 9 retained for US2000_N, XAUUSD_op, USOUSD_op). | Implementation agent |
 
 ---
 

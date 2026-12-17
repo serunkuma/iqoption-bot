@@ -200,11 +200,13 @@ def latest_state(path: Path | str, symbol: str) -> Optional[dict]:
     return candidates[0][1]
 
 
-def response_summary(path: Path | str, request_id: int) -> Optional[dict]:
+def response_summary(
+    path: Path | str, request_id: int, *, tail_bytes: Optional[int] = None
+) -> Optional[dict]:
     """Describe the response to one of our own requests, if it arrived."""
 
     wanted = str(request_id)
-    for record in _read_records(path):
+    for record in _read_records(path, tail_bytes=tail_bytes):
         if record.get("kind") != "frame" or record.get("direction") != "in":
             continue
         data = _parse_frame(record)
@@ -254,19 +256,40 @@ class _Parsed:
     records: list[Mapping[str, Any]] = field(default_factory=list)
 
 
-def _read_records(path: Path) -> list[Mapping[str, Any]]:
+def _read_records(
+    path: Path, *, tail_bytes: Optional[int] = None
+) -> list[Mapping[str, Any]]:
     records: list[Mapping[str, Any]] = []
-    with Path(path).open("r", encoding="utf-8") as handle:
-        for line in handle:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(record, dict):
-                records.append(record)
+    if tail_bytes is not None:
+        try:
+            with Path(path).open("rb") as handle:
+                handle.seek(0, 2)
+                size = handle.tell()
+                start = max(0, size - int(tail_bytes))
+                handle.seek(start)
+                raw_data = handle.read()
+        except OSError:
+            return records
+        raw_lines = raw_data.splitlines()
+        if start > 0 and raw_lines:
+            # The first slice can be a partial line; the rest are complete.
+            raw_lines = raw_lines[1:]
+        lines: Iterable[str] = (
+            raw.decode("utf-8", errors="ignore") for raw in raw_lines
+        )
+    else:
+        with Path(path).open("r", encoding="utf-8") as handle:
+            lines = list(handle)
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(record, dict):
+            records.append(record)
     return records
 
 
@@ -452,6 +475,7 @@ def harvest_session(
     validate: bool = True,
     window: Optional[tuple[int, int]] = None,
     now: Optional[int] = None,
+    fallback_name: Optional[str] = None,
 ) -> HarvestReport:
     """Parse a capture, write candles, and derive ticks.
 
@@ -482,10 +506,47 @@ def harvest_session(
         return report
 
     name_by_id, registry_entries = resolve_names(parsed.records, symbol)
+    if fallback_name:
+        # A live daemon capture starts after the tabs loaded, so the page's
+        # one-time instrument catalogue is usually absent. Fall back to the
+        # generated asset registry for the requested symbol instead of writing
+        # history under an opaque ``asset_<active_id>`` folder.
+        try:
+            from engines.market.assets import (
+                AssetRegistry,
+                default_registry_path,
+            )
+
+            registry = AssetRegistry.load(
+                default_registry_path(Path(__file__).resolve().parents[2])
+            )
+        except Exception:
+            registry = None
+        if registry is not None:
+            for active_id, _size in parsed.candles:
+                if active_id in name_by_id:
+                    continue
+                entry = registry.get(active_id)
+                if entry is not None and names_match(entry.name, fallback_name):
+                    name_by_id[active_id] = entry.name
     report.registry_entries = registry_entries
+
+    keep_active_ids: Optional[set[str]] = None
+    if fallback_name:
+        keep_active_ids = {
+            active_id
+            for active_id, _size in parsed.candles
+            if name_by_id.get(active_id) is not None
+            and (
+                name_by_id[active_id] == fallback_name
+                or names_match(name_by_id[active_id], fallback_name)
+            )
+        }
 
     grouped: dict[tuple[str, int], list[Candle]] = {}
     for (active_id, size), candles in parsed.candles.items():
+        if keep_active_ids is not None and active_id not in keep_active_ids:
+            continue
         asset = name_by_id.get(active_id, f"asset_{active_id}")
         renamed = [
             Candle(

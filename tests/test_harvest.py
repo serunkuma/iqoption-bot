@@ -185,6 +185,19 @@ class HarvestTest(unittest.TestCase):
         report = harvest_session(self.frames, self.store, now=NOW)
         self.assertIn("asset_999", report.assets)
 
+    def test_registry_fallback_names_requested_symbol_without_catalogue(self) -> None:
+        self.write([request("1", 1473), response("1", [bar(BASE)])])
+        report = harvest_session(
+            self.frames,
+            self.store,
+            now=NOW,
+            symbol="US2000:N",
+            fallback_name="US2000:N",
+        )
+        self.assertIn("US2000:N", report.assets)
+        rows = read_candles(candles_path(self.store, "US2000:N", 5))
+        self.assertEqual(1, len(rows))
+
     def test_derived_ticks_are_written(self) -> None:
         self.write([request("1", 2148), response("1", [bar(BASE)])])
         harvest_session(self.frames, self.store, now=NOW)

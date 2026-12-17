@@ -166,6 +166,7 @@ Stop conditions, in order of what usually fires:
 | `--request-wait` | seconds to wait per response |
 | `--max-requests` | hard stop (default 200) |
 | `--pace-seconds` | pause between requests (default 0.5) |
+| `--anchor-session` | seed the paging anchor from an existing capture session (when the tabs are not streaming now) |
 
 The batch starts at `--request-count` and **doubles** each time the broker answers
 in full, up to `--max-count`. If it returns fewer than asked, the size stays put —
@@ -180,6 +181,14 @@ backfill : US2000:N 5s, paging below candle_id 17257263, batch 200
 
 It pages below the oldest candle id you already have, so re-running resumes
 instead of re-fetching.
+
+To backfill a named asset through the account's bridge daemon with the chart
+tabs already open, pass `--symbol` with the broker asset name (for example
+`US2000:N`); this routes the request to the owning tab and names the stored
+asset even when the capture has no catalogue frame. If the tabs are not
+streaming at the moment, `--anchor-session <capture-session>` seeds the candle-id
+anchor from an earlier capture so the target window below it can still be
+fetched. Request ids are per process now, so concurrent harvests do not collide.
 
 ### Capturing a trade (execution groundwork)
 

@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Iterable, Optional
@@ -46,6 +47,12 @@ LOGGER = logging.getLogger("iqoption_bot.history_data")
 
 STATUS_INTERVAL_SECONDS = 5.0
 ADVICE_AFTER_SECONDS = 15.0
+
+
+def _request_id_base() -> int:
+    """Per-process request id range so concurrent harvests cannot collide."""
+
+    return REQUEST_ID_BASE + (os.getpid() % 900) * 1000
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -141,6 +148,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="keep requesting older windows until the target or the start of history",
     )
     harvest.add_argument(
+        "--anchor-session",
+        default=None,
+        help="existing capture session whose live candle ids seed --backfill",
+    )
+    harvest.add_argument(
         "--max-requests",
         type=int,
         default=200,
@@ -220,7 +232,7 @@ async def _send_request(server: CaptureServer, symbol: str, count: int) -> Optio
         print(f"request  : no candles for {symbol!r} yet; nothing to page from")
         return None
 
-    request_id = REQUEST_ID_BASE + 1
+    request_id = _request_id_base() + 1
     to_id = int(state["oldest_id"]) - 1
     from_id = max(1, to_id - max(1, count) + 1)
     frame = build_candle_request(
@@ -409,7 +421,9 @@ async def _await_response(path: Path, request_id: int, timeout: float) -> Option
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while True:
-        summary = response_summary(path, request_id)
+        # Match only the tail of the live capture: the response we just asked
+        # for lands at the end of the file, and the stream grows quickly.
+        summary = response_summary(path, request_id, tail_bytes=2_000_000)
         if summary is not None:
             return summary
         if loop.time() >= deadline:
@@ -428,6 +442,7 @@ async def _backfill_loop(
     max_requests: int,
     pace: float,
     target_start: Optional[int],
+    anchor_path: Optional[Path] = None,
 ) -> dict:
     """Ask for older and older windows until the target or the start of history."""
 
@@ -435,19 +450,29 @@ async def _backfill_loop(
     loop = asyncio.get_running_loop()
 
     # Wait for page-load candles or a live chart frame so we know the id space.
-    deadline = loop.time() + max(30.0, wait * 3)
-    state = None
-    while loop.time() < deadline:
-        state = latest_state(server.writer.path, symbol)
-        if state is not None:
-            break
-        await asyncio.sleep(1.0)
+    # A caller can seed the anchor from an earlier capture when the chart tabs
+    # are not streaming right now (the target window may still be below it).
+    state = latest_state(anchor_path, symbol) if anchor_path is not None else None
+    if state is None:
+        deadline = loop.time() + max(30.0, wait * 3)
+        while loop.time() < deadline:
+            state = latest_state(server.writer.path, symbol)
+            if state is not None:
+                break
+            await asyncio.sleep(1.0)
 
     if state is None:
         result["stop"] = "no candles for this symbol yet"
         return result
 
-    stored = oldest_stored_id(root, state["asset"], state["size"])
+    waiter = getattr(server, "wait_ready", None)
+    if callable(waiter):
+        await waiter()
+    stored = (
+        None
+        if anchor_path is not None
+        else oldest_stored_id(root, state["asset"], state["size"])
+    )
     anchor = min(state["oldest_id"], stored) if stored is not None else state["oldest_id"]
     result["earliest"] = state["oldest_start"]
     batch = max(1, count)
@@ -458,8 +483,9 @@ async def _backfill_loop(
     )
 
     no_progress = 0
+    base_id = _request_id_base()
     for index in range(max(1, max_requests)):
-        request_id = REQUEST_ID_BASE + 1 + index
+        request_id = base_id + 1 + index
         to_id = anchor - 1
         from_id = max(1, to_id - batch + 1)
         if to_id < from_id:
@@ -562,6 +588,7 @@ async def _run_backfill(
     max_requests: int,
     pace: float,
     target_start: Optional[int],
+    anchor_path: Optional[Path] = None,
 ) -> dict:
     serve_task = asyncio.create_task(server.serve())
     try:
@@ -575,6 +602,7 @@ async def _run_backfill(
             max_requests=max_requests,
             pace=pace,
             target_start=target_start,
+            anchor_path=anchor_path,
         )
     finally:
         serve_task.cancel()
@@ -647,6 +675,7 @@ def _record_session(settings, args, symbol: str, window) -> Optional[Path]:
                     max_requests=args.max_requests,
                     pace=args.pace_seconds,
                     target_start=window[0] if window else None,
+                    anchor_path=getattr(args, "_anchor_path", None),
                 )
             )
         except KeyboardInterrupt:
@@ -753,6 +782,12 @@ def _harvest(args: argparse.Namespace) -> int:
             LOGGER.error("%s", exc)
             return 2
     else:
+        if getattr(args, "anchor_session", None):
+            try:
+                args._anchor_path = _resolve_session(settings, args.anchor_session)
+            except FileNotFoundError as exc:
+                LOGGER.error("%s", exc)
+                return 2
         path = _record_session(settings, args, symbol, window)
         if path is None:
             return 2
@@ -764,6 +799,7 @@ def _harvest(args: argparse.Namespace) -> int:
         derive=not args.no_derive,
         validate=not args.no_validate,
         window=window,
+        fallback_name=args.symbol,
     )
     for line in report.describe():
         print(line)

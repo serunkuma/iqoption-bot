@@ -45,11 +45,15 @@ class SynthProfile:
             if self.median_range > 0
             else 1.0
         )
-        volume_scale = (
-            max(volume, 0.0) / self.median_volume
-            if self.median_volume > 0
-            else 1.0
-        )
+        if self.median_volume > 0:
+            volume_scale = (
+                max(volume, 0.0) / self.median_volume
+            ) ** self.volume_exponent
+        else:
+            # The corpus has no volume at all (OTC broker history is zero
+            # everywhere); scale ticks by range only rather than collapsing
+            # every bar to the minimum count.
+            volume_scale = 1.0
         scale = (range_scale ** self.range_exponent) * (
             volume_scale ** self.volume_exponent
         )
@@ -115,7 +119,8 @@ def estimate_profile(
         else 5.0
     )
     median_range = _median([r for r in ranges if r > 0]) or 0.20
-    median_volume = _median([v for v in volumes if v > 0]) or 45.0
+    positive_volumes = [v for v in volumes if v > 0]
+    median_volume = _median(positive_volumes) if positive_volumes else 0.0
     return SynthProfile(
         tick_size=float(tick_size),
         base_ticks=base_ticks,

@@ -167,6 +167,11 @@ class DaemonCaptureServer:
     async def send_all(self, message: dict) -> int:
         return await self._client.send_all(message)
 
+    async def wait_ready(self, timeout: float = 15.0) -> None:
+        await __import__("asyncio").wait_for(
+            self._client._connected.wait(), timeout=float(timeout)
+        )
+
     async def serve(self) -> None:
         from dataclasses import replace
         from engines.runtime.daemon_service import ensure_daemon
