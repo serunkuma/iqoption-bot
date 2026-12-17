@@ -4,8 +4,11 @@ Status: Current
 
 > Repeatable process for building v5 packaged trained signal models from the
 > rebuilt feature layer, manual decision labels, and existing v4/path/context
-> evidence. This is the operating note for the next model-building run; v5
-> packages are not built yet.
+> evidence. V5 trained-mode wiring is implemented (artifact schema 8,
+> dataset schema 8, canonical v5 feature registry, two-model package,
+> schema-dispatched runtime, and model receipts); per-asset v5 packages are
+> not trained yet and the checked-in fixture package is synthetic non-evidence
+> wiring data only.
 
 ---
 
@@ -70,6 +73,28 @@ state below.
 - Decision journals live at `data/decisions/{source}/{run_id}/`; replay uses
   `data/decisions/replay/{run_id}/`. They contain the probability band,
   reason codes, profile/policy hashes, and 60s labels for learning-loop work.
+- **V5 trained mode is wired**:
+  - `engines/signal/event_driven/v5_features.py` is the canonical causal v5
+    feature registry (`v5.0.0`, 180 features in six blocks: candidate identity,
+    event/auction geometry, 5-tick path, context-card sections, 180s tick walk
+    + direction evidence, neutral structural playbook/scorecard features).
+  - `engines/signal/event_driven/v5_dataset.py` builds/validates dataset schema
+    8 (one row per candidate family) with forward 60s labels; CLI:
+    `tools signal dataset --engine event_driven --asset <asset> --feature-schema v5`.
+  - `engines/signal/event_driven/v5_training.py` trains schema 8 two-model
+    packages: directional logistic model plus an out-of-fold filter/critic
+    logistic model with calibration and threshold selection; metadata pins the
+    ordered feature subset, medians, artifacts, calibration, threshold,
+    provenance, and playbook hashes.
+  - `engines/signal/event_driven/v5_package.py` loads schema 8 packages;
+    runtime dispatch keeps `mode: trained` and leaves v4 schema 5/6/7 and
+    `mode: manual` unchanged.
+  - `model_receipt` is written to the candidate ledger, decision journal,
+    signal context, and paper/blitz trade `signal_context`.
+  - Wiring fixture packages/manifests live under `tests/fixtures/v5_fixture_*`
+    (synthetic non-evidence data only). The local untracked
+    `settings.test.json` has `trained_v5` and a `v5_fixture` demo account:
+    `runner.py check v5_fixture --test --lane-set trading3`;
 
 ### Commands available now
 
@@ -80,7 +105,11 @@ state below.
 .\.venv\Scripts\python.exe runner.py demo --signal-only
 .\.venv\Scripts\python.exe runner.py check tournament2
 .\.venv\Scripts\python.exe runner.py check live --test
+.\.venv\Scripts\python.exe runner.py check v5_fixture --test --lane-set trading3
 .\.venv\Scripts\python.exe runner.py replay demo --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\paper-replay
+.\.venv\Scripts\python.exe runner.py replay v5_fixture --test --lane US2000_N --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\v5-paper-replay
+.\.venv\Scripts\python.exe runner.py replay v5_fixture --test --lane US2000_N --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\v5-signal-replay --signal-only
+.\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset US2000_N --feature-schema v5
 .\.venv\Scripts\python.exe -m tools manual journal --run latest --format md
 .\.venv\Scripts\python.exe -m tools manual compare --run latest --model v4
 .\.venv\Scripts\python.exe -m tools manual backtest --run latest --asset US2000_N

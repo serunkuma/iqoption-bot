@@ -31,6 +31,8 @@ from engines.signal.event_driven.calibration import EventDrivenCalibration
 from engines.signal.event_driven.package_training import train_two_model_package
 from engines.signal.event_driven.reentry import CHAIN_NAMES
 from engines.signal.event_driven.replay import build_event_dataset
+from engines.signal.event_driven.v5_dataset import build_v5_dataset
+from engines.signal.event_driven.v5_training import train_v5_package
 from engines.signal.event_driven.trade_classification import (
     CANDIDATE_POLICIES,
     CANDIDATE_POLICY_EDGE_ROTATION,
@@ -459,10 +461,18 @@ def _build_event_dataset(args: argparse.Namespace, settings) -> int:
         min_tick = calibration.min_tick_size(asset)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
+    feature_schema = str(getattr(args, "feature_schema", "v4") or "v4")
+    lane_schedule = None
+    try:
+        lane_schedule = settings.lane(asset).asset.schedule
+    except Exception:
+        lane_schedule = None
     output = (
         Path(args.output)
         if args.output
-        else settings.storage.datasets_root / asset / "event.jsonl"
+        else settings.storage.datasets_root
+        / asset
+        / ("event_v5.jsonl" if feature_schema == "v5" else "event.jsonl")
     )
     ticks = list(args.ticks or [])
     if ticks:
@@ -477,6 +487,33 @@ def _build_event_dataset(args: argparse.Namespace, settings) -> int:
                         source = "synthetic_ticks"
         except OSError:
             pass
+        if feature_schema == "v5":
+            stats = build_v5_dataset(
+                asset=asset,
+                output_path=output,
+                pip_size=pip_size,
+                min_tick_size=min_tick,
+                tick_files=[Path(path) for path in ticks],
+                schedule=lane_schedule,
+                provenance_source=source,
+                provenance_extra={
+                    "files": [str(path) for path in ticks],
+                    "observation_grid": "tick",
+                },
+                max_tick_delay_seconds=(
+                    2.0 if args.max_tick_delay is None else args.max_tick_delay
+                ),
+                repo_root=settings.repo_root,
+            )
+            grid = "tick"
+            print(
+                f"dataset {output}\n"
+                f"asset={asset} grid={grid} schema=v5 points={stats.ticks_read} "
+                f"events={stats.events_found} candidates={stats.candidates_found} "
+                f"samples={stats.samples_written} "
+                f"missing_labels={stats.samples_without_labels}"
+            )
+            return 0
         stats = build_event_dataset(
             [Path(path) for path in ticks],
             output,
@@ -506,6 +543,37 @@ def _build_event_dataset(args: argparse.Namespace, settings) -> int:
         stream = close_ticks(candles, size=size)
         source_name = f"{paths[0].stem}" if len(paths) == 1 else f"bars-{size}s"
         grid = grid_name(size)
+        if feature_schema == "v5":
+            stats = build_v5_dataset(
+                asset=asset,
+                output_path=output,
+                pip_size=pip_size,
+                min_tick_size=min_tick,
+                tick_sources=[(source_name, stream)],
+                schedule=lane_schedule,
+                provenance_source="broker_5s" if size == 5 else f"broker_{size}s",
+                provenance_extra={
+                    "bar_size": size,
+                    "expansion": grid,
+                    "bar_files": [str(path) for path in paths],
+                    "bars": len(candles),
+                    "observation_grid": grid,
+                },
+                max_tick_delay_seconds=(
+                    size + 0.5
+                    if args.max_tick_delay is None
+                    else args.max_tick_delay
+                ),
+                repo_root=settings.repo_root,
+            )
+            print(
+                f"dataset {output}\n"
+                f"asset={asset} grid={grid} schema=v5 points={stats.ticks_read} "
+                f"events={stats.events_found} candidates={stats.candidates_found} "
+                f"samples={stats.samples_written} "
+                f"missing_labels={stats.samples_without_labels}"
+            )
+            return 0
         stats = build_event_dataset(
             output_path=output,
             asset=asset,
@@ -571,6 +639,19 @@ def _train(args: argparse.Namespace, settings) -> int:
     return 0
 
 
+def _is_v5_dataset(path: Path) -> bool:
+    try:
+        with Path(path).open("r", encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                return int(row.get("dataset_schema_version") or 0) == 8
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return False
+    return False
+
+
 def _train_event(args: argparse.Namespace, settings) -> int:
     dataset = Path(args.dataset)
     output_root = Path(args.output)
@@ -582,6 +663,30 @@ def _train_event(args: argparse.Namespace, settings) -> int:
                 f"refusing to overwrite {package_dir}; pass --force"
             )
         shutil.rmtree(package_dir)
+    if _is_v5_dataset(dataset):
+        result = train_v5_package(
+            [dataset],
+            output_root,
+            [asset],
+            args.version,
+            allow_small_dataset=args.allow_small,
+            payout_rate=float(args.payout),
+            repo_root=settings.repo_root,
+        )
+        manifest_path = _write_event_manifest(
+            settings,
+            args,
+            asset=asset,
+            package_dir=Path(result.artifact_path),
+        )
+        print(
+            f"package {result.artifact_path}\n"
+            f"asset={result.asset} version={result.version} schema=v5 "
+            f"directional={result.directional_samples} meta={result.meta_samples} "
+            f"filter_threshold={result.filter_threshold}\n"
+            f"manifest {manifest_path}"
+        )
+        return 0
     result = train_two_model_package(
         [dataset],
         output_root,
@@ -650,6 +755,10 @@ def _write_event_manifest(
         "version": args.version,
         "artifact_path": str(package_dir.resolve()),
         "promotion_scope": "paper",
+        "artifact_schema_version": metadata.get("artifact_schema_version"),
+        "model_generation": metadata.get("model_generation") or (
+            "v5" if metadata.get("artifact_schema_version") == 8 else "v4"
+        ),
         "feature_schema_version": metadata.get("feature_schema_version"),
         "candidate_policy": metadata.get("candidate_policy"),
         "payout_rate": float(args.payout),
@@ -689,6 +798,10 @@ def _promote(args: argparse.Namespace, settings) -> int:
         "version": args.version,
         "artifact_path": str(package_dir.resolve()),
         "promotion_scope": args.scope,
+        "artifact_schema_version": metadata.get("artifact_schema_version"),
+        "model_generation": metadata.get("model_generation") or (
+            "v5" if metadata.get("artifact_schema_version") == 8 else "v4"
+        ),
         "feature_schema_version": metadata.get("feature_schema_version"),
         "candidate_policy": metadata.get("candidate_policy"),
         "payout_rate": float(args.payout),
@@ -876,6 +989,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         type=int,
         default=5,
         help="event_driven: bar width in seconds when --bars is used",
+    )
+    dataset.add_argument(
+        "--feature-schema",
+        choices=("v4", "v5"),
+        default="v4",
+        help=(
+            "event_driven dataset feature schema: v4 (legacy event rows) or "
+            "v5 (canonical v5 candidate feature rows)"
+        ),
     )
     dataset.add_argument(
         "--max-tick-delay",

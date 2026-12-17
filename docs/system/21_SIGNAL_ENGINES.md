@@ -75,6 +75,9 @@ from trigger-time data:
   `midday`, `close`, `unknown`)
 - `model_opinion`: the manual weighted score/evidence or trained package
   probabilities, explicitly marked as input, not the decision
+- for v5 packages, `model_opinion.trained.model_receipt` holds the generic
+  receipt (`model_id`, `version`, `target`, `probability`, `rank_score`,
+  `feature_schema_version`, `calibration`, `threshold`, `attribution`)
 
 The card is persisted on every candidate row in the candidate ledger (schema
 v2, `context_card` field) and on the selected signal context. It is built for
@@ -262,9 +265,16 @@ bands, and condition policy. No manual profile is pinned in the committed
 `filters` and `directional` models remain path-feature contracts
 (`FILTER_FEATURE_SCHEMA_VERSION` / `PATH_MODEL_FEATURE_SCHEMA_VERSION`); event
 features may include optional hour-control terms without invalidating v4
-packages. v5 promotion should refine trained risk profiles from out-of-sample
-package decisions; current pinned risk profiles are discovery-derived v1
-profiles. Every candidate decision
+packages. v5 packages use artifact schema 8 and the canonical `v5.0.0` feature
+registry (`v5_features.py`, 180 causal features); runtime dispatches schema 8
+to `TrainedPackageEngineV5` while it keeps `mode: trained`. The v5 filter/critic
+model consumes out-of-fold directional probability/margin plus selected v5
+features. v5 serving writes `model_receipt` to candidate ledger, decision
+journal, signal context, and trade `signal_context`; fixture packages under
+`tests/fixtures/v5_fixture_*` are synthetic non-evidence wiring data only.
+v5 promotion should refine trained risk profiles from out-of-sample package
+decisions; current pinned risk profiles are discovery-derived v1 profiles.
+Every candidate decision
 is appended to the decision journal (`engines/storage/decisions.py`) with
 canonical reason codes, scores, `probability_band` (replacing the old 5-point
 bucket), playbook/model opinions, static profile/risk identity, candidate rank,

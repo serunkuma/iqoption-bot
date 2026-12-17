@@ -30,8 +30,32 @@ All live in `engines/` and are owned code. A change is a reviewed repository cha
 
 | Engine | Feature module | Schema |
 |---|---|---|
-| `event_driven` | `engines/signal/event_driven/feature_schema.py` | `6.0.0` |
+| `event_driven` | `engines/signal/event_driven/feature_schema.py` | `6.1.0` |
+| `event_driven` v5 package | `engines/signal/event_driven/v5_features.py` | `v5.0.0` (180-feature canonical registry) |
 | `cycle_driven` | `engines/signal/cycle_driven/features.py` | `2.0.0` |
+
+### V5 feature registry (`v5.0.0`)
+
+The v5 two-model package consumes one canonical causal feature mapping built by
+`build_v5_features` identically offline and live. The registry has six blocks:
+
+1. candidate identity (event one-hot, reading, side, trigger level);
+2. event/auction geometry (`EventFeatureBuilder` features + optional missing
+   indicators);
+3. pre-trigger 5-tick path features (shared with the context card path block,
+   not duplicated from the card's nested copy);
+4. context-card sections (location, auction state, structure, volatility,
+   session, with explicit unavailable/unclear categories);
+5. 180s tick walk plus direction-aware walk evidence;
+6. neutral structural playbook/scorecard features (matched family one-hots,
+   scorecard axis/total scores, veto count, decision one-hot) from the
+   hash-pinned v2 bundle and matcher policy.
+
+Manual/model opinions, manual profile probabilities/family offsets, labels, and
+future outcomes are excluded. Package metadata pins the ordered feature subset
+used, per-feature medians for missing values, and the feature schema version.
+Every value is quantized to 10 decimals so offline replay and live serving
+compare byte-for-byte.
 
 ---
 

@@ -100,6 +100,7 @@ def _environment(settings, asset_input: str) -> ResearchEnvironment:
         symbol_hint=symbol_hint,
         offset_minutes_hint=offset_hint,
         active_id_hint=active_id_hint,
+        decision_root=settings.storage.decision_root,
     )
 
 

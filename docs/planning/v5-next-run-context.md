@@ -76,6 +76,9 @@ Status: Planning
 | `manual_probability_bucket` (5-point) | `probability_band` (canonical v2 8-band vocabulary) |
 | Semi-auto approval queue / tournament mode | Signal-only execution + shared candidate competition/`signal_conflict` |
 
+`tests/fixtures/v5_fixture_*` holds synthetic non-evidence wiring fixtures for
+the v5 schema-8 path and must never be promoted.
+
 No `--settings` flag, no live confirmation flag, no `paper` subcommand.
 
 ---
@@ -111,6 +114,37 @@ Existing v4 trained packages are legacy for the next phase:
   `runner.py check demo/live/tournament2` OK, `tools playbook verify --version v2` OK.
 
 ---
+
+## V5 trained-mode wiring status (2026-12-17)
+
+V5 trained mode is wired end-to-end for a fixture package:
+
+- canonical causal feature registry `engines/signal/event_driven/v5_features.py`
+  (`v5.0.0`, 180 features across identity, event/auction, path, context card,
+  180s tick walk/evidence, and neutral playbook/scorecard structural blocks;
+  model/manual opinions excluded);
+- v5 dataset schema 8 (`v5_dataset.py`; one candidate row per family) and
+  `tools signal dataset --feature-schema v5`;
+- v5 two-model package schema 8 (`v5_training.py`, `v5_package.py`):
+  directional logistic model plus out-of-fold filter/critic logistic model,
+  calibration/threshold selection, paper-scope manifests;
+- runtime keeps `mode: trained` and dispatches schema 8 while v4 schema 5/6/7
+  and manual mode stay unchanged; v5 features are identical offline/live
+  (byte-identical canonical mapping), and `model_receipt` is written to
+  candidate ledger, decision journal, signal context, and trade context;
+- wiring fixtures live at `tests/fixtures/v5_fixture_*` (synthetic
+  non-evidence data); local untracked `settings.test.json` has `trained_v5`
+  and a `v5_fixture` account; verified commands:
+  - `runner.py check v5_fixture --test --lane-set trading3`
+  - `runner.py replay v5_fixture --test --lane US2000_N --input tests\fixtures\us2000_5s_ticks.jsonl --data-root .tmp\v5-paper-replay`
+  - same replay with `--signal-only` journals decisions without paper trades
+- `tests/test_v5_wiring.py` covers feature determinism/causality, dataset →
+  train → evaluate, offline/live feature parity, schema dispatch/fail-closed
+  scope, and signal-only/paper replay journaling.
+
+No real per-asset v5 package has been trained or promoted yet; the fixture
+model must never be promoted. Per-asset feature selection, training,
+out-of-sample validation, and paper/demo/live promotion remain the next phase.
 
 ## Next-run steps
 

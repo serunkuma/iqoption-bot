@@ -22,6 +22,8 @@ from .context_card import (
 from .contract import (
     EVENT_EXPIRY_SECONDS,
     SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS,
+    SUPPORTED_V4_PACKAGE_SCHEMA_VERSIONS,
+    TRAINED_PACKAGE_SCHEMA_VERSION_V5,
 )
 from .decision import (
     CandidateEvaluation,
@@ -33,6 +35,8 @@ from .feature_schema import EVENT_TYPES, READINGS_BY_EVENT
 from .path_features import path_context_from_source
 from .filter_features import FilterFeatureBuilder
 from .package_inference import TrainedPackageEngine
+from .v5_features import build_v5_features
+from .v5_package import TrainedPackageEngineV5
 from .manual_decision import cooldown_active, cooldown_key
 from .playbook_matcher import (
     PlaybookMatcher,
@@ -423,7 +427,13 @@ class TriggerEngine:
         metadata_path = package_dir / "metadata.json"
         with metadata_path.open("r", encoding="utf-8") as source:
             artifact_metadata = json.load(source)
-        if artifact_metadata.get("artifact_schema_version") in SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS:
+        schema = artifact_metadata.get("artifact_schema_version")
+        if schema == TRAINED_PACKAGE_SCHEMA_VERSION_V5:
+            self._package_engine = TrainedPackageEngineV5(package_dir, asset)
+            self._trained_engine = self._package_engine
+            self._trained_asset = asset
+            return self._package_engine
+        if schema in SUPPORTED_V4_PACKAGE_SCHEMA_VERSIONS:
             self._package_engine = TrainedPackageEngine(package_dir, asset)
             self._trained_engine = self._package_engine
             self._trained_asset = asset
@@ -457,7 +467,7 @@ class TriggerEngine:
                 curve=self.calibration.calibration,
                 expiry_seconds=self.calibration.expiry_seconds,
             )
-        if isinstance(engine, TrainedPackageEngine):
+        if isinstance(engine, (TrainedPackageEngine, TrainedPackageEngineV5)):
             return self._generate_package_signal(events, snapshot, state)
         if self._condition_controller.enabled:
             self.last_rejection = {
@@ -1140,6 +1150,7 @@ class TriggerEngine:
         self._bump(state, "selected")
         self.last_rejection = None
         details = {
+            "candidate_id": winner.get("candidate_id"),
             "score": decision.score,
             "min_score": self.decision_engine.settings.min_score_for(level),
             "martingale_level": level,
@@ -1327,6 +1338,14 @@ class TriggerEngine:
             if isinstance(pb, Mapping):
                 model_opinion["playbook_probability"] = pb.get("probability_estimate")
                 model_opinion["playbook_probability_source"] = pb.get("probability_source")
+            trained_opinion = model_opinion.get("trained")
+            model_receipt = (
+                trained_opinion.get("model_receipt")
+                if isinstance(trained_opinion, Mapping)
+                else None
+            )
+            if model_receipt is None and isinstance(item.get("item"), Mapping):
+                model_receipt = item["item"].get("model_receipt")
             process = {
                 "reason_code_valid": bool(primary),
                 "has_context_card": bool(card),
@@ -1398,6 +1417,7 @@ class TriggerEngine:
                         else None
                     ),
                     context_card=card or None,
+                    model_receipt=model_receipt,
                 )
             except Exception:
                 LOGGER.exception("Decision journal write failed; continuing")
@@ -1503,6 +1523,8 @@ class TriggerEngine:
                     filter_raw_score=evidence.get("filter_raw_score"),
                     filter_probability=evidence.get("filter_probability"),
                     model_features=evidence.get("model_features"),
+                    v5_features=evidence.get("v5_features"),
+                    model_receipt=evidence.get("model_receipt"),
                     path_ticks=evidence.get("path_ticks"),
                     path_context=evidence.get("path_context"),
                     context_card=getattr(evaluation, "context_card", None),
@@ -1568,6 +1590,7 @@ class TriggerEngine:
         candidate_policy = str(
             getattr(engine, "candidate_policy", CANDIDATE_POLICY_FULL)
         )
+        is_v5 = bool(getattr(engine, "is_v5", False))
         open_busy = bool(getattr(state, "active_trade", None))
         shadow_busy = self._shadow_position is not None
         contexts = self._event_contexts(snapshot, events)
@@ -1595,43 +1618,100 @@ class TriggerEngine:
                 )
                 if direction == 0:
                     continue
+                direction_label = "CALL" if direction > 0 else "PUT"
                 key = (int(event.event_id), str(event.trigger_level))
                 now = float(event.timestamp)
                 last = self._recent.get(key)
                 cooling = last is not None and (now - last) < cooldown
-                try:
-                    filter_result = self._filter_builder.build(
-                        snapshot,
-                        event.features,
-                        event_id=event.event_id,
-                        event_direction=event.event_direction,
-                        trigger_level=event.trigger_level,
-                        reading=reading,
-                        side=direction,
-                    )
-                    prediction = engine.predict_direction(
-                        filter_result.features,
-                        state.asset,
-                        event=event,
-                        reading=reading,
-                        side=direction,
-                    )
-                    raw_score = engine.predict_filter(
-                        filter_result.features,
-                        asset=state.asset,
-                        side=direction,
-                        up_score=prediction.up_score,
-                        margin=prediction.margin,
-                        readiness=filter_result.readiness,
-                    )
-                    probability = float(engine.calibrate_filter(raw_score))
-                except (ValueError, InsufficientFeatureData) as exc:
-                    self._bump(state, "abstain:features_unavailable")
-                    self.last_rejection = {
-                        "gate": "features_unavailable",
-                        "reason": str(exc),
-                    }
-                    continue
+                if is_v5:
+                    try:
+                        initial_card = self._safe_context_card(
+                            snapshot,
+                            event,
+                            context=contexts.get(id(event)),
+                            reading=reading,
+                            direction=direction_label,
+                            mode="trained",
+                            model_opinion=None,
+                        )
+                        if initial_card is None:
+                            raise ValueError("context card unavailable")
+                        v5_features = build_v5_features(
+                            event=event,
+                            reading=reading,
+                            direction=direction_label,
+                            card=initial_card,
+                            repo_root=getattr(self.settings, "repo_root", None),
+                        )
+                        prediction = engine.predict_direction(
+                            v5_features,
+                            state.asset,
+                            event=event,
+                            event_id=int(event.event_id),
+                            event_direction=int(event.event_direction),
+                            trigger_level=str(event.trigger_level),
+                            reading=reading,
+                            side=direction,
+                        )
+                        raw_score = engine.predict_filter(
+                            v5_features,
+                            asset=state.asset,
+                            side=direction,
+                            up_score=prediction.up_score,
+                            margin=prediction.margin,
+                            readiness="core",
+                        )
+                        probability = float(engine.calibrate_filter(raw_score))
+                        model_receipt = engine.model_receipt(
+                            probability=probability,
+                            directional_probability=prediction.up_score,
+                            filter_raw_score=raw_score,
+                            threshold=float(engine.filter_threshold),
+                        )
+                        filter_features = dict(v5_features)
+                    except (ValueError, InsufficientFeatureData) as exc:
+                        self._bump(state, "abstain:features_unavailable")
+                        self.last_rejection = {
+                            "gate": "features_unavailable",
+                            "reason": str(exc),
+                        }
+                        continue
+                else:
+                    try:
+                        filter_result = self._filter_builder.build(
+                            snapshot,
+                            event.features,
+                            event_id=event.event_id,
+                            event_direction=event.event_direction,
+                            trigger_level=event.trigger_level,
+                            reading=reading,
+                            side=direction,
+                        )
+                        prediction = engine.predict_direction(
+                            filter_result.features,
+                            state.asset,
+                            event=event,
+                            reading=reading,
+                            side=direction,
+                        )
+                        raw_score = engine.predict_filter(
+                            filter_result.features,
+                            asset=state.asset,
+                            side=direction,
+                            up_score=prediction.up_score,
+                            margin=prediction.margin,
+                            readiness=filter_result.readiness,
+                        )
+                        probability = float(engine.calibrate_filter(raw_score))
+                        filter_features = dict(filter_result.features)
+                        model_receipt = None
+                    except (ValueError, InsufficientFeatureData) as exc:
+                        self._bump(state, "abstain:features_unavailable")
+                        self.last_rejection = {
+                            "gate": "features_unavailable",
+                            "reason": str(exc),
+                        }
+                        continue
                 expected_value = probability * (1.0 + payout) - 1.0
                 threshold = float(engine.filter_threshold)
                 passed = (not cooling) and probability >= threshold
@@ -1641,7 +1721,11 @@ class TriggerEngine:
                         "direction": direction,
                         "reading": reading,
                         "prediction": prediction,
-                        "filter_result": filter_result,
+                        "filter_result": (
+                            None if is_v5 else filter_result
+                        ),
+                        "v5_features": v5_features if is_v5 else None,
+                        "model_receipt": model_receipt if is_v5 else None,
                         "raw_score": float(raw_score),
                         "probability": probability,
                         "expected_value": float(expected_value),
@@ -1730,6 +1814,33 @@ class TriggerEngine:
                 )
             path_info = item.get("path_info") or {}
             direction_label = "CALL" if int(item["direction"]) > 0 else "PUT"
+            trained_opinion = {
+                "mode": "trained",
+                "directional_probability": float(
+                    item["prediction"].up_score
+                ),
+                "filter_raw_score": float(item["raw_score"]),
+                "filter_probability": float(item["probability"]),
+                "filter_threshold": float(item["threshold"]),
+                "expected_value": float(item["expected_value"]),
+                "payout_rate": float(payout),
+                "admitted": item["action"] == "place",
+                "reason": reason,
+                "cooling": bool(item["cooling"]),
+                "chain_failure": item.get("chain_failure"),
+                "package_version": engine.version,
+                "candidate_policy": candidate_policy,
+            }
+            if is_v5:
+                trained_opinion.update(
+                    {
+                        "model_generation": "v5",
+                        "feature_schema_version": str(
+                            getattr(engine, "feature_schema_version", "")
+                        ),
+                        "model_receipt": item.get("model_receipt"),
+                    }
+                )
             card = self._safe_context_card(
                 snapshot,
                 item["event"],
@@ -1738,23 +1849,7 @@ class TriggerEngine:
                 direction=direction_label,
                 mode="trained",
                 model_opinion={
-                    "trained": {
-                        "mode": "trained",
-                        "directional_probability": float(
-                            item["prediction"].up_score
-                        ),
-                        "filter_raw_score": float(item["raw_score"]),
-                        "filter_probability": float(item["probability"]),
-                        "filter_threshold": float(item["threshold"]),
-                        "expected_value": float(item["expected_value"]),
-                        "payout_rate": float(payout),
-                        "admitted": item["action"] == "place",
-                        "reason": reason,
-                        "cooling": bool(item["cooling"]),
-                        "chain_failure": item.get("chain_failure"),
-                        "package_version": engine.version,
-                        "candidate_policy": candidate_policy,
-                    }
+                    "trained": trained_opinion
                 },
             )
             card_by_item[id(item)] = card
@@ -1892,7 +1987,15 @@ class TriggerEngine:
                         ),
                         "filter_raw_score": float(item["raw_score"]),
                         "filter_probability": float(item["probability"]),
-                        "model_features": dict(item["filter_result"].features),
+                        "model_features": (
+                            dict(item["v5_features"])
+                            if is_v5
+                            else dict(item["filter_result"].features)
+                        ),
+                        "v5_features": (
+                            dict(item["v5_features"]) if is_v5 else None
+                        ),
+                        "model_receipt": item.get("model_receipt"),
                         "path_ticks": list(path_info.get("path_ticks") or []),
                         "path_context": dict(path_info.get("path_context") or {}),
                     },
@@ -2148,7 +2251,20 @@ class TriggerEngine:
                 "expected_value": best["expected_value"],
                 "payout_rate": payout,
                 "package_version": engine.version,
+                "candidate_id": best.get("candidate_id"),
                 "candidate_policy": candidate_policy,
+                **(
+                    {
+                        "model_generation": "v5",
+                        "feature_schema_version": str(
+                            getattr(engine, "feature_schema_version", "")
+                        ),
+                        "model_receipt": best.get("model_receipt"),
+                        "v5_features": best.get("v5_features"),
+                    }
+                    if is_v5
+                    else {}
+                ),
                 "reentry_chain": policy.chain,
                 "reentry_sequence_before": policy.snapshot(),
                 "trained_package": True,

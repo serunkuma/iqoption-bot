@@ -4,6 +4,26 @@ Status: Current
 
 > IQ trains its own models on its own tick data. The capture, dataset, training, and evaluation commands exist and are runnable end to end; no artifact has yet cleared the [validation gate](09_MODEL_VALIDATION.md) on held-out live ticks.
 
+### V5 trained-mode wiring (2026-12-17)
+
+The v5 trained path is wired with a fixture package; v4 remains supported as
+legacy and manual mode is unchanged:
+
+- `tools signal dataset --engine event_driven --asset <asset> --feature-schema v5`
+  writes v5 dataset schema 8 rows (one per candidate family) carrying the
+  canonical `v5.0.0` 180-feature causal mapping and forward 60s labels.
+- `tools signal train --engine event_driven --asset <asset> --dataset <v5.jsonl> --output data\models\event_v5 --version v5`
+  detects schema 8 and trains the two-model schema 8 package (directional
+  logistic + out-of-fold filter/critic logistic with calibration/threshold).
+- `tools signal evaluate` supports schema 8 packages and `tools signal inspect`
+  prints their metadata; manifests remain `promotion_scope: paper` by default.
+- Runtime keeps `mode: trained` and dispatches artifact schema 8 to
+  `TrainedPackageEngineV5`; v4 schema 5/6/7 still load through the v4 engine.
+- `tests/fixtures/v5_fixture_*` contains synthetic non-evidence wiring fixtures;
+  never promote the fixture model. Local sandbox verification uses
+  `runner.py check v5_fixture --test --lane-set trading3` and replay with
+  `--signal-only`/paper.
+
 ---
 
 ## Commands

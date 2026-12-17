@@ -65,6 +65,7 @@ class ResearchEnvironment:
     symbol_hint: Optional[str] = None
     offset_minutes_hint: Optional[int] = None
     active_id_hint: Optional[Any] = None
+    decision_root: Optional[Path] = None
 
 
 def canonical_asset(value: Any) -> str:
@@ -396,6 +397,160 @@ def _load_ledger(
         if candidate_id and expiry is not None:
             labels.setdefault(candidate_id, {})[int(expiry)] = row
     return candidates, labels
+
+
+def _decision_directory(env: ResearchEnvironment, run: Mapping[str, Any]) -> Path:
+    base = Path(env.decision_root) if env.decision_root else Path(env.data_root) / "decisions"
+    return base / str(run.get("mode") or "") / str(run.get("run_id") or "")
+
+
+def _load_decision_journal(
+    env: ResearchEnvironment,
+    run: Mapping[str, Any],
+) -> Tuple[List[dict[str, Any]], Dict[str, dict[str, Any]], Path]:
+    """Load the run's decision journal and optional forward labels."""
+    candidates = [
+        _decision_directory(env, run),
+    ]
+    default_dir = Path(env.data_root) / "decisions" / str(run.get("mode") or "") / str(run.get("run_id") or "")
+    if default_dir not in candidates:
+        candidates.append(default_dir)
+    for directory in candidates:
+        decisions_path = directory / "decisions.jsonl"
+        if decisions_path.is_file():
+            rows = _read_jsonl(decisions_path)
+            labels: Dict[str, dict[str, Any]] = {}
+            for row in _read_jsonl(directory / "labels.jsonl"):
+                decision_id = str(row.get("decision_id") or "")
+                if decision_id:
+                    labels[decision_id] = row
+            return rows, labels, decisions_path
+    return [], {}, candidates[0] / "decisions.jsonl"
+
+
+def _decision_matches(
+    row: Mapping[str, Any],
+    *,
+    candidate: Optional[Mapping[str, Any]],
+    trade: Optional[Mapping[str, Any]],
+    trigger_time: Optional[float],
+) -> bool:
+    if candidate is not None and candidate.get("candidate_id"):
+        if str(row.get("candidate_id") or "") == str(candidate.get("candidate_id")):
+            return True
+        if not row.get("candidate_id"):
+            pass
+        else:
+            return False
+    timestamp = _finite(row.get("timestamp"))
+    if timestamp is not None and trigger_time is not None:
+        if abs(timestamp - float(trigger_time)) > 2.0:
+            return False
+    elif trigger_time is not None:
+        return False
+    context = trade.get("signal_context") if isinstance(trade, Mapping) else None
+    context = context if isinstance(context, Mapping) else {}
+    expected_direction = (
+        context.get("direction")
+        or (candidate or {}).get("direction")
+        or (trade or {}).get("direction")
+    )
+    if expected_direction and row.get("direction"):
+        if str(row.get("direction")).upper() != str(expected_direction).upper():
+            return False
+    expected_event = context.get("event_id") or (candidate or {}).get("event_id")
+    if expected_event is not None and row.get("event_id") is not None:
+        try:
+            if int(row["event_id"]) != int(expected_event):
+                return False
+        except (TypeError, ValueError):
+            return False
+    expected_reading = (candidate or {}).get("reading")
+    if expected_reading and row.get("reading"):
+        if str(row.get("reading")) != str(expected_reading):
+            return False
+    return True
+
+
+def _pick_decision(
+    rows: Sequence[Mapping[str, Any]],
+    labels: Mapping[str, Mapping[str, Any]],
+    *,
+    candidate: Optional[Mapping[str, Any]],
+    trade: Optional[Mapping[str, Any]],
+    trigger_time: Optional[float],
+) -> Optional[dict[str, Any]]:
+    if not rows:
+        return None
+    matches = [
+        row
+        for row in rows
+        if _decision_matches(
+            row, candidate=candidate, trade=trade, trigger_time=trigger_time
+        )
+    ]
+    if not matches and candidate is not None and candidate.get("candidate_id"):
+        # A journal may exist without candidate linkage; fall back to time/identity.
+        matches = [
+            row
+            for row in rows
+            if abs((_finite(row.get("timestamp")) or -1e18) - float(trigger_time or 0.0)) <= 2.0
+            and str(row.get("direction") or "").upper()
+            == str(candidate.get("direction") or "").upper()
+        ]
+    if not matches:
+        return None
+    matches.sort(
+        key=lambda row: (
+            0 if str(row.get("action") or "") == "take" else 1,
+            0
+            if candidate is not None
+            and candidate.get("candidate_id")
+            and str(row.get("candidate_id") or "") == str(candidate.get("candidate_id"))
+            else 1,
+            abs((_finite(row.get("timestamp")) or 0.0) - float(trigger_time or 0.0)),
+            str(row.get("decision_id") or ""),
+        )
+    )
+    chosen = dict(matches[0])
+    label = labels.get(str(chosen.get("decision_id") or ""))
+    if label:
+        chosen["_label"] = dict(label)
+    return chosen
+
+
+def _decision_summary(row: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """Normalize a decision-journal row for cards and operators."""
+    if not isinstance(row, Mapping) or not row:
+        return {}
+    summary = dict(row)
+    scores = summary.get("scores") if isinstance(summary.get("scores"), Mapping) else {}
+    manual_score = summary.get("manual_score")
+    if manual_score is None:
+        manual_score = scores.get("manual_score")
+    if manual_score is None and scores.get("total") is not None:
+        manual_score = scores.get("total")
+    summary["manual_score"] = _finite(manual_score)
+    profile = summary.get("profile") if isinstance(summary.get("profile"), Mapping) else {}
+    summary["profile_id"] = summary.get("profile_id") or profile.get("profile_id")
+    condition = summary.get("condition") if isinstance(summary.get("condition"), Mapping) else {}
+    summary["condition_key"] = summary.get("condition_key") or condition.get("key")
+    summary["condition_action"] = summary.get("condition_action") or condition.get("action")
+    summary["condition_policy"] = summary.get("condition_policy") or condition.get("policy")
+    playbook = summary.get("playbook") if isinstance(summary.get("playbook"), Mapping) else {}
+    summary["playbook_id"] = summary.get("playbook_id") or playbook.get("id")
+    summary["playbook_status"] = summary.get("playbook_status") or playbook.get("status")
+    summary["playbook_decision"] = summary.get("playbook_decision") or playbook.get("decision")
+    summary["playbook_probability"] = summary.get("playbook_probability") or playbook.get(
+        "probability_estimate"
+    )
+    summary["probability_band"] = summary.get("probability_band") or playbook.get("band")
+    label = summary.get("_label") if isinstance(summary.get("_label"), Mapping) else {}
+    if label:
+        summary["outcome"] = label.get("outcome", label.get("win"))
+        summary["label_missing"] = label.get("missing")
+        summary["label_price"] = label.get("price")
+    return summary
 
 
 def _candidate_asset_matches(candidate: Mapping[str, Any], asset_input: str, symbol: Optional[str]) -> bool:
@@ -787,7 +942,19 @@ def _model_attribution(
         return {"available": False, "reason": "no candidate ledger row for this trigger"}
     model_features = candidate.get("model_features")
     if not isinstance(model_features, Mapping) or not model_features:
-        return {"available": False, "reason": "candidate has no model_features"}
+        model_features = candidate.get("v5_features")
+    if not isinstance(model_features, Mapping) or not model_features:
+        card = candidate.get("context_card") if isinstance(candidate.get("context_card"), Mapping) else {}
+        candidate_meta = card.get("candidate") if isinstance(card.get("candidate"), Mapping) else {}
+        if str(candidate_meta.get("mode") or "").lower() == "manual":
+            return {
+                "available": False,
+                "reason": (
+                    "manual mode uses the context card, pinned profile calibration, "
+                    "playbook scorecard, and condition-risk envelope; no trained package attribution"
+                ),
+            }
+        return {"available": False, "reason": "candidate has no model_features or v5_features"}
     meta = run.get("meta") if isinstance(run.get("meta"), Mapping) else {}
     package = meta.get("package") if isinstance(meta.get("package"), Mapping) else {}
     if not package.get("artifact_path"):
@@ -815,6 +982,8 @@ def _model_attribution(
     result["package"].update(
         {
             "artifact_schema_version": metadata.get("artifact_schema_version"),
+            "model_generation": metadata.get("model_generation")
+            or ("v5" if metadata.get("artifact_schema_version") == 8 else "v4"),
             "candidate_policy": metadata.get("candidate_policy"),
             "feature_schema_version": metadata.get("feature_schema_version"),
             "directional_feature_schema_version": metadata.get("directional_feature_schema_version"),
@@ -838,7 +1007,7 @@ def _model_attribution(
     for column in directional_columns:
         if column.startswith("asset::"):
             values[column] = 1.0 if column == f"asset::{symbol}" else 0.0
-        elif column in model_features:
+        elif column in model_features and model_features[column] is not None:
             values[column] = float(model_features[column])
         else:
             values[column] = float(directional_medians.get(column, 0.0))
@@ -858,7 +1027,7 @@ def _model_attribution(
             filter_values[column] = prob
         elif column == "m1_margin":
             filter_values[column] = abs(prob - 0.5)
-        elif column in model_features:
+        elif column in model_features and model_features[column] is not None:
             filter_values[column] = float(model_features[column])
         else:
             filter_values[column] = float(filter_medians.get(column, 0.0))
@@ -1631,6 +1800,60 @@ def _build_result(
     for key, value in trade_context.items():
         signal_ctx.setdefault(key, value)
 
+    context_card_raw = (
+        (candidate or {}).get("context_card")
+        or signal_ctx.get("context_card")
+        or ((trade or {}).get("signal_context") or {}).get("context_card")
+    )
+    card_candidate = (
+        context_card_raw.get("candidate")
+        if isinstance(context_card_raw, Mapping)
+        and isinstance(context_card_raw.get("candidate"), Mapping)
+        else {}
+    )
+    card_opinion = (
+        context_card_raw.get("model_opinion")
+        if isinstance(context_card_raw, Mapping)
+        and isinstance(context_card_raw.get("model_opinion"), Mapping)
+        else {}
+    )
+    decision_rows, decision_labels, decision_path = _load_decision_journal(env, run)
+    selected_decision = _pick_decision(
+        decision_rows,
+        decision_labels,
+        candidate=candidate,
+        trade=trade,
+        trigger_time=trigger_time,
+    )
+    decision_summary = _decision_summary(selected_decision)
+    engine_mode = str(
+        decision_summary.get("engine_mode")
+        or card_candidate.get("mode")
+        or (
+            "manual"
+            if isinstance(card_opinion.get("manual"), Mapping) and card_opinion.get("manual")
+            else "trained"
+            if isinstance(card_opinion.get("trained"), Mapping) and card_opinion.get("trained")
+            else signal_ctx.get("mode")
+            or ""
+        )
+    ).lower()
+    decision_source = str(
+        decision_summary.get("decision_source")
+        or (
+            "manual_rubric"
+            if engine_mode == "manual"
+            else "trained_model"
+            if engine_mode == "trained"
+            else ""
+        )
+    )
+    manual_opinion = (
+        card_opinion.get("manual")
+        if isinstance(card_opinion.get("manual"), Mapping)
+        else {}
+    )
+
     event_id = (candidate or {}).get("event_id") or signal_ctx.get("event_id")
     reading = (candidate or {}).get("reading") or signal_ctx.get("reading")
     trigger_level = (candidate or {}).get("trigger_level") or signal_ctx.get("trigger_level")
@@ -1651,24 +1874,44 @@ def _build_result(
         if (candidate or {}).get("filter_probability") is not None
         else signal_ctx.get("filter_calibrated_probability", signal_ctx.get("filter_probability"))
     )
-    if filter_probability is None:
+    if filter_probability is None and engine_mode != "manual":
         filter_probability = _finite(trade_context.get("confidence"))
     filter_raw = _finite(
         (candidate or {}).get("filter_raw_score")
         if (candidate or {}).get("filter_raw_score") is not None
         else signal_ctx.get("filter_raw_score")
     )
+    if engine_mode == "manual":
+        filter_probability = None
+        filter_raw = None
+    decision_probability = _finite(decision_summary.get("manual_probability"))
+    manual_probability = (
+        decision_probability if engine_mode == "manual" else None
+    )
+    if manual_probability is None and engine_mode == "manual":
+        manual_probability = _finite((candidate or {}).get("probability"))
+    if manual_probability is None and engine_mode == "manual":
+        manual_probability = _finite(manual_opinion.get("probability"))
+    if manual_probability is None and engine_mode == "manual":
+        manual_probability = _finite(trade_context.get("confidence"))
+    manual_score = _finite(decision_summary.get("manual_score"))
+    if manual_score is None and isinstance(manual_opinion, Mapping):
+        manual_score = _finite(manual_opinion.get("score"))
     threshold = _finite(
         (candidate or {}).get("min_score")
-        if (candidate or {}).get("min_score") is not None
+        if engine_mode != "manual" and (candidate or {}).get("min_score") is not None
         else signal_ctx.get("filter_threshold")
     )
+    if engine_mode == "manual":
+        threshold = None
     payout_rate = _finite(signal_ctx.get("payout_rate"))
     if payout_rate is None and trade is not None:
         payout_rate = _finite(trade.get("payout"))
     if payout_rate is None:
         payout_rate = 0.86
     expected_value = _finite(signal_ctx.get("expected_value"))
+    if expected_value is None and engine_mode == "manual" and manual_probability is not None:
+        expected_value = manual_probability * (1.0 + payout_rate) - 1.0
     if expected_value is None and filter_probability is not None:
         expected_value = filter_probability * payout_rate - (1.0 - filter_probability)
     sequence = (candidate or {}).get("sequence") or signal_ctx.get("reentry_sequence_before")
@@ -1970,6 +2213,22 @@ def _build_result(
             "same_trigger_candidates": same_trigger,
         }
 
+    model_receipt = (
+        (candidate or {}).get("model_receipt")
+        or signal_ctx.get("model_receipt")
+        or ((trade or {}).get("signal_context") or {}).get("model_receipt")
+        or (
+            ((context_card_raw or {}).get("model_opinion") or {})
+            .get("trained", {})
+            .get("model_receipt")
+            if isinstance((context_card_raw or {}).get("model_opinion"), Mapping)
+            and isinstance(
+                ((context_card_raw or {}).get("model_opinion") or {}).get("trained"),
+                Mapping,
+            )
+            else None
+        )
+    )
     package_info = model_attr.get("package") if model_attr.get("package") else {}
     if not package_info:
         run_meta = run.get("meta") or {}
@@ -1982,6 +2241,15 @@ def _build_result(
         }
     package_info["candidate_policy"] = package_info.get("candidate_policy") or signal_ctx.get("candidate_policy")
     package_info["feature_schema_version"] = package_info.get("feature_schema_version") or signal_ctx.get("feature_schema_version")
+    package_info["model_generation"] = (
+        package_info.get("model_generation")
+        or signal_ctx.get("model_generation")
+        or (model_receipt.get("model_generation") if isinstance(model_receipt, Mapping) else None)
+    )
+    package_info["artifact_schema_version"] = (
+        package_info.get("artifact_schema_version")
+        or (model_receipt.get("artifact_schema_version") if isinstance(model_receipt, Mapping) else None)
+    )
 
     signal_payload = {
         "event_id": event_id,
@@ -1996,10 +2264,15 @@ def _build_result(
         "signal_time_utc": format_utc(trigger_time),
         "signal_price": _round(signal_entry_price, 4),
         "levels": {key: _round(value, 6) for key, value in sorted(levels.items())},
+        "engine_mode": engine_mode or None,
+        "decision_source": decision_source or None,
         "directional_probability": _round(directional_probability),
         "filter_probability": _round(filter_probability),
         "filter_raw_score": _round(filter_raw),
         "filter_threshold": _round(threshold),
+        "manual_probability": _round(manual_probability),
+        "manual_score": _round(manual_score),
+        "probability_band": decision_summary.get("probability_band"),
         "expected_value": _round(expected_value),
         "payout_rate": _round(payout_rate),
         "admitted": bool(candidate.get("admitted")) if candidate is not None else None,
@@ -2009,6 +2282,7 @@ def _build_result(
         "features": legacy_features,
         "snapshot_readiness": signal_ctx.get("snapshot_readiness"),
         "model_features": (candidate or {}).get("model_features") if candidate else None,
+        "v5_features": (candidate or {}).get("v5_features") if candidate else None,
         "candidate_id": (candidate or {}).get("candidate_id"),
         "candidate_local": format_local(_finite((candidate or {}).get("timestamp")), offset_minutes) if candidate else None,
         "candidate_utc": format_utc(_finite((candidate or {}).get("timestamp"))) if candidate else None,
@@ -2055,6 +2329,12 @@ def _build_result(
         "ticks_source": tick_source,
         "candidate_ledger": str(_ledger_path(env, run) / "candidates.jsonl"),
         "labels": str(_ledger_path(env, run) / "labels.jsonl"),
+        "decision_journal": str(decision_path) if decision_path.is_file() else None,
+        "decision_labels": (
+            str(decision_path.parent / "labels.jsonl")
+            if (decision_path.parent / "labels.jsonl").is_file()
+            else None
+        ),
         "package_metadata": (
             str(Path(str(package_info.get("artifact_path"))) / "metadata.json")
             if package_info.get("artifact_path")
@@ -2063,19 +2343,46 @@ def _build_result(
     }
 
     explanation = []
-    if directional_probability is not None:
+    if engine_mode == "manual":
+        action_text = decision_summary.get("action") or "skip"
         explanation.append(
-            f"The model scored this as a {directional_probability * 100:.1f}% {side} "
-            f"{reading or ''} setup at event {event_id}"
-            + (f" ({event_name})" if event_name else "")
-            + (f", trigger {trigger_level}" if trigger_level else "")
-            + "."
+            f"Manual engine decision: action={action_text}, "
+            f"primary reason={decision_summary.get('primary_reason') or 'n/a'}, "
+            f"score={decision_summary.get('manual_score')}, "
+            f"profile={decision_summary.get('profile_id') or 'n/a'}, "
+            f"probability band={decision_summary.get('probability_band') or 'unknown'}."
         )
-    if filter_probability is not None:
-        threshold_text = f" against a {threshold:.2f} threshold" if threshold is not None else ""
-        explanation.append(
-            f"The filter probability was {filter_probability * 100:.2f}%{threshold_text}."
-        )
+        if decision_summary.get("playbook_id"):
+            explanation.append(
+                f"Playbook family {decision_summary.get('playbook_id')} "
+                f"({decision_summary.get('playbook_status')}) returned "
+                f"{decision_summary.get('playbook_decision')}."
+            )
+        if decision_summary.get("condition_key"):
+            explanation.append(
+                f"Condition risk key {decision_summary.get('condition_key')} "
+                f"action={decision_summary.get('condition_action')}."
+            )
+    else:
+        if directional_probability is not None:
+            explanation.append(
+                f"The model scored this as a {directional_probability * 100:.1f}% {side} "
+                f"{reading or ''} setup at event {event_id}"
+                + (f" ({event_name})" if event_name else "")
+                + (f", trigger {trigger_level}" if trigger_level else "")
+                + "."
+            )
+        if filter_probability is not None:
+            threshold_text = f" against a {threshold:.2f} threshold" if threshold is not None else ""
+            explanation.append(
+                f"The filter probability was {filter_probability * 100:.2f}%{threshold_text}."
+            )
+        if isinstance(model_receipt, Mapping) and model_receipt:
+            explanation.append(
+                f"Model receipt: {model_receipt.get('model_id') or model_receipt.get('version')} "
+                f"(schema {model_receipt.get('feature_schema_version')}, "
+                f"threshold {model_receipt.get('threshold')})."
+            )
     trend_5m = trend_changes.get("5m") or {}
     if trend_5m.get("available"):
         explanation.append(
@@ -2153,26 +2460,34 @@ def _build_result(
             ],
         },
         "verdict": verdict,
+        "engine": {
+            "mode": engine_mode or None,
+            "decision_source": decision_source or None,
+            "signal_set": (
+                ((run.get("meta") or {}).get("settings") or {}).get("signal_set_name")
+                if isinstance((run.get("meta") or {}).get("settings"), Mapping)
+                else None
+            ),
+        },
         "tick_walk": tick_walk,
-        "context_card": (candidate or {}).get("context_card"),
+        "context_card": context_card_raw,
         "playbook_decision": (
             (candidate or {}).get("playbook_decision")
             or ((candidate or {}).get("context_card") or {}).get("playbook_decision")
             or ((trade or {}).get("signal_context") or {}).get("playbook_decision")
+            or (decision_summary.get("playbook") if isinstance(decision_summary.get("playbook"), Mapping) else None)
         ),
-        "risk_decision": ((trade or {}).get("signal_context") or {}).get(
-            "risk_decision"
+        "risk_decision": (
+            ((trade or {}).get("signal_context") or {}).get("risk_decision")
+            or signal_ctx.get("risk_decision")
         ),
-        "manual_decision": (
+        "manual_decision": decision_summary or (
             (candidate or {}).get("manual_decision")
             or ((trade or {}).get("signal_context") or {}).get("manual_decision")
             or signal_ctx.get("manual_decision")
         ),
-        "model_receipt": (
-            (candidate or {}).get("model_receipt")
-            or signal_ctx.get("model_receipt")
-            or ((trade or {}).get("signal_context") or {}).get("model_receipt")
-        ),
+        "decision_journal": decision_summary or None,
+        "model_receipt": model_receipt,
         "signal": signal_payload,
         "model": {
             "package": package_info,
@@ -2457,6 +2772,7 @@ def render_text(result: Mapping[str, Any]) -> str:
     resolution = result.get("resolution") or {}
     verdict = result.get("verdict") or {}
     signal = result.get("signal") or {}
+    engine = result.get("engine") or {}
     model = result.get("model") or {}
     attribution = model.get("attribution") or {}
     chain = result.get("chain") or {}
@@ -2466,11 +2782,20 @@ def render_text(result: Mapping[str, Any]) -> str:
     context = result.get("context") or {}
     candidates = result.get("candidates") or {}
     analogs = result.get("analogs") or {}
+    risk_decision = result.get("risk_decision") or {}
+    manual_decision = (
+        result.get("decision_journal") or result.get("manual_decision") or {}
+    )
 
     w("=" * 78)
     w(f"TRADE AUTOPSY  {query.get('asset')}  @  {query.get('requested_time_local')} ({query.get('timezone')})")
     w(f"UTC            {query.get('requested_time_utc')}")
     w(f"Resolved       {resolution.get('kind')} / mode={resolution.get('mode')} / run={resolution.get('run_id')}")
+    w(
+        f"Engine         mode={engine.get('mode') or signal.get('engine_mode') or 'n/a'} "
+        f"decision_source={engine.get('decision_source') or signal.get('decision_source') or 'n/a'} "
+        f"signal_set={engine.get('signal_set') or 'n/a'}"
+    )
     if verdict.get("trade_id"):
         w(f"Trade          {verdict.get('trade_id')}  option={verdict.get('option_id')}")
     if verdict.get("candidate_id"):
@@ -2486,7 +2811,17 @@ def render_text(result: Mapping[str, Any]) -> str:
     w(f"  Expiry                : {verdict.get('expiry_time_local')}  (UTC {verdict.get('expiry_time_utc')})")
     w(f"  Entry -> expiry       : {_fmt_num(verdict.get('entry_price'), 2)} -> {_fmt_num(verdict.get('exit_price'), 2)}  ({_fmt_num(verdict.get('expiry_move_points'), 2, signed=True)} pts)")
     w(f"  Outcome               : {str(verdict.get('outcome') or 'unresolved').upper()}  profit {_fmt_money(verdict.get('profit'))}  [{verdict.get('outcome_source')}]")
-    w(f"  Model confidence      : directional {_fmt_pct(signal.get('directional_probability'))} / filter {_fmt_pct(signal.get('filter_probability'))} (threshold {_fmt_pct(signal.get('filter_threshold'))})")
+    engine_mode = str(
+        engine.get("mode") or signal.get("engine_mode") or manual_decision.get("engine_mode") or ""
+    ).lower()
+    if engine_mode == "manual":
+        w(
+            f"  Manual probability    : {_fmt_pct(signal.get('manual_probability'))} "
+            f"band={signal.get('probability_band') or manual_decision.get('probability_band')} "
+            f"score={_fmt_num(signal.get('manual_score'), 4, signed=False)}"
+        )
+    else:
+        w(f"  Model confidence      : directional {_fmt_pct(signal.get('directional_probability'))} / filter {_fmt_pct(signal.get('filter_probability'))} (threshold {_fmt_pct(signal.get('filter_threshold'))})")
     w(f"  Expected value        : {_fmt_num(signal.get('expected_value'), 4, signed=True)} at payout {signal.get('payout_rate')}")
 
     w("")
@@ -2514,24 +2849,50 @@ def render_text(result: Mapping[str, Any]) -> str:
             f"cap_applied={risk_decision.get('cap_applied')}"
         )
 
-    manual_decision = result.get("manual_decision") or {}
     if isinstance(manual_decision, Mapping) and manual_decision:
         w("")
-        w("MANUAL / DECISION JOURNAL")
+        w("DECISION JOURNAL")
         w(
-            f"  action={manual_decision.get('action')} "
+            f"  decision_id={manual_decision.get('decision_id')} "
+            f"action={manual_decision.get('action')} "
             f"primary_reason={manual_decision.get('primary_reason')} "
-            f"reason_codes={manual_decision.get('reason_codes')} "
-            f"workflow={manual_decision.get('workflow')} "
-            f"engine_mode={manual_decision.get('engine_mode')}"
+            f"reason_codes={manual_decision.get('reason_codes')}"
+        )
+        w(
+            f"  workflow={manual_decision.get('workflow')} "
+            f"execution_policy={manual_decision.get('execution_policy')} "
+            f"engine_mode={manual_decision.get('engine_mode')} "
+            f"decision_source={manual_decision.get('decision_source')}"
         )
         w(
             f"  score={manual_decision.get('manual_score')} "
             f"probability={_fmt_pct(manual_decision.get('manual_probability'))} "
             f"band={manual_decision.get('probability_band')} "
+            f"candidate_rank={manual_decision.get('candidate_rank')} "
             f"clear_winner={manual_decision.get('clear_winner')} "
             f"signal_conflict={manual_decision.get('signal_conflict')}"
         )
+        if manual_decision.get("profile_id"):
+            w(
+                f"  profile={manual_decision.get('profile_id')} "
+                f"profile_meta={manual_decision.get('profile')}"
+            )
+        if manual_decision.get("condition_key") or manual_decision.get("condition"):
+            w(
+                f"  condition_key={manual_decision.get('condition_key')} "
+                f"condition_action={manual_decision.get('condition_action')} "
+                f"condition={manual_decision.get('condition')}"
+            )
+        if manual_decision.get("playbook_id") or manual_decision.get("playbook"):
+            w(
+                f"  playbook={manual_decision.get('playbook_id')} "
+                f"status={manual_decision.get('playbook_status')} "
+                f"decision={manual_decision.get('playbook_decision')} "
+                f"band={manual_decision.get('probability_band')} "
+                f"playbook_probability={_fmt_pct(manual_decision.get('playbook_probability'))}"
+            )
+        if manual_decision.get("_label") or manual_decision.get("outcome") is not None:
+            w(f"  journal_label={manual_decision.get('_label') or manual_decision.get('outcome')}")
     model_receipt = result.get("model_receipt") or {}
     if isinstance(model_receipt, Mapping) and model_receipt:
         w("")
@@ -2539,6 +2900,8 @@ def render_text(result: Mapping[str, Any]) -> str:
         for key, value in sorted(model_receipt.items()):
             if isinstance(value, (str, int, float, bool)) or value is None:
                 w(f"  {key}: {value}")
+            else:
+                w(f"  {key}: {json.dumps(value, sort_keys=True, default=str)}")
 
     w("")
     w("SIGNAL & MODEL RECEIPT")
@@ -2554,7 +2917,13 @@ def render_text(result: Mapping[str, Any]) -> str:
         w(f"                          {chain.get('admission_note')}")
     pkg = model.get("package") or {}
     if pkg:
-        w(f"  Package               : {pkg.get('version')} ({pkg.get('promotion_scope')}) manifest={pkg.get('manifest')}")
+        w(
+            f"  Package               : {pkg.get('version')} ({pkg.get('promotion_scope')}) "
+            f"generation={pkg.get('model_generation') or 'n/a'} "
+            f"schema={pkg.get('artifact_schema_version')} "
+            f"feature_schema={pkg.get('feature_schema_version') or 'n/a'} "
+            f"manifest={pkg.get('manifest')}"
+        )
     if attribution.get("available"):
         directional_attr = attribution.get("directional") or {}
         filter_attr = attribution.get("filter") or {}
@@ -2664,6 +3033,7 @@ def render_markdown(result: Mapping[str, Any]) -> str:
     resolution = result.get("resolution") or {}
     verdict = result.get("verdict") or {}
     signal = result.get("signal") or {}
+    engine = result.get("engine") or {}
     model = result.get("model") or {}
     attribution = model.get("attribution") or {}
     chain = result.get("chain") or {}
@@ -2674,12 +3044,20 @@ def render_markdown(result: Mapping[str, Any]) -> str:
     candidates = result.get("candidates") or {}
     analogs = result.get("analogs") or {}
     risk_decision = result.get("risk_decision") or {}
+    decision_journal = (
+        result.get("decision_journal") or result.get("manual_decision") or {}
+    )
     lines: List[str] = []
     w = lines.append
     w(f"# Trade Autopsy — {query.get('asset')} @ {query.get('requested_time_local')} ({query.get('timezone')})")
     w("")
     w(f"- UTC query time: `{query.get('requested_time_utc')}` (window ±{query.get('window_seconds')}s)")
     w(f"- Resolved: **{resolution.get('kind')}** · mode `{resolution.get('mode')}` · run `{resolution.get('run_id')}`")
+    w(
+        f"- Engine: mode `{engine.get('mode') or signal.get('engine_mode') or 'n/a'}` · "
+        f"decision source `{engine.get('decision_source') or signal.get('decision_source') or 'n/a'}` · "
+        f"signal set `{engine.get('signal_set') or 'n/a'}`"
+    )
     if verdict.get("trade_id"):
         w(f"- Trade: `{verdict.get('trade_id')}` · option `{verdict.get('option_id')}`")
     if verdict.get("candidate_id"):
@@ -2696,8 +3074,18 @@ def render_markdown(result: Mapping[str, Any]) -> str:
     w(f"| Expiry | {verdict.get('expiry_time_local')} ({verdict.get('expiry_time_utc')}) |")
     w(f"| Entry → expiry | {_fmt_num(verdict.get('entry_price'), 2)} → {_fmt_num(verdict.get('exit_price'), 2)} ({_fmt_num(verdict.get('expiry_move_points'), 2, signed=True)} pts) |")
     w(f"| Outcome | **{str(verdict.get('outcome') or 'unresolved').upper()}** · profit {_fmt_money(verdict.get('profit'))} · source `{verdict.get('outcome_source')}` |")
-    w(f"| Directional probability | {_fmt_pct(signal.get('directional_probability'))} |")
-    w(f"| Filter probability / threshold | {_fmt_pct(signal.get('filter_probability'))} / {_fmt_pct(signal.get('filter_threshold'))} |")
+    engine_mode = str(
+        engine.get("mode") or signal.get("engine_mode") or decision_journal.get("engine_mode") or ""
+    ).lower()
+    if engine_mode == "manual":
+        w(
+            f"| Manual probability | {_fmt_pct(signal.get('manual_probability'))} "
+            f"(band `{signal.get('probability_band') or decision_journal.get('probability_band')}`, "
+            f"score {_fmt_num(signal.get('manual_score'), 4)}) |"
+        )
+    else:
+        w(f"| Directional probability | {_fmt_pct(signal.get('directional_probability'))} |")
+        w(f"| Filter probability / threshold | {_fmt_pct(signal.get('filter_probability'))} / {_fmt_pct(signal.get('filter_threshold'))} |")
     w(f"| Expected value | {_fmt_num(signal.get('expected_value'), 4, signed=True)} at payout {signal.get('payout_rate')} |")
     w("")
     w(f"## Tick walk — past {tick_walk.get('window_seconds')}s")
@@ -2726,16 +3114,26 @@ def render_markdown(result: Mapping[str, Any]) -> str:
         w(f"| Probability / band | {_fmt_pct(risk_decision.get('probability_used'))} / {risk_decision.get('probability_band')} (cap {risk_decision.get('band_cap')}) |")
         w(f"| Conviction / cap applied | {risk_decision.get('conviction')} / {risk_decision.get('cap_applied')} |")
         w("")
-    manual_decision = result.get("manual_decision") or {}
-    if isinstance(manual_decision, Mapping) and manual_decision:
-        w("## Manual decision journal")
+    if isinstance(decision_journal, Mapping) and decision_journal:
+        w("## Decision journal")
         w("")
         w("| Field | Value |")
         w("|---|---|")
-        w(f"| Action / reason | {manual_decision.get('action')} / {manual_decision.get('primary_reason')} |")
-        w(f"| Reason codes | {manual_decision.get('reason_codes')} |")
-        w(f"| Workflow / engine | {manual_decision.get('workflow')} / {manual_decision.get('engine_mode')} |")
-        w(f"| Score / probability band | {manual_decision.get('manual_score')} / {manual_decision.get('probability_band')} |")
+        w(f"| Decision id | `{decision_journal.get('decision_id')}` |")
+        w(f"| Action / reason | {decision_journal.get('action')} / {decision_journal.get('primary_reason')} |")
+        w(f"| Reason codes | {decision_journal.get('reason_codes')} |")
+        w(f"| Workflow / policy / engine | {decision_journal.get('workflow')} / {decision_journal.get('execution_policy')} / {decision_journal.get('engine_mode')} |")
+        w(f"| Decision source | {decision_journal.get('decision_source')} |")
+        w(f"| Score / probability / band | {decision_journal.get('manual_score')} / {_fmt_pct(decision_journal.get('manual_probability'))} / {decision_journal.get('probability_band')} |")
+        w(f"| Rank / clear winner / conflict | {decision_journal.get('candidate_rank')} / {decision_journal.get('clear_winner')} / {decision_journal.get('signal_conflict')} |")
+        if decision_journal.get("profile_id"):
+            w(f"| Profile | {decision_journal.get('profile_id')} |")
+        if decision_journal.get("condition_key") or decision_journal.get("condition"):
+            w(f"| Condition | key={decision_journal.get('condition_key')}, action={decision_journal.get('condition_action')} |")
+        if decision_journal.get("playbook_id") or decision_journal.get("playbook"):
+            w(f"| Playbook | {decision_journal.get('playbook_id')} / {decision_journal.get('playbook_status')} / {decision_journal.get('playbook_decision')} (band {decision_journal.get('probability_band')}, p={_fmt_pct(decision_journal.get('playbook_probability'))}) |")
+        if decision_journal.get("_label") or decision_journal.get("outcome") is not None:
+            w(f"| Journal label | {decision_journal.get('_label') or decision_journal.get('outcome')} |")
         w("")
     model_receipt = result.get("model_receipt") or {}
     if isinstance(model_receipt, Mapping) and model_receipt:
@@ -2746,6 +3144,8 @@ def render_markdown(result: Mapping[str, Any]) -> str:
         for key, value in sorted(model_receipt.items()):
             if isinstance(value, (str, int, float, bool)) or value is None:
                 w(f"| {key} | {value} |")
+            else:
+                w(f"| {key} | `{json.dumps(value, sort_keys=True, default=str)}` |")
         w("")
     w("## Signal and model receipt")
     w("")
@@ -2762,7 +3162,13 @@ def render_markdown(result: Mapping[str, Any]) -> str:
         w(f"| Levels | ATR7={_fmt_num(levels.get('atr_7'), 4)}, high3={_fmt_num(levels.get('high_3'), 2)}, low3={_fmt_num(levels.get('low_3'), 2)}, POC3={_fmt_num(levels.get('poc_3'), 2)}, VAH3={_fmt_num(levels.get('vah_3'), 2)}, VAL3={_fmt_num(levels.get('val_3'), 2)} |")
     pkg = model.get("package") or {}
     if pkg:
-        w(f"| Package | {pkg.get('version')} ({pkg.get('promotion_scope')}), manifest `{pkg.get('manifest')}` |")
+        w(
+            f"| Package | {pkg.get('version')} ({pkg.get('promotion_scope')}), "
+            f"generation={pkg.get('model_generation') or 'n/a'}, "
+            f"schema={pkg.get('artifact_schema_version')}, "
+            f"feature_schema={pkg.get('feature_schema_version') or 'n/a'}, "
+            f"manifest `{pkg.get('manifest')}` |"
+        )
     if chain.get("available"):
         w(f"| Chain | {chain.get('chain')}, losses={chain.get('consecutive_losses')}, last={chain.get('last_outcome')} |")
         w(f"| Chain note | {chain.get('admission_note')} |")

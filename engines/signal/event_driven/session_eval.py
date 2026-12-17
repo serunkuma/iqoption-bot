@@ -120,6 +120,17 @@ def evaluate_package(
     metadata = json.loads(
         (artifact_path / "metadata.json").read_text(encoding="utf-8")
     )
+    if metadata.get("artifact_schema_version") == 8:
+        return _evaluate_v5_package(
+            artifact_path,
+            dataset_paths,
+            metadata=metadata,
+            assets=assets,
+            payout_rate=payout_rate,
+            cooldown_seconds=cooldown_seconds,
+            simulate=simulate,
+            reentry_chain=reentry_chain,
+        )
     engine = TrainedPackageEngine(artifact_path, str((assets or metadata.get("assets") or [""])[0]))
     allowed = list(assets) if assets else list(metadata.get("assets") or [])
     payout = (
@@ -201,6 +212,173 @@ def evaluate_package(
         "reentry_chain": chain_name,
         "assets": allowed,
         "tie_rule": tie_rule or "push",
+        "payout_rate": payout,
+        "dead_band": 0.0,
+        "filter_threshold": threshold,
+        "candidates": len(rows),
+        "sessions": sorted({str(r["asset"]) for r in rows}),
+        "overall": overall,
+        "by_asset": {
+            key: _segment(group, payout)
+            for key, group in sorted(_group(rows, "asset").items())
+        },
+        "by_day": {
+            key: _segment(group, payout)
+            for key, group in sorted(_group(rows, "day").items())
+        },
+        "by_hour_bucket": {
+            key: _segment(group, payout)
+            for key, group in sorted(_group(rows, "hour_bucket").items())
+        },
+        "by_event_id": {
+            key: _segment(group, payout)
+            for key, group in sorted(_group(rows, "event_id").items())
+        },
+        "by_trigger_level": {
+            key: _segment(group, payout)
+            for key, group in sorted(_group(rows, "trigger_level").items())
+        },
+        "by_reading": {
+            key: _segment(group, payout)
+            for key, group in sorted(_group(rows, "reading").items())
+        },
+        "shadow": _shadow_summary(rows, payout),
+    }
+    if simulate:
+        payload["placement"] = simulate_placements(
+            rows,
+            payout=payout,
+            cooldown_seconds=cooldown_seconds,
+            reentry_chain=chain_name,
+        )
+        payload["trades"] = [
+            {
+                "timestamp": row["timestamp"],
+                "day": row["day"],
+                "hour_bucket": row["hour_bucket"],
+                "event_id": row["event_id"],
+                "trigger_level": row["trigger_level"],
+                "reading": row["reading"],
+                "side": row["side"],
+                "probability": row["probability"],
+                "raw_score": row["raw_score"],
+                "win": row["win"],
+                "placement": row.get("placement", "skipped"),
+            }
+            for row in rows
+            if row["passed"]
+        ]
+        payload["candidate_records"] = [
+            {
+                "timestamp": row["timestamp"],
+                "day": row["day"],
+                "hour_bucket": row["hour_bucket"],
+                "event_id": row["event_id"],
+                "trigger_level": row["trigger_level"],
+                "reading": row["reading"],
+                "side": row["side"],
+                "p_dir": row["p_dir"],
+                "raw_score": row["raw_score"],
+                "probability": row["probability"],
+                "win": row["win"],
+                "passed": row["passed"],
+                "placement": row.get("placement", "filtered"),
+            }
+            for row in rows
+        ]
+    return payload
+
+
+def _evaluate_v5_package(
+    artifact_path: Path,
+    dataset_paths: Sequence[Path],
+    *,
+    metadata: Mapping[str, object],
+    assets: Optional[Sequence[str]] = None,
+    payout_rate: Optional[float] = None,
+    cooldown_seconds: float = 60.0,
+    simulate: bool = False,
+    reentry_chain: Optional[str] = None,
+) -> Dict[str, object]:
+    from .v5_dataset import read_v5_training_records
+    from .v5_package import TrainedPackageEngineV5
+
+    chain_name = canonical_chain_name(reentry_chain)
+    allowed = list(assets) if assets else list(metadata.get("assets") or [])
+    asset_name = str(allowed[0] if allowed else metadata.get("asset") or "")
+    engine = TrainedPackageEngineV5(artifact_path, asset_name)
+    payout = (
+        float(payout_rate)
+        if payout_rate is not None
+        else float((metadata.get("filter") or {}).get("payout_rate", 0.86))
+    )
+    records = []
+    allowed_set = set(allowed)
+    for path in dataset_paths:
+        records.extend(
+            row
+            for row in read_v5_training_records(Path(path))
+            if not allowed_set or str(row["asset"]) in allowed_set
+        )
+    records.sort(key=lambda row: float(row["timestamp"]))
+    if not records:
+        raise ValueError("No v5 dataset rows to evaluate")
+    threshold = float(engine.filter_threshold)
+    rows: List[Dict[str, object]] = []
+    for record in records:
+        outcome = str(record.get("outcome") or "")
+        if outcome not in ("win", "loss"):
+            continue
+        features = record["v5_features"]
+        side = int(record["direction_code"])
+        prediction = engine.predict_direction(
+            features,
+            str(record["asset"]),
+            event_id=int(record["event_id"]),
+            event_direction=int(record["event_direction"]),
+            trigger_level=str(record["trigger_level"]),
+            reading=str(record["reading"]),
+            side=side,
+        )
+        raw = engine.predict_filter(
+            features,
+            asset=str(record["asset"]),
+            side=side,
+            up_score=prediction.up_score,
+            margin=prediction.margin,
+            readiness="core",
+        )
+        probability = float(engine.calibrate_filter(raw))
+        rows.append(
+            {
+                "timestamp": float(record["timestamp"]),
+                "asset": str(record["asset"]),
+                "day": day_label(float(record["timestamp"])),
+                "hour_bucket": hour_bucket(float(record["timestamp"])),
+                "event_id": int(record["event_id"]),
+                "trigger_level": str(record["trigger_level"]),
+                "reading": str(record["reading"]),
+                "side": side,
+                "win": outcome == "win",
+                "p_dir": float(prediction.up_score),
+                "raw_score": float(raw),
+                "probability": probability,
+                "threshold": threshold,
+                "passed": probability >= threshold,
+            }
+        )
+    if not rows:
+        raise ValueError("No non-draw v5 rows to evaluate")
+    overall = _segment(rows, payout)
+    payload: Dict[str, object] = {
+        "artifact": str(artifact_path),
+        "version": metadata.get("version"),
+        "artifact_schema_version": metadata.get("artifact_schema_version"),
+        "model_generation": "v5",
+        "candidate_policy": engine.candidate_policy,
+        "reentry_chain": chain_name,
+        "assets": allowed,
+        "tie_rule": "draw_excluded",
         "payout_rate": payout,
         "dead_band": 0.0,
         "filter_threshold": threshold,

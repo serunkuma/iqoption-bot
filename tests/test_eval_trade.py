@@ -18,7 +18,10 @@ from engines.research.trade_reconstruction import (
     canonical_asset,
     parse_requested_time,
     reconstruct,
+    render_markdown,
+    render_text,
 )
+from engines.signal.event_driven.v5_features import V5_FEATURE_NAMES
 from tools import __main__ as hub
 from tools.eval_trade import cli as eval_cli
 
@@ -541,6 +544,253 @@ class EvalTradeFixtureTest(unittest.TestCase):
                 )
         self.assertEqual(2, code)
         self.assertIn("no trade found", err.getvalue())
+
+    def _append_decision(self, row: dict) -> None:
+        directory = self.data / "decisions" / "live" / RUN_ID
+        directory.mkdir(parents=True, exist_ok=True)
+        _write_jsonl(directory / "decisions.jsonl", [row])
+
+    def test_manual_decision_journal_and_render(self) -> None:
+        candidates_path = self.ledger_dir / "candidates.jsonl"
+        rows = [json.loads(line) for line in candidates_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        for row in rows:
+            if row["candidate_id"].endswith("00000083"):
+                row["probability"] = 0.543337
+                row["score"] = 12.0
+                row["directional_probability"] = None
+                row["filter_probability"] = None
+                row["filter_raw_score"] = None
+                row["context_card"] = {
+                    "schema_version": "1.1.0",
+                    "candidate": {
+                        "asset": ASSET,
+                        "mode": "manual",
+                        "event_id": 4,
+                        "reading": "rotation",
+                        "direction": "CALL",
+                    },
+                    "model_opinion": {
+                        "manual": {
+                            "mode": "manual",
+                            "score": 12.0,
+                            "probability": 0.543337,
+                            "admitted": True,
+                            "reason": "passed",
+                        },
+                        "trained": None,
+                    },
+                }
+        _write_jsonl(candidates_path, rows)
+        chosen_id = next(row["candidate_id"] for row in rows if row["candidate_id"].endswith("00000083"))
+        self._append_decision(
+            {
+                "schema_version": "1.0.0",
+                "decision_id": f"live-{RUN_ID}-d00000001",
+                "candidate_id": chosen_id,
+                "run_id": RUN_ID,
+                "source": "live",
+                "timestamp": TRIGGER,
+                "asset": ASSET,
+                "entry_price": 2640.69,
+                "event_id": 4,
+                "reading": "rotation",
+                "direction": "CALL",
+                "direction_code": 1,
+                "trigger_level": "low_3",
+                "workflow": "auto",
+                "execution_policy": "live",
+                "engine_mode": "manual",
+                "decision_source": "manual_rubric",
+                "action": "take",
+                "primary_reason": "signal_selected",
+                "reason_codes": ["signal_selected"],
+                "scores": {"manual_score": 12.0, "total": 12, "max": 15},
+                "probability_band": "edge_low_1",
+                "manual_probability": 0.543337,
+                "profile": {"profile_id": "aggressive", "asset": ASSET},
+                "condition": {
+                    "key": "volatility.state=active",
+                    "action": "allow",
+                    "facts": {"volatility.state": "active"},
+                },
+                "playbook": {
+                    "id": "pb-e1-rotation-responsive-fade",
+                    "status": "production",
+                    "decision": "pass",
+                    "probability_estimate": 0.543337,
+                },
+                "candidate_rank": 1,
+                "clear_winner": True,
+                "signal_conflict": False,
+                "context_card": rows[-1].get("context_card"),
+            }
+        )
+        # Exercise risk decision rendering too.
+        trades_path = self.run_dir / "trades.jsonl"
+        trade_rows = [
+            json.loads(line)
+            for line in trades_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        for row in trade_rows:
+            row["signal_context"] = dict(row.get("signal_context") or {})
+            row["signal_context"]["risk_decision"] = {
+                "stake_mode": "fixed",
+                "base_stake": 1.0,
+                "stake": 1.0,
+                "multiplier": 1.0,
+                "level": 1,
+                "reason": "fixed",
+                "probability_used": 0.543337,
+                "probability_source": "manual",
+                "probability_band": "edge_low_1",
+                "band_cap": 1.0,
+                "conviction": 0.0,
+                "cap_applied": None,
+            }
+        _write_jsonl(trades_path, trade_rows)
+
+        result = reconstruct(
+            self.env, ASSET, "2026-12-15 10:56", tick_walk_seconds=180
+        )
+        self.assertEqual("manual", result["engine"]["mode"])
+        self.assertEqual("manual_rubric", result["engine"]["decision_source"])
+        decision = result["decision_journal"]
+        self.assertEqual("take", decision["action"])
+        self.assertEqual("manual", decision["engine_mode"])
+        self.assertEqual("aggressive", decision["profile_id"])
+        self.assertEqual("edge_low_1", decision["probability_band"])
+        self.assertEqual("pb-e1-rotation-responsive-fade", decision["playbook_id"])
+        self.assertAlmostEqual(0.543337, result["signal"]["manual_probability"], places=6)
+        self.assertIsNone(result["signal"]["filter_probability"])
+        self.assertIsNone(result["model_receipt"])
+        self.assertFalse(result["model"]["attribution"]["available"])
+        self.assertIn("manual mode", result["model"]["attribution"]["reason"])
+        self.assertTrue(result["sources"]["decision_journal"])
+        text = render_text(result)
+        self.assertIn("Engine         mode=manual decision_source=manual_rubric", text)
+        self.assertIn("Manual probability", text)
+        self.assertIn("DECISION JOURNAL", text)
+        self.assertIn("profile=aggressive", text)
+        self.assertIn("RISK ENGINE DECISION", text)
+        self.assertIn("Manual engine decision", text)
+        markdown = render_markdown(result)
+        self.assertIn("## Decision journal", markdown)
+        self.assertIn("aggressive", markdown)
+        self.assertNotIn("## Model receipt (generic)", markdown)
+
+    def test_trained_v5_model_receipt_attribution_and_render(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        artifact = root / "tests" / "fixtures" / "v5_fixture_models" / "US2000_N" / "v5-fixture"
+        manifest = root / "tests" / "fixtures" / "v5_fixture_manifests" / "US2000_N.json"
+        run_meta = json.loads((self.run_dir / "run.json").read_text(encoding="utf-8"))
+        run_meta["package"] = {
+            "artifact_path": str(artifact),
+            "manifest": str(manifest),
+            "promotion_scope": "paper",
+            "version": "v5-fixture",
+        }
+        (self.run_dir / "run.json").write_text(json.dumps(run_meta), encoding="utf-8")
+        candidates_path = self.ledger_dir / "candidates.jsonl"
+        rows = [json.loads(line) for line in candidates_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        chosen_id = ""
+        features = {name: 0.0 for name in V5_FEATURE_NAMES}
+        features["walk_evidence_alignment"] = 0.5
+        features["playbook_total_score"] = 9.0
+        receipt = {
+            "model_id": "v5:US2000_N:v5-fixture",
+            "version": "v5-fixture",
+            "model_generation": "v5",
+            "artifact_schema_version": 8,
+            "target": "win_60s",
+            "probability": 0.81,
+            "rank_score": 0.81,
+            "feature_schema_version": "v5.0.0",
+            "calibration": {"method": "isotonic", "x": [0.0, 1.0], "y": [0.0, 1.0]},
+            "threshold": 0.3,
+            "attribution": {
+                "directional_probability": 0.8,
+                "filter_raw_score": 0.79,
+                "filter_probability": 0.81,
+            },
+        }
+        for row in rows:
+            if row["candidate_id"].endswith("00000083"):
+                chosen_id = row["candidate_id"]
+                row["v5_features"] = dict(features)
+                row["model_features"] = dict(features)
+                row["directional_probability"] = 0.8
+                row["filter_raw_score"] = 0.79
+                row["filter_probability"] = 0.81
+                row["min_score"] = 0.3
+                row["model_receipt"] = receipt
+                row["context_card"] = {
+                    "schema_version": "1.1.0",
+                    "candidate": {
+                        "asset": ASSET,
+                        "mode": "trained",
+                        "event_id": 4,
+                        "reading": "rotation",
+                        "direction": "CALL",
+                    },
+                    "model_opinion": {"manual": None, "trained": {"model_receipt": receipt}},
+                }
+        _write_jsonl(candidates_path, rows)
+        self._append_decision(
+            {
+                "schema_version": "1.0.0",
+                "decision_id": f"live-{RUN_ID}-d00000002",
+                "candidate_id": chosen_id,
+                "run_id": RUN_ID,
+                "source": "live",
+                "timestamp": TRIGGER,
+                "asset": ASSET,
+                "entry_price": 2640.69,
+                "event_id": 4,
+                "reading": "rotation",
+                "direction": "CALL",
+                "direction_code": 1,
+                "trigger_level": "low_3",
+                "workflow": "auto",
+                "execution_policy": "live",
+                "engine_mode": "trained",
+                "decision_source": "trained_model",
+                "action": "take",
+                "primary_reason": "signal_selected",
+                "reason_codes": ["signal_selected"],
+                "scores": {"total": 9, "max": 15},
+                "probability_band": "edge_high_2",
+                "manual_probability": 0.81,
+                "candidate_rank": 1,
+                "clear_winner": True,
+                "signal_conflict": False,
+                "model_receipt": receipt,
+            }
+        )
+        result = reconstruct(
+            self.env, ASSET, "2026-12-15 10:56", tick_walk_seconds=180
+        )
+        self.assertEqual("trained", result["engine"]["mode"])
+        self.assertEqual("trained_model", result["engine"]["decision_source"])
+        self.assertEqual(0.81, result["model_receipt"]["probability"])
+        self.assertEqual("v5", result["model_receipt"]["model_generation"])
+        self.assertEqual("v5", result["model"]["package"]["model_generation"])
+        self.assertEqual(8, result["model"]["package"]["artifact_schema_version"])
+        self.assertEqual("v5.0.0", result["model"]["package"]["feature_schema_version"])
+        self.assertTrue(result["model"]["attribution"]["available"])
+        self.assertTrue(result["model"]["attribution"]["directional"]["available"])
+        self.assertTrue(result["model"]["attribution"]["filter"]["available"])
+        self.assertEqual("take", result["decision_journal"]["action"])
+        self.assertEqual("trained", result["decision_journal"]["engine_mode"])
+        text = render_text(result)
+        self.assertIn("Engine         mode=trained decision_source=trained_model", text)
+        self.assertIn("MODEL RECEIPT (GENERIC)", text)
+        self.assertIn("generation=v5 schema=8 feature_schema=v5.0.0", text)
+        self.assertIn("DECISION JOURNAL", text)
+        markdown = render_markdown(result)
+        self.assertIn("## Model receipt (generic)", markdown)
+        self.assertIn("generation=v5", markdown)
+        self.assertIn("## Decision journal", markdown)
 
     def test_tool_hub_registration(self) -> None:
         self.assertIn("eval_trade", hub.COMMANDS)

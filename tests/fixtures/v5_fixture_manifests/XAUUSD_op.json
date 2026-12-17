@@ -1,0 +1,18 @@
+{
+  "artifact_path": "tests/fixtures/v5_fixture_models/XAUUSD_op/v5-fixture",
+  "artifact_schema_version": 8,
+  "asset": "XAUUSD_op",
+  "candidate_policy": "full",
+  "created_at": "2026-12-17T00:00:00+00:00",
+  "engine": "event_driven",
+  "feature_schema_version": "v5.0.0",
+  "fixture_note": "Wiring contract fixture only; synthetic non-evidence data; never promote.",
+  "fixture_only": true,
+  "manifest_schema_version": 1,
+  "model_generation": "v5",
+  "observation_grid": "tick",
+  "payout_rate": 0.86,
+  "promotion_scope": "paper",
+  "training_dataset": "tests/fixtures/v5_fixture_dataset.jsonl",
+  "version": "v5-fixture"
+}

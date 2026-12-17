@@ -14,6 +14,9 @@ from typing import Any, Mapping, Optional
 from engines.signal.cycle_driven.calibration import CycleDrivenCalibration
 from engines.signal.cycle_driven.package_inference import CycleModel
 from engines.signal.event_driven.calibration import EventDrivenCalibration
+from engines.signal.event_driven.contract import (
+    TRAINED_PACKAGE_SCHEMA_VERSION_V5,
+)
 from engines.signal.event_driven.package_inference import TrainedPackageEngine
 
 from settings import Settings, SettingsError
@@ -29,6 +32,9 @@ class TrainedPackageInfo:
     promotion_scope: str
     manifest: Mapping[str, Any]
     observation_grid: str = "tick"
+    artifact_schema_version: Optional[int] = None
+    model_generation: str = ""
+    feature_schema_version: str = ""
 
 
 def resolve_trained_package(
@@ -88,8 +94,26 @@ def _resolve_event(
         artifact_path = settings.repo_root / artifact_path
     if not artifact_path.is_dir():
         raise SettingsError(f"trained event package directory is missing: {artifact_path}")
+    metadata_path = artifact_path / "metadata.json"
     try:
-        TrainedPackageEngine(artifact_path, expected_asset)
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SettingsError(
+            f"trained event package metadata is unreadable at {metadata_path}: {exc}"
+        ) from exc
+    if not isinstance(metadata, dict):
+        raise SettingsError("trained event package metadata must be a JSON object")
+    schema = metadata.get("artifact_schema_version")
+    if schema == TRAINED_PACKAGE_SCHEMA_VERSION_V5:
+        from engines.signal.event_driven.v5_package import TrainedPackageEngineV5
+
+        engine_cls = TrainedPackageEngineV5
+        model_generation = "v5"
+    else:
+        engine_cls = TrainedPackageEngine
+        model_generation = "v4"
+    try:
+        engine_cls(artifact_path, expected_asset)
     except Exception as exc:  # package validation must fail closed
         raise SettingsError(
             f"trained event package failed preflight at {artifact_path}: {exc}"
@@ -103,6 +127,13 @@ def _resolve_event(
         promotion_scope=scope,
         manifest=manifest,
         observation_grid=str(manifest.get("observation_grid") or "tick"),
+        artifact_schema_version=int(schema) if isinstance(schema, int) else None,
+        model_generation=model_generation,
+        feature_schema_version=str(
+            metadata.get("feature_schema_version")
+            or metadata.get("directional_feature_schema_version")
+            or ""
+        ),
     )
 
 

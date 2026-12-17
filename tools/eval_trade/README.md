@@ -24,14 +24,28 @@ artifacts; it never opens the bridge or contacts the broker.
 
 What the card includes:
 
-- verdict (side, stake, entry/exit, expiry move, outcome, P&L, model confidence)
+- resolution engine (manual vs trained, decision source, signal set) and
+  verdict (side, stake, entry/exit, expiry move, outcome, P&L; manual
+  probability/band/score or trained directional/filter probabilities and
+  threshold)
 - **180s tick walk** summary before the trigger
-- signal receipt, levels, chain state, and logistic feature attribution
+- context card and signal receipt, levels, chain state, condition risk and
+  risk-engine decision
+- generic `model_receipt` (model id/version/generation, target, probability,
+  feature schema, calibration, threshold, attribution) for trained packages
+- decision journal row (manual or trained): action, primary/reason codes,
+  engine mode/source, probability band, score, profile, playbook and condition
+- logistic feature attribution for trained packages (v4 and v5) when artifacts
+  load; manual mode explains that attribution is not applicable
 - execution audit (fill vs signal, broker duration, settlement, journal matches)
 - tick reconstruction (MFE/MAE, ticks above/below entry, key ticks, post-expiry)
 - 1m bars, trend horizons, session hour, schedule status
 - same-trigger candidates, rejected opposite side, hypothetical outcomes
-- optional historical analogs and evidence file paths
+- optional historical analogs and evidence file paths (including decision
+  journal/labels and package metadata)
+
+See the [V5 Trained Mode Operator Manual](../../docs/system/25_V5_TRAINED_MODE_OPERATOR_MANUAL.md)
+for the full operator workflow and question-to-record map.
 
 | Flag | Meaning |
 |---|---|
@@ -49,4 +63,6 @@ What the card includes:
 | `--write`, `--output-dir` | write `.md` + `.json` under `data/research/trades` |
 
 Single-trade outcomes are one sample; candidate-only outcomes are hypothetical
-tick labels, not broker settlements.
+tick labels, not broker settlements. `eval_trade` reads the decision journal
+from `storage.decision_root` (falling back to `{data_root}/decisions`) and
+supports both manual and trained (schema 5/6/7 v4 and schema 8 v5) records.

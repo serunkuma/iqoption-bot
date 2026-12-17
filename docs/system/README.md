@@ -46,7 +46,8 @@ system/
 ├── 19_IQ_OPTION_API.md            ← Broker bridge, tick subscriptions, Blitz orders
 ├── 20_IQ_MODEL_OWNERSHIP.md       ← IQ data, labels, artifacts (Planning)
 ├── 21_SIGNAL_ENGINES.md           ← The two exclusive engines and the lane switch
-└── 22_LOGGING_AND_REPORTING.md    ← Events, run log, report, reconciliation
+├── 22_LOGGING_AND_REPORTING.md    ← Events, run log, report, reconciliation
+└── 25_V5_TRAINED_MODE_OPERATOR_MANUAL.md ← V5 wiring, record map, trade review
 ```
 
 A doc that describes removed code is `Historical`, never `Current`.

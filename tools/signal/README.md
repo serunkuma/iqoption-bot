@@ -8,8 +8,16 @@ Tools read `settings.json` (no account, no `--settings` flag). Signal sets live 
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset US2000_N
+.\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset US2000_N --feature-schema v5
+.\.venv\Scripts\python.exe -m tools signal train --engine event_driven --asset US2000_N --dataset <v5-dataset.jsonl> --output data\models\event_v5 --version v5
 .\.venv\Scripts\python.exe -m tools signal evaluate --package <package> --dataset <dataset> --asset US2000_N --payout 0.86
 ```
+
+Event datasets default to the legacy v4 schema; `--feature-schema v5` writes
+v5 dataset schema 8 rows with the canonical `v5.0.0` feature mapping. Training
+detects schema 8 automatically and emits a two-model schema 8 package
+(directional + out-of-fold filter/critic) with a paper-scope manifest.
+`tests/fixtures/v5_fixture_*` is synthetic non-evidence wiring data only.
 
 ## What it does
 
@@ -23,8 +31,9 @@ Tools read `settings.json` (no account, no `--settings` flag). Signal sets live 
 
 ## What it does not do
 
-- No model is loaded or trained.
-- No intra-minute ticks are used; C8 measured entries need the live tick path.
+- No model is loaded or trained in the bars-only cycle report path; event
+  `dataset`/`train`/`evaluate` cover trained packages.
+- No intra-minute ticks are used by the bars-only report; C8 measured entries need the live tick path.
 - Settlement is a bar-close proxy, not a tick observation.
 - A passing point estimate is not a passing gate. See
   [Model Validation](../../docs/system/09_MODEL_VALIDATION.md).

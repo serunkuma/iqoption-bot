@@ -2067,6 +2067,9 @@ def _run_check(settings: Settings) -> int:
         package = lane.package
         details = (
             f"package={package.version}/{package.promotion_scope} "
+            f"generation={getattr(package, 'model_generation', '') or 'v4'} "
+            f"schema={getattr(package, 'artifact_schema_version', None)} "
+            f"feature_schema={getattr(package, 'feature_schema_version', '') or 'n/a'} "
             f"grid={getattr(package, 'observation_grid', 'tick')}"
             if package is not None
             else "package=none (rule/manual mode) grid=tick"
@@ -2230,6 +2233,7 @@ async def _run_replay_async(
         data_root=data_root,
         run_root=data_root / "runs",
         ledger_root=data_root / "event_ledger",
+        decision_root=data_root / "decisions",
     )
     settings = replace(settings, storage=storage, mode="paper")
     settings.validate_for_mode()
@@ -2535,6 +2539,11 @@ def _replay_parser() -> argparse.ArgumentParser:
     parser.add_argument("account", help="account name declared in settings.json")
     parser.add_argument("--input", required=True)
     parser.add_argument("--data-root", required=True)
+    parser.add_argument(
+        "--signal-only",
+        action="store_true",
+        help="journal signals/risk without paper settlement during replay",
+    )
     parser.add_argument("--test", action="store_true")
     _add_lane_selection_args(parser)
     return parser
@@ -2605,7 +2614,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             test=bool(getattr(args, "test", False)),
             paper=bool(getattr(args, "paper", False)),
             signal_only=bool(getattr(args, "signal_only", False))
-            if command is None
+            if command in (None, "replay")
             else False,
             lane_set=lane_set_arg,
             lane_names=lane_names_arg,

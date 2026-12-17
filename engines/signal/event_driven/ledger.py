@@ -131,6 +131,8 @@ class CandidateLedger:
         path_context: Optional[Mapping[str, object]] = None,
         context_card: Optional[Mapping[str, object]] = None,
         playbook_decision: Optional[Mapping[str, object]] = None,
+        v5_features: Optional[Mapping[str, object]] = None,
+        model_receipt: Optional[Mapping[str, object]] = None,
     ) -> Optional[str]:
         """Append one candidate row and schedule its labels."""
         if not self.enabled or self._candidates is None:
@@ -186,7 +188,18 @@ class CandidateLedger:
             "model_features": (
                 None
                 if model_features is None
-                else {str(name): float(value) for name, value in model_features.items()}
+                else {
+                    str(name): (None if value is None else float(value))
+                    for name, value in model_features.items()
+                }
+            ),
+            "v5_features": (
+                None
+                if v5_features is None
+                else dict(v5_features)
+            ),
+            "model_receipt": (
+                None if model_receipt is None else dict(model_receipt)
             ),
             "path_ticks": [dict(tick) for tick in (path_ticks or [])],
             "path_context": dict(path_context or {}),

@@ -64,6 +64,7 @@ Status: Current
 - [Logging and Reporting](system/22_LOGGING_AND_REPORTING.md) - Run events, run log, JSON/Markdown/HTML report, broker reconciliation
 - [Manual Mode and Decision Journal](system/23_MANUAL_MODE_AND_DECISION_JOURNAL.md) - Shadow/replay/signal-only manual workflows, reason codes, profiles, candidate competition, and operator commands
 - [V5 Model Build Playbook](system/24_V5_MODEL_BUILD_PLAYBOOK.md) - Next-run checklist from feature selection through paper/live packaging
+- [V5 Trained Mode Operator Manual](system/25_V5_TRAINED_MODE_OPERATOR_MANUAL.md) - How v5 trained mode works, record map, and trade-review questions with `eval_trade`
 - [IQ Option API](system/19_IQ_OPTION_API.md) - Blitz order placement through the extension bridge, with the captured frame shape and safety limits
 - [IQ Model Ownership](system/20_IQ_MODEL_OWNERSHIP.md) — Planned: schemas, labels, splits, calibration, manifests
 - [Signal Router](system/13_SIGNAL_ROUTER.md) — Historical: the removed EV router
@@ -146,6 +147,7 @@ A `Current` doc must not reference removed code. The checker enforces this.
 | Validation gate | [system/09_MODEL_VALIDATION.md](system/09_MODEL_VALIDATION.md) |
 | What to improve first | [system/10_LIMITATIONS_AND_BACKLOG.md](system/10_LIMITATIONS_AND_BACKLOG.md) |
 | Operating the system | [../RUNBOOK.md](../RUNBOOK.md) |
+| Reviewing a trade or candidate | [system/25_V5_TRAINED_MODE_OPERATOR_MANUAL.md](system/25_V5_TRAINED_MODE_OPERATOR_MANUAL.md) |
 
 ---
 

@@ -284,10 +284,14 @@ class PaperExecutionEngine:
                     key: signal.context_snapshot.get(key)
                     for key in (
                         "event_id",
+                        "candidate_id",
                         "trigger_level",
                         "reading",
                         "candidate_policy",
                         "reentry_chain",
+                        "model_generation",
+                        "feature_schema_version",
+                        "model_receipt",
                         "playbook_decision",
                     )
                     if key in (signal.context_snapshot or {})

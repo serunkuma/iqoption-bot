@@ -58,6 +58,12 @@ Decision fields:
 - `model_opinion`: card model opinions plus playbook probability/source
 - `process_compliance`: reason/context/playbook/clear-winner checks
 - `candidate_rank`, `clear_winner`, `signal_conflict`
+- `context_card`: full trigger-time context card when recorded
+- `model_receipt`: optional generic model receipt for trained packages
+  (`model_id`, `version`, `target`, `probability`, `rank_score`,
+  `feature_schema_version`, `calibration`, `threshold`, `attribution`);
+  v5 packages populate it on candidate ledger, decision journal, signal
+  context, and paper/blitz trade `signal_context`
 - `operator_note`: optional free text
 
 Outcome fields are `null` at decision time. Labels add:

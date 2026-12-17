@@ -164,6 +164,7 @@ class DecisionJournal:
         signal_conflict: Optional[bool] = None,
         condition: Optional[Mapping[str, Any]] = None,
         context_card: Optional[Mapping[str, Any]] = None,
+        model_receipt: Optional[Mapping[str, Any]] = None,
         schedule_label: bool = True,
     ) -> Optional[str]:
         """Append one decision row and schedule its forward label."""
@@ -231,6 +232,9 @@ class DecisionJournal:
             "created_at": datetime.now(timezone.utc).isoformat(),
             "revealed_at": None,
             "context_card": dict(context_card) if context_card is not None else None,
+            "model_receipt": (
+                dict(model_receipt) if model_receipt is not None else None
+            ),
         }
         self._decisions.write(json.dumps(row, separators=(",", ":"), default=str) + "\n")
         self._decisions.flush()

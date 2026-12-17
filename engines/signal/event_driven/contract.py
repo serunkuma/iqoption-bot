@@ -19,7 +19,17 @@ EVENT_EXPIRY_SECONDS: int = 60
 # policy (v3 serves edge_rotation: events 1/4/5 rotation only).
 TRAINED_ARTIFACT_SCHEMA_VERSION: int = 2
 TRAINED_PACKAGE_SCHEMA_VERSION: int = 7
-SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS: Tuple[int, ...] = (5, 6, 7)
+#: v5 two-model packages use artifact schema 8 with the canonical v5 feature
+#: registry. v4 packages (schema 5/6/7) remain supported unchanged.
+TRAINED_PACKAGE_SCHEMA_VERSION_V5: int = 8
+SUPPORTED_V4_PACKAGE_SCHEMA_VERSIONS: Tuple[int, ...] = (5, 6, 7)
+SUPPORTED_TRAINED_PACKAGE_SCHEMA_VERSIONS: Tuple[int, ...] = (
+    *SUPPORTED_V4_PACKAGE_SCHEMA_VERSIONS,
+    TRAINED_PACKAGE_SCHEMA_VERSION_V5,
+)
+SUPPORTED_V5_PACKAGE_SCHEMA_VERSIONS: Tuple[int, ...] = (
+    TRAINED_PACKAGE_SCHEMA_VERSION_V5,
+)
 
 # Training labels keep the tuple shape used by the dataset, ledger and replay
 # code. It contains exactly the one supported event horizon.
