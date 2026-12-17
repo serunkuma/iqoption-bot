@@ -1,0 +1,54 @@
+{
+  "asset": "SOLUSD_OTC",
+  "condition_risk": {
+    "asset": "SOLUSD_OTC",
+    "conditions": {},
+    "default": {
+      "action": "allow"
+    },
+    "schema_version": "1.0.0",
+    "state_rules": {
+      "breach_action": "wait",
+      "reset": [
+        "condition_change",
+        "utc_day_rollover"
+      ],
+      "shadow_recovery": {
+        "breakeven": 0.537634,
+        "confidence": 0.8,
+        "min_shadow_trades": 8,
+        "prior_alpha": 1.0,
+        "prior_beta": 1.0
+      }
+    },
+    "taxonomy": {
+      "fallback": "deepest_supported_parent",
+      "levels": [
+        [
+          "volatility.state"
+        ],
+        [
+          "volatility.state",
+          "auction_state.label"
+        ],
+        [
+          "volatility.state",
+          "auction_state.label",
+          "walk_relation"
+        ]
+      ]
+    }
+  },
+  "fit_metadata": {
+    "asset": "SOLUSD_OTC",
+    "breakeven": 0.537634,
+    "derivation": "default_allow_pending_out_of_sample_v5_decisions",
+    "note": "V5 OTC wiring risk profile: default allow with standard condition state rules because graded OTC condition support is not yet available from multi-day discovery; refine from out-of-sample v5 package decisions before promotion.",
+    "payout": 0.86,
+    "profile_id": "SOLUSD_OTC-risk-v1",
+    "provenance": "live_ticks",
+    "source_split": "live_single_day_2026-12-17"
+  },
+  "profile_id": "SOLUSD_OTC-risk-v1",
+  "schema_version": "1.0.0"
+}
