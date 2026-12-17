@@ -87,6 +87,12 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         help="track the loss-streak ladder per lane or across the whole account (default lane)",
     )
+    set_cmd.add_argument(
+        "--max-concurrent-trades",
+        type=int,
+        default=None,
+        help="account-scope concurrent position cap (default 3; also bounded by account max_open_trades)",
+    )
     toggle = set_cmd.add_mutually_exclusive_group()
     toggle.add_argument("--enable", action="store_true", help="enable martingale in settings")
     toggle.add_argument("--disable", action="store_true", help="disable martingale in settings")
@@ -424,6 +430,13 @@ def _set(args: argparse.Namespace) -> int:
         if args.scope is not None
         else str(existing_martingale.get("scope", "lane"))
     )
+    max_concurrent_trades = (
+        int(args.max_concurrent_trades)
+        if getattr(args, "max_concurrent_trades", None) is not None
+        else int(existing_martingale.get("max_concurrent_trades", 3))
+    )
+    if max_concurrent_trades < 1:
+        raise ValueError("--max-concurrent-trades must be >= 1")
     if enabled:
         dynamic_entry = account_entry.get("dynamic_stake")
         if isinstance(dynamic_entry, dict) and dynamic_entry.get("enabled"):
@@ -440,6 +453,7 @@ def _set(args: argparse.Namespace) -> int:
         "on_bust": on_bust,
         "halt_scope": halt_scope,
         "scope": scope,
+        "max_concurrent_trades": max_concurrent_trades,
     }
     validated = _validate_candidate(raw, path, repo_root, args.account)
     payload = _ladder_payload(
@@ -457,6 +471,7 @@ def _set(args: argparse.Namespace) -> int:
             "on_bust": on_bust,
             "halt_scope": halt_scope,
             "scope": scope,
+            "max_concurrent_trades": max_concurrent_trades,
             "dry_run": bool(args.dry_run),
             "payout_sources": floor_info.get("sources", {}),
             "previous_stake": old_stake,
@@ -494,6 +509,7 @@ def _set(args: argparse.Namespace) -> int:
         print(f"  Enabled             : {enabled}")
         print(f"  On bust             : {on_bust} (halt_scope={halt_scope})")
         print(f"  State scope         : {scope}")
+        print(f"  Max concurrent      : {max_concurrent_trades}")
         print(f"  Settings            : {path}")
         print(f"  Backup              : {backup_path or 'no change'}")
         if not enabled:
@@ -529,6 +545,7 @@ def _show(args: argparse.Namespace) -> int:
         "on_bust": martingale.on_bust,
         "halt_scope": martingale.halt_scope,
         "scope": martingale.scope,
+        "max_concurrent_trades": martingale.max_concurrent_trades,
         "full_bust_exposure": round(bust_exposure(martingale.amount_map()), 6)
         if martingale.amounts
         else None,
@@ -548,6 +565,7 @@ def _show(args: argparse.Namespace) -> int:
     print(f"  Payout rate         : {martingale.payout_rate:.4f}")
     print(f"  On bust             : {martingale.on_bust} (halt_scope={martingale.halt_scope})")
     print(f"  State scope         : {martingale.scope}")
+    print(f"  Max concurrent      : {martingale.max_concurrent_trades}")
     print(f"  Base stake          : ${float(settings.execution.stake):.2f}")
     print(f"  Resolved payout floor: {floor_info['payout_rate']:.4f} ({floor_info['sources']})")
     if martingale.amounts:

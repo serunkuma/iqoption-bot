@@ -114,8 +114,20 @@ class SignalOnlyExecution:
         if direction not in ("CALL", "PUT"):
             return None
         duration = max(1, int(signal.duration_seconds or 60))
+        snapshot = signal.context_snapshot or {}
+        condition = snapshot.get("condition") if isinstance(snapshot, dict) else None
+        condition_action = (
+            str(condition.get("action") or "").strip().lower()
+            if isinstance(condition, dict)
+            else ""
+        )
+        cautious = condition_action == "cautious" or (
+            str(getattr(risk_decision, "reason", "") or "")
+            == "condition_cautious_fixed"
+        )
         self._pending.append(
             {
+                "cautious": bool(cautious),
                 "entry_price": float(price),
                 "direction": direction,
                 "expiry": float(tick_time) + duration,
@@ -172,7 +184,11 @@ class SignalOnlyExecution:
                 "stake": float(item["stake"]),
                 "expiry": float(item["expiry"]),
             }
-            if self.coordinator is not None:
+            if bool(item.get("cautious")):
+                # Cautious trades are fixed-away one-offs and never mutate the
+                # martingale ladder.
+                self.risk_engine.on_settlement(outcome)
+            elif self.coordinator is not None:
                 try:
                     report = await self.coordinator.settle_hypothetical(
                         self.settings.asset.symbol, outcome

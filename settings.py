@@ -225,6 +225,9 @@ class MartingaleSettings:
     #: Loss-streak state scope: ``lane`` is per asset, ``account`` is shared by
     #: every trading lane on the account.
     scope: str = "lane"
+    #: Account-scope concurrent position cap; effective limit is also bounded
+    #: by the account's max_open_trades.
+    max_concurrent_trades: int = 3
 
     def __post_init__(self) -> None:
         if not isinstance(self.enabled, bool):
@@ -251,6 +254,12 @@ class MartingaleSettings:
         if scope not in ("lane", "account"):
             raise ValueError("martingale.scope must be 'lane' or 'account'")
         object.__setattr__(self, "scope", scope)
+        if isinstance(self.max_concurrent_trades, bool) or not isinstance(
+            self.max_concurrent_trades, int
+        ):
+            raise ValueError("martingale.max_concurrent_trades must be an integer")
+        if self.max_concurrent_trades < 1:
+            raise ValueError("martingale.max_concurrent_trades must be >= 1")
         values: list[float] = []
         for index, raw in enumerate(self.amounts, start=1):
             if isinstance(raw, bool):
@@ -929,6 +938,7 @@ def _parse_martingale(raw: Any, label: str = "account") -> MartingaleSettings:
         "on_bust",
         "halt_scope",
         "scope",
+        "max_concurrent_trades",
     }
     unknown = set(raw) - allowed
     if unknown:
@@ -1004,6 +1014,21 @@ def _parse_martingale(raw: Any, label: str = "account") -> MartingaleSettings:
             raise SettingsError(
                 f"{label}.martingale.amounts must be an object or list"
             )
+    max_concurrent_raw = raw.get("max_concurrent_trades", 3)
+    if isinstance(max_concurrent_raw, bool):
+        raise SettingsError(
+            f"{label}.martingale.max_concurrent_trades must be an integer"
+        )
+    if isinstance(max_concurrent_raw, float) and not float(max_concurrent_raw).is_integer():
+        raise SettingsError(
+            f"{label}.martingale.max_concurrent_trades must be an integer"
+        )
+    try:
+        max_concurrent_trades = int(max_concurrent_raw)
+    except (TypeError, ValueError) as exc:
+        raise SettingsError(
+            f"{label}.martingale.max_concurrent_trades must be an integer"
+        ) from exc
     try:
         return MartingaleSettings(
             enabled=enabled,
@@ -1013,6 +1038,7 @@ def _parse_martingale(raw: Any, label: str = "account") -> MartingaleSettings:
             on_bust=str(raw.get("on_bust", "reset")),
             halt_scope=str(raw.get("halt_scope", "lane")),
             scope=str(raw.get("scope", "lane")),
+            max_concurrent_trades=max_concurrent_trades,
         )
     except ValueError as exc:
         raise SettingsError(f"{label}.martingale: {exc}") from exc
@@ -1627,6 +1653,15 @@ def load_settings(
         if trading_selected
         else 0
     )
+    if (
+        effective_max_open
+        and selected.martingale.enabled
+        and str(selected.martingale.scope).lower() == "account"
+    ):
+        effective_max_open = min(
+            effective_max_open,
+            max(1, int(selected.martingale.max_concurrent_trades)),
+        )
     return Settings(
         schema_version=int(schema_version),
         mode=mode,

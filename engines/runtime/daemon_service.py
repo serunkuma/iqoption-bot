@@ -896,6 +896,10 @@ class BridgeDaemonService:
                 except (asyncio.CancelledError, Exception):
                     pass
             self.collector.close()
+            try:
+                await self.coordinator.reset_ladder("daemon_shutdown")
+            except Exception:
+                LOGGER.exception("daemon shutdown martingale reset failed")
             for path in (self._registry_path, self._stop_marker):
                 try:
                     path.unlink()

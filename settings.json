@@ -1126,7 +1126,8 @@
         },
         "on_bust": "reset",
         "halt_scope": "lane",
-        "scope": "account"
+        "scope": "account",
+        "max_concurrent_trades": 3
       }
     },
     "tournament3": {

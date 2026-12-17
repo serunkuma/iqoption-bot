@@ -35,6 +35,9 @@ class CoordinatorProxy:
         message = {"op": str(op), **fields}
         return await self.bridge._request("coordinator", message, timeout=timeout)
 
+    async def reset_ladder(self, reason: str = "graceful_shutdown") -> Optional[dict]:
+        return await self.call("reset_ladder", reason=str(reason))
+
     async def state(self, symbol: Optional[str] = None) -> Optional[dict]:
         result = await self.call("state", symbol=symbol)
         if not isinstance(result, Mapping):

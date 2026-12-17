@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Optional
 
 from engines.contracts import RuntimeState, Signal
@@ -89,10 +90,26 @@ class PaperExecutionEngine:
             self._apply_shared_state(state)
 
     async def _admit_coordinator(
-        self, *, direction: str, stake: float, level: int, mode: str
-    ) -> Optional[str]:
+        self,
+        *,
+        direction: str,
+        stake: float,
+        level: int,
+        mode: str,
+        cautious: bool = False,
+        condition_action: str = "",
+    ) -> Optional[dict]:
         if self.coordinator is None:
-            return ""
+            return {
+                "token": "",
+                "stake": float(stake),
+                "level": int(level),
+                "kind": "standard",
+                "one_off": False,
+                "ladder_eligible": False,
+                "reason": "",
+                "allowed": True,
+            }
         try:
             result = await self.coordinator.admit_order(
                 run_id=self.run_id,
@@ -103,6 +120,8 @@ class PaperExecutionEngine:
                 mode=str(mode),
                 demo=False,
                 trade_id="",
+                cautious=bool(cautious),
+                condition_action=str(condition_action or ""),
             )
         except Exception:
             result = None
@@ -113,7 +132,10 @@ class PaperExecutionEngine:
             self._apply_shared_state(state)
         if not result.get("allowed"):
             return None
-        return str(result.get("token") or "")
+        token = str(result.get("token") or "")
+        if not token:
+            return None
+        return dict(result)
 
     async def on_signal(
         self,
@@ -157,16 +179,68 @@ class PaperExecutionEngine:
             )
         if not risk_decision.allowed:
             return None
-        stake = float(risk_decision.stake)
-        level = int(risk_decision.level)
-        admission_token = await self._admit_coordinator(
-            direction=direction,
-            stake=stake,
-            level=level,
-            mode=risk_decision.stake_mode,
+        snapshot = signal.context_snapshot or {}
+        condition = {}
+        if isinstance(snapshot, dict) and isinstance(snapshot.get("condition"), dict):
+            condition = dict(snapshot["condition"])
+        condition_action = str(condition.get("action") or "").strip().lower()
+        cautious = condition_action == "cautious" or (
+            str(getattr(risk_decision, "reason", "") or "")
+            == "condition_cautious_fixed"
         )
-        if admission_token is None:
+        admission = await self._admit_coordinator(
+            direction=direction,
+            stake=float(risk_decision.stake),
+            level=int(risk_decision.level),
+            mode=risk_decision.stake_mode,
+            cautious=cautious,
+            condition_action=condition_action,
+        )
+        if admission is None:
             return None
+        admission_token = str(admission.get("token") or "")
+        stake = float(admission.get("stake") or risk_decision.stake)
+        level = int(admission.get("level") or risk_decision.level)
+        ladder_kind = str(admission.get("kind") or "standard")
+        one_off = bool(admission.get("one_off", False))
+        ladder_eligible = bool(admission.get("ladder_eligible", False))
+        ladder_generation = int(admission.get("generation", 1) or 1)
+        if (
+            ladder_kind not in ("", "standard")
+            or abs(stake - float(risk_decision.stake)) > 1e-9
+            or level != int(risk_decision.level)
+        ):
+            details = dict(getattr(risk_decision, "details", {}) or {})
+            details.update(
+                {
+                    "ladder_kind": ladder_kind,
+                    "one_off": one_off,
+                    "ladder_eligible": ladder_eligible,
+                    "generation": ladder_generation,
+                    "coordinator_quote": {
+                        "stake": stake,
+                        "level": level,
+                        "reason": admission.get("reason"),
+                    },
+                }
+            )
+            risk_decision = replace(
+                risk_decision,
+                stake=stake,
+                level=level,
+                multiplier=(
+                    round(stake / float(risk_decision.base_stake), 6)
+                    if float(risk_decision.base_stake or 0) > 0
+                    else 1.0
+                ),
+                stake_mode=("fixed" if one_off else str(risk_decision.stake_mode)),
+                reason=(
+                    str(admission.get("reason") or risk_decision.reason)
+                    if ladder_kind not in ("", "standard")
+                    else risk_decision.reason
+                ),
+                details=details,
+            )
         self._sequence += 1
         trade = TradeRecord(
             # The lane is part of the id: five lanes share one run, so a
@@ -201,6 +275,10 @@ class PaperExecutionEngine:
                     signal.confidence_is_calibrated_probability
                 ),
                 "martingale_level": level,
+                "ladder_kind": ladder_kind,
+                "one_off": one_off,
+                "ladder_eligible": ladder_eligible,
+                "ladder_generation": ladder_generation,
                 "risk_decision": risk_decision.to_dict(),
                 **{
                     key: signal.context_snapshot.get(key)

@@ -20,6 +20,7 @@ import asyncio
 import logging
 import time
 from collections import deque
+from dataclasses import replace
 from typing import Any, Callable, Deque, Mapping, Optional
 
 from engines.contracts import RuntimeState, Signal
@@ -402,9 +403,20 @@ class BlitzExecutionEngine:
         stake: float,
         level: int,
         mode: str,
-    ) -> Optional[str]:
+        cautious: bool = False,
+        condition_action: str = "",
+    ) -> Optional[Mapping[str, Any]]:
         if self.coordinator is None:
-            return ""
+            return {
+                "token": "",
+                "stake": float(stake),
+                "level": int(level),
+                "kind": "standard",
+                "one_off": False,
+                "ladder_eligible": False,
+                "reason": "",
+                "allowed": True,
+            }
         try:
             result = await self.coordinator.admit_order(
                 run_id=self.run_id,
@@ -415,6 +427,8 @@ class BlitzExecutionEngine:
                 mode=str(mode),
                 demo=bool(self.demo),
                 trade_id="",
+                cautious=bool(cautious),
+                condition_action=str(condition_action or ""),
             )
         except Exception:
             LOGGER.exception("coordinator admission failed")
@@ -428,14 +442,14 @@ class BlitzExecutionEngine:
             self._event(
                 "order_skipped",
                 reason=str(result.get("reason") or "coordinator_denied"),
-                risk_decision=result,
+                risk_decision=dict(result),
             )
             return None
         token = str(result.get("token") or "")
         if not token:
             self._event("order_skipped", reason="coordinator_missing_token")
             return None
-        return token
+        return dict(result)
 
     async def _finish_coordinator(
         self,
@@ -546,8 +560,79 @@ class BlitzExecutionEngine:
                 risk_decision=risk_decision.to_dict(),
             )
             return None
-        stake = float(risk_decision.stake)
-        level = int(risk_decision.level)
+        direction = str(signal.direction).upper()
+        if direction not in ("CALL", "PUT"):
+            self._event("order_skipped", reason="invalid_direction")
+            return None
+        condition = {}
+        snapshot = signal.context_snapshot or {}
+        if isinstance(snapshot, Mapping):
+            raw_condition = snapshot.get("condition")
+            if isinstance(raw_condition, Mapping):
+                condition = dict(raw_condition)
+        condition_action = str(condition.get("action") or "").strip().lower()
+        cautious = condition_action == "cautious" or (
+            str(getattr(risk_decision, "reason", "") or "")
+            == "condition_cautious_fixed"
+        )
+        admission = await self._admit_coordinator(
+            direction=direction,
+            stake=float(risk_decision.stake),
+            level=int(risk_decision.level),
+            mode=risk_decision.stake_mode,
+            cautious=cautious,
+            condition_action=condition_action,
+        )
+        if admission is None:
+            return None
+        admission_token = str(admission.get("token") or "")
+        stake = float(admission.get("stake") or risk_decision.stake)
+        level = int(admission.get("level") or risk_decision.level)
+        ladder_kind = str(admission.get("kind") or "standard")
+        one_off = bool(admission.get("one_off", False))
+        ladder_eligible = bool(admission.get("ladder_eligible", False))
+        ladder_generation = int(admission.get("generation", 1) or 1)
+        if (
+            ladder_kind not in ("", "standard")
+            or abs(stake - float(risk_decision.stake)) > 1e-9
+            or level != int(risk_decision.level)
+        ):
+            decision_stake_mode = (
+                "fixed"
+                if one_off
+                else str(risk_decision.stake_mode)
+            )
+            details = dict(getattr(risk_decision, "details", {}) or {})
+            details.update(
+                {
+                    "ladder_kind": ladder_kind,
+                    "one_off": one_off,
+                    "ladder_eligible": ladder_eligible,
+                    "generation": ladder_generation,
+                    "coordinator_quote": {
+                        "stake": stake,
+                        "level": level,
+                        "reason": admission.get("reason"),
+                    },
+                }
+            )
+            risk_decision = replace(
+                risk_decision,
+                stake=stake,
+                level=level,
+                multiplier=(
+                    round(stake / float(risk_decision.base_stake), 6)
+                    if float(risk_decision.base_stake or 0) > 0
+                    else 1.0
+                ),
+                stake_mode=decision_stake_mode,
+                reason=(
+                    str(admission.get("reason") or risk_decision.reason)
+                    if ladder_kind not in ("", "standard")
+                    else risk_decision.reason
+                ),
+                details=details,
+            )
         decision = self._guard.check(
             now=float(tick_time),
             stake=stake,
@@ -557,22 +642,10 @@ class BlitzExecutionEngine:
             demo=bool(self._balance is not None and self._balance.is_demo),
         )
         if not decision.allowed:
+            await self._cancel_coordinator(admission_token)
             self._event("order_skipped", reason=decision.reason)
             if decision.reason in ("kill_switch", "not_demo"):
                 self._halt(decision.reason)
-            return None
-
-        direction = str(signal.direction).upper()
-        if direction not in ("CALL", "PUT"):
-            self._event("order_skipped", reason="invalid_direction")
-            return None
-        admission_token = await self._admit_coordinator(
-            direction=direction,
-            stake=stake,
-            level=level,
-            mode=risk_decision.stake_mode,
-        )
-        if admission_token is None:
             return None
         self._event(
             "order_intent",
@@ -580,6 +653,10 @@ class BlitzExecutionEngine:
             stake=stake,
             martingale_level=level,
             stake_mode=risk_decision.stake_mode,
+            ladder_kind=ladder_kind,
+            one_off=one_off,
+            ladder_eligible=ladder_eligible,
+            ladder_generation=ladder_generation,
             risk_decision=risk_decision.to_dict(),
             payout=payout_percent,
             duration=duration,
@@ -643,6 +720,14 @@ class BlitzExecutionEngine:
                 martingale_level=level,
                 risk_decision=risk_decision.to_dict(),
             ),
+        )
+        trade.signal_context.update(
+            {
+                "ladder_kind": ladder_kind,
+                "one_off": one_off,
+                "ladder_eligible": ladder_eligible,
+                "ladder_generation": ladder_generation,
+            }
         )
         self._active = trade
         self._coordinator_token = admission_token or None
@@ -760,6 +845,15 @@ class BlitzExecutionEngine:
                 state = outcome_report.get("state") or outcome_report.get("risk")
                 if isinstance(state, Mapping):
                     self._apply_shared_state(state)
+                self._event(
+                    "ladder_settlement",
+                    option_id=option_id,
+                    ladder_kind=outcome_report.get("ladder_kind"),
+                    ladder_effect=outcome_report.get("ladder_effect"),
+                    level_before=outcome_report.get("level_before"),
+                    level_after=outcome_report.get("level_after"),
+                    policy_outcome=outcome_report.get("policy_outcome"),
+                )
                 policy_label = str(outcome_report.get("policy_outcome") or "")
                 if policy_label == "bust_halt":
                     scope = str(outcome_report.get("halt_scope") or "lane")

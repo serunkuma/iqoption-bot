@@ -1711,6 +1711,13 @@ async def _run_paper_async(
 
     try:
         await client.connect()
+        if plans:
+            coordinator = getattr(client, "coordinator", None)
+            if coordinator is not None:
+                try:
+                    await coordinator.reset_ladder("startup_reset")
+                except Exception:
+                    LOGGER.exception("startup martingale ladder reset failed")
         register_active_runner(
             settings,
             run_id=run_id,
@@ -1880,6 +1887,14 @@ async def _run_paper_async(
                 lane.counters[key] += 1
                 if close_settlement.trade is not None:
                     session_stats.record_settlement(close_settlement.trade)
+        coordinator = getattr(client, "coordinator", None) if client is not None else None
+        if lanes and coordinator is not None:
+            try:
+                await coordinator.reset_ladder("graceful_shutdown")
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.exception("graceful martingale ladder reset failed")
         if (lanes or collectors) and client is not None and session_stats is not None:
             try:
                 final_payload = _heartbeat_payload(
@@ -2001,7 +2016,8 @@ def _run_check(settings: Settings) -> int:
             f"on ladder={ladder} max_level={martingale.max_level} "
             f"payout_rate={martingale.payout_rate:g} "
             f"full_exposure={sum(martingale.amounts):g} "
-            f"on_bust={martingale.on_bust} halt_scope={martingale.halt_scope}"
+            f"on_bust={martingale.on_bust} halt_scope={martingale.halt_scope} "
+            f"max_concurrent={martingale.max_concurrent_trades} scope={martingale.scope}"
         )
     else:
         martingale_text = "off"

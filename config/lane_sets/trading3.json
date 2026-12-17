@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "trading3",
+  "description": "Three tradable manual-profile lanes: US 2000, gold, crude oil",
+  "lanes": [
+    "US2000_N",
+    "XAUUSD_op",
+    "USOUSD_op"
+  ]
+}

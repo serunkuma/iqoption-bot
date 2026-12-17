@@ -142,7 +142,7 @@ Safety: pinned balance, one position per asset, account max-open and stake caps,
 
 ## Martingale and Risk
 
-Martingale is opt-in per account (`accounts.<name>.martingale`, 86% floor, `amounts.level_1 == stake`, contiguous increasing ladder, `max_level`, `on_bust=reset|halt`, `halt_scope=lane|account`, `scope=lane|account`); fixed stake is the default. `scope: account` shares one ladder across all trading lanes in the account; `scope: lane` keeps one per asset. The three `edge_low_*` probability bands are fixed only; dynamic stake amplification applies at `edge_moderate_1` (cap 1.25), `edge_moderate_2` (cap 1.5), `edge_high_1` (cap 1.75), and `edge_high_2` (cap 2.0). Fixed/martingale/dynamic are mutually exclusive and the base stake is the floor. Dynamic stake requires `playbook.enabled` with `shadow` or `enforce` and never exceeds available balance.
+Martingale is opt-in per account (`accounts.<name>.martingale`, 86% floor, `amounts.level_1 == stake`, contiguous increasing ladder, `max_level`, `on_bust=reset|halt`, `halt_scope=lane|account`, `scope=lane|account`, `max_concurrent_trades` default 3); fixed stake is the default. `scope: account` shares one ladder across all trading lanes in the account; `scope: lane` keeps one independent per asset. Account-scope concurrency: only the first trade admitted while the account is flat is the ladder-bearing anchor; while that anchor is open, additional trades (up to `min(account max_open_trades, martingale.max_concurrent_trades)`) are fixed base-stake one-offs at `martingale_level=1` and their settlements never alter the ladder. Cautious-condition trades are always fixed base-stake one-offs and never mutate the ladder. A cautious trade while flat does not occupy the anchor; the next normal trade can still be the ladder anchor. Draws hold the level/streak; a ladder-anchor loss advances the rung or bust-resets/halts per config. Ladder state is never carried across runs: coordinator startup and graceful runner shutdown reset both account and lane scopes to level 1; state is persisted at `data/trade/martingale-state.json` and transitions are audited in `data/trade/{account}-martingale.jsonl`. The three `edge_low_*` probability bands are fixed only; dynamic stake amplification applies at `edge_moderate_1` (cap 1.25), `edge_moderate_2` (cap 1.5), `edge_high_1` (cap 1.75), and `edge_high_2` (cap 2.0). Fixed/martingale/dynamic are mutually exclusive and the base stake is the floor. Dynamic stake requires `playbook.enabled` with `shadow` or `enforce` and never exceeds available balance.
 
 ```powershell
 # Calculate a ladder without writing files
@@ -151,11 +151,12 @@ Martingale is opt-in per account (`accounts.<name>.martingale`, 86% floor, `amou
 
 # Configure an account in settings.json (backup + atomic validate/write)
 .\.venv\Scripts\python.exe -m tools martingale set tournament2 --stake 5 --enable --dry-run
+.\.venv\Scripts\python.exe -m tools martingale set tournament2 --stake 3 --max-level 4 --scope account --max-concurrent-trades 3 --enable --dry-run
 .\.venv\Scripts\python.exe -m tools martingale show tournament2
 .\.venv\Scripts\python.exe -m tools martingale reset tournament2 --asset US2000_N
 ```
 
-Persisted ladder state lives in `data/trade/martingale-state.json`; keys include mode/account (`scope: account` uses the shared `ACCOUNT` key, `scope: lane` uses the asset). A draw keeps the level and loss streak. With `on_bust=reset` the ladder resets to level 1; `halt` stops the lane (`halt_scope=lane`) or account (`halt_scope=account`).
+Persisted ladder state lives in `data/trade/martingale-state.json`; keys include mode/account (`scope: account` uses the shared `ACCOUNT` key, `scope: lane` uses the asset). A draw keeps the level and loss streak. With `on_bust=reset` the ladder resets to level 1; `halt` stops the lane (`halt_scope=lane`) or account (`halt_scope=account`). Neither scope carries level across runs: startup and graceful shutdown reset ladders to level 1. Each admission/settlement/reset is recorded in `data/trade/{account}-martingale.jsonl` with token, kind (`ladder`, `concurrent_one_off`, `cautious_one_off`), generation, stake, level before/after, and ladder effect (`level_up`, `win`, `ignored_concurrent_one_off`, `ignored_cautious_one_off`, etc.).
 
 ---
 

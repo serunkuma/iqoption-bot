@@ -504,7 +504,7 @@ class AccountCoordinatorTest(unittest.IsolatedAsyncioTestCase):
         # second and fourth remain pending; first was settled, third cancelled
         self.assertEqual(2, snapshot["open_trades"] + snapshot["pending_orders"])
 
-    async def test_account_martingale_state_loaded_and_updated(self) -> None:
+    async def test_account_martingale_state_resets_on_startup_and_tracks_loss(self) -> None:
         settings = self._settings()
         state_path = self.root / "data" / "trade" / "martingale-state.json"
         state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -514,8 +514,8 @@ class AccountCoordinatorTest(unittest.IsolatedAsyncioTestCase):
                     "schema_version": 1,
                     "states": {
                         "live:tournament2:ACCOUNT": {
-                            "level": 2,
-                            "consecutive_losses": 1,
+                            "level": 3,
+                            "consecutive_losses": 2,
                             "max_level": 4,
                             "busts": 0,
                             "last_outcome": "loss",
@@ -553,16 +553,23 @@ class AccountCoordinatorTest(unittest.IsolatedAsyncioTestCase):
             encoding="utf-8",
         )
         coordinator = AccountCoordinator(settings)
+        # Persisted level 3 from a previous run must not carry over.
         state = await coordinator.risk_state("US2000_N")
-        self.assertEqual(2, state["current_level"])
-        self.assertEqual(7.0, state["current_amount"])
-        self.assertEqual(1, state["consecutive_losses"])
-        # A loss advances the shared account ladder for every lane.
-        token = (await coordinator.admit_order(
-            run_id="r1", symbol="XAUUSD_op", stake=7, direction="CALL", mode="live"
-        ))["token"]
+        self.assertEqual(1, state["current_level"])
+        self.assertEqual(3.0, state["current_amount"])
+        self.assertEqual(0, state["consecutive_losses"])
+        persisted_after_start = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertNotIn("live:tournament2:ACCOUNT", persisted_after_start.get("states", {}))
+        # A loss on the first ladder trade advances to level 2 (7.0).
+        admit = await coordinator.admit_order(
+            run_id="r1", symbol="XAUUSD_op", stake=3, direction="CALL", mode="live"
+        )
+        self.assertTrue(admit["allowed"])
+        self.assertEqual(3.0, admit["stake"])
+        self.assertEqual(1, admit["level"])
+        token = admit["token"]
         await coordinator.confirm_order(
-            token, {"symbol": "XAUUSD_op", "trade_id": "t2", "option_id": 2, "stake": 7}
+            token, {"symbol": "XAUUSD_op", "trade_id": "t2", "option_id": 2, "stake": 3}
         )
         loss = await coordinator.settle_order(
             token,
@@ -571,22 +578,21 @@ class AccountCoordinatorTest(unittest.IsolatedAsyncioTestCase):
                 "trade_id": "t2",
                 "option_id": 2,
                 "outcome": "loss",
-                "profit": -7.0,
-                "stake": 7.0,
+                "profit": -3.0,
+                "stake": 3.0,
                 "at": time.time(),
             },
         )
         self.assertEqual("level_up", loss["policy_outcome"])
-        self.assertEqual(3, loss["state"]["current_level"])
-        self.assertEqual(15.0, loss["state"]["current_amount"])
-        # Other asset sees the shared account level.
+        self.assertEqual(2, loss["state"]["current_level"])
+        self.assertEqual(7.0, loss["state"]["current_amount"])
         other = await coordinator.risk_state("USOUSD_op")
-        self.assertEqual(3, other["current_level"])
+        self.assertEqual(2, other["current_level"])
         ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
         self.assertEqual(6, ledger["trades"])
         self.assertEqual(3, ledger["losses"])
         persisted = json.loads(state_path.read_text(encoding="utf-8"))
-        self.assertEqual(3, persisted["states"]["live:tournament2:ACCOUNT"]["level"])
+        self.assertEqual(2, persisted["states"]["live:tournament2:ACCOUNT"]["level"])
 
     async def test_kill_switch_halts_and_blocks_all_lanes(self) -> None:
         settings = self._settings()
