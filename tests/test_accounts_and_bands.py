@@ -258,7 +258,7 @@ class ProbabilityBandPolicyTest(unittest.TestCase):
     def test_manual_mode_denies_unknown_probability(self) -> None:
         snapshot, event = snapshot_and_event()
         calibration = EventDrivenCalibration.load(
-            str(ROOT / "config" / "manual" / "scoring.json")
+            str(ROOT / "tests" / "fixtures" / "legacy_calibration.json")
         ).with_overrides({"decision": {"min_score_by_level": {1: 0.0, 2: 0.0, 3: 0.0}}})
         trigger = TriggerEngine(settings=None, calibration=calibration)
         decisions = []
@@ -285,7 +285,7 @@ class ProbabilityBandPolicyTest(unittest.TestCase):
     def test_manual_mode_denies_below_breakeven_probability(self) -> None:
         snapshot, event = snapshot_and_event()
         calibration = EventDrivenCalibration.load(
-            str(ROOT / "config" / "manual" / "scoring.json")
+            str(ROOT / "tests" / "fixtures" / "legacy_calibration.json")
         ).with_overrides({"decision": {"min_score_by_level": {1: 0.0, 2: 0.0, 3: 0.0}}})
         calibration = replace(
             calibration,
@@ -312,7 +312,7 @@ class ProbabilityBandPolicyTest(unittest.TestCase):
     def test_manual_mode_accepts_edge_low_probability(self) -> None:
         snapshot, event = snapshot_and_event()
         calibration = EventDrivenCalibration.load(
-            str(ROOT / "config" / "manual" / "scoring.json")
+            str(ROOT / "tests" / "fixtures" / "legacy_calibration.json")
         ).with_overrides({"decision": {"min_score_by_level": {1: 0.0, 2: 0.0, 3: 0.0}}})
         calibration = replace(
             calibration,

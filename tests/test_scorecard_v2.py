@@ -71,7 +71,6 @@ class ScorecardV2BundleTest(unittest.TestCase):
         axis_ids = [axis["id"] for axis in scorecard["axes"]]
         self.assertEqual(
             [
-                "location",
                 "context",
                 "trigger",
                 "structure",
@@ -215,8 +214,8 @@ class ScorecardV2BundleTest(unittest.TestCase):
         self.assertTrue(policy["playbook_sha256"])
         self.assertEqual("iq-manual-scorecard", policy["scorecard_id"])
         self.assertTrue(policy["scorecard_sha256"])
-        self.assertEqual(6, len(decision["scorecard"]["axes"]))
-        self.assertIn("components", decision["scorecard"]["axes"]["location"])
+        self.assertEqual(5, len(decision["scorecard"]["axes"]))
+        self.assertIn("components", decision["scorecard"]["axes"]["context"])
         self.assertIn("effective_score", decision["scorecard"])
         self.assertAlmostEqual(0.66, decision["scorecard"]["probability"], places=6)
         self.assertEqual(
@@ -365,7 +364,7 @@ class ManualV2RuntimeTest(unittest.TestCase):
             )
             bands = copy.deepcopy(load_matcher_policy().payload["probability_bands"])
             calibration = EventDrivenCalibration.load(
-                str(ROOT / "config" / "manual" / "scoring.json")
+                str(ROOT / "tests" / "fixtures" / "legacy_calibration.json")
             ).with_overrides(
                 {
                     "calibration": _profile_calibration(0.70),
@@ -413,9 +412,9 @@ class ManualV2RuntimeTest(unittest.TestCase):
             self.assertTrue(pb["policy"]["playbook_sha256"])
             self.assertTrue(pb["policy"]["scorecard_sha256"])
             self.assertTrue(pb["policy"]["bands_sha256"])
-            self.assertEqual(6, len(pb["scorecard"]["axes"]))
+            self.assertEqual(5, len(pb["scorecard"]["axes"]))
             self.assertIn("effective_score", pb["scorecard"])
-            self.assertIn("components", pb["scorecard"]["axes"]["location"])
+            self.assertIn("components", pb["scorecard"]["axes"]["context"])
             self.assertEqual("profile_calibration_table", pb["probability_source"])
             self.assertIn("expected_value", pb["risk_expectancy"])
             self.assertAlmostEqual(

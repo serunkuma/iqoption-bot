@@ -26,22 +26,28 @@ state below.
 - `settings.test.json` is a local gitignored full-copy sandbox selected by
   runner commands with `--test`; tools always read `settings.json`.
 - `config/manual/{asset}/search-policy.json` is the frozen per-asset v2 search
-  policy for `XAUUSD_op`, `US2000_N`, `USSPX500_N`, `USOUSD_op`, and `DXY`;
-  `scoring.json` is legacy offline defaults only. Coverage for discovery/holdout
-  comes from each asset's source synthetic tick corpus and for live validation
-  from the asset tick store; only scheduled-open UTC hours with at least one
-  tick count as active hours. The pre-v2 gold profiles were deleted; no v2
-  profiles are written/pinned yet. Feasible profiles would live at
-  `{asset}/{conservative,balanced,aggressive}.json` with profile-local
-  calibration, canonical break-even 8-band ladder, `condition_risk`, and all ten
-  families. There is no registry, router, auto-route, hysteresis, or mid-run
-  profile switching. Preflight: `tools manual check-search --asset <asset>`.
+  policy for `XAUUSD_op`, `US2000_N`, `USSPX500_N`, `USOUSD_op`, and `DXY`; the
+  legacy `scoring.json` and offline fit commands were removed. Coverage for
+  discovery/holdout comes from each asset's source synthetic tick corpus and for
+  live validation from the asset tick store; only scheduled-open UTC hours with
+  at least one tick count as active hours. Calibration uses stability-gated
+  family offsets (`family_offset_mode: stable`: selected across day-blocked
+  folds, same nonzero sign/value in >=3 folds, support >=3 discovery days, Brier
+  gain >=0.002, otherwise 0) plus preflight/search audit gates for final table
+  break-even reachability, realized OOF high-tail behavior, and offset
+  stability. Current preflight passes for all five assets; feasible profiles
+  written by search live at `{asset}/{conservative,balanced,aggressive}.json`
+  with profile-local calibration, canonical break-even 8-band ladder,
+  `condition_risk`, and all ten families, and no profile is pinned in the
+  committed `settings.json`. There is no registry, router, auto-route,
+  hysteresis, or mid-run profile switching. Preflight:
+  `tools manual check-search --asset <asset>`.
 - `config/risk/{asset}/risk-v1.json` holds pinned trained risk profiles
   (`condition_risk`); `signal_sets.trained_v4` / `trained_v4_live` require
   `risk_profiles.<symbol>` for every lane. Manual and trained share
   `ConditionRiskController`; v5 promotion should derive trained profiles from
-  package out-of-sample decisions (`tools manual fit-trained-risk` currently
-  derives discovery candidate profiles).
+  package out-of-sample decisions (current pinned v1 profiles remain
+  discovery-derived).
 - `config/playbooks/v2/` is the active hard-cut neutral bundle (10 production
   families, deterministic 15-point scorecard, canonical 8-band schema; no
   shared probability table, score offsets, or asset evidence);

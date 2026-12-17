@@ -46,17 +46,29 @@
   "breakeven": 0.537634,
   "calibration": {
     "day_blocked_oof": true,
-    "family_offset_min_brier_gain": 0.001,
+    "family_offset_min_brier_gain": 0.002,
     "family_offset_min_days": 3,
     "family_offset_min_support": 200,
+    "family_offset_mode": "stable",
     "family_offset_range": [
       -3,
       3
     ],
+    "family_offset_stability_min_folds": 3,
+    "family_offsets_enabled": true,
     "fit_split": "discovery",
     "method": "score_beta_binomial_pava_plus_family_offsets",
     "note": "Profile-local calibration; shared v2 scorecard/playbook stay neutral.",
+    "offset_note": "Stable family offsets: selected across day-blocked folds, require the same sign/mode in at least 3 folds, support on >=3 days, and >=0.002 Brier gain; unstable families forced 0.",
     "table_prior_strength": 20.0
+  },
+  "calibration_audit": {
+    "min_high_tail_decided": 30,
+    "min_high_tail_support_days": 2,
+    "require_final_table_clears_breakeven": true,
+    "require_high_tail_realized_win_rate_ge_breakeven": true,
+    "require_high_tail_support_across_days": true,
+    "require_stable_offsets": true
   },
   "description": "Frozen v2 manual profile search policy for one asset: neutral shared scorecard, profile-local asset calibration, discovery-only day-blocked OOF selection, fixed canonical break-even band ladder, hard tier constraints, and schedule-aware active hours from the coverage source.",
   "live_validation": {
@@ -65,7 +77,7 @@
   },
   "payout": 0.86,
   "policy_id": "manual-profile-search-v2-USSPX500_N",
-  "policy_sha256": "344f38c66ec6be39cf216363fc552c89803bf47dbdca26247b5161dab321c6ec",
+  "policy_sha256": "41eb231f14c3e0682d9f1a82334138c5426e87a0f4a26a94a0795609238f2427",
   "profile_output": "config/manual/USSPX500_N/{conservative,balanced,aggressive}.json",
   "schema_version": "1.0.0",
   "search_grid": {

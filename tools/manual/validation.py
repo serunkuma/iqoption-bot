@@ -8,17 +8,19 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
-from tools.manual.offline import PAYOUT
+from tools.manual.v2_profiles import PAYOUT
 from tools.manual.v2_profiles import (
     ANALYSIS_ROOT,
     BREAKEVEN,
     DEFAULT_PARQUET,
     MANUAL_CONFIG_ROOT,
     MIN_LIVE_DECIDED_WARNING,
+    FAMILY_OFFSET_MODE_STABLE,
     SPLIT_DATES,
     TIER_HOLDOUT_MIN,
     active_hour_breakdown,
     active_hours_for_split,
+    calibration_audit,
     default_parquet_for,
     fit_calibration,
     load_search_policy,
@@ -199,7 +201,10 @@ def validate_profiles(
             f"# Manual v2 profile validation — {asset}",
             "",
             f"Source `{parquet_path}`; payout {payout}. "
-            "Post-freeze read-only validation; holdout Dec 11 and live Dec 14–15.",
+            "Post-freeze read-only validation on policy dates: "
+            f"discovery {', '.join((policy.get('splits') or {}).get('discovery') or [])}; "
+            f"holdout {', '.join((policy.get('splits') or {}).get('holdout') or [])}; "
+            f"live {', '.join((policy.get('splits') or {}).get('live_validation') or [])}.",
             "No selection, calibration, or thresholds were changed here.",
             "",
             "| Tier | Split | Trades/h | Decided | Win% | EV | EV lower | Max DD | Streak |",
@@ -276,6 +281,8 @@ def check_search(
         "splits": {},
         "coverage": {},
         "discovery": {},
+        "infrastructure_ready": False,
+        "calibration_audit": {},
     }
     try:
         policy = load_search_policy(asset)
@@ -338,6 +345,7 @@ def check_search(
             report["coverage"][split] = {"error": str(exc)}
             reasons.append(f"{split} coverage: {exc}")
 
+    report["infrastructure_ready"] = not reasons
     if parquet.is_file():
         try:
             discovery_rows = _read_split(parquet, "discovery")
@@ -355,12 +363,30 @@ def check_search(
             if not prepared:
                 reasons.append("no discovery rows matched a v2 playbook")
             else:
+                offset_mode = str(
+                    ((policy.get("calibration") or {}).get("family_offset_mode"))
+                    or FAMILY_OFFSET_MODE_STABLE
+                )
                 calibration, rows = fit_calibration(
                     prepared,
                     asset=asset,
                     playbook_ids=[str(pb["id"]) for pb in playbooks],
                     total_max=int(bundle.scorecard.get("total_max_score") or 15),
+                    offsets_mode=offset_mode,
                 )
+                audit_config = policy.get("calibration_audit") or {}
+                audit = calibration_audit(
+                    calibration,
+                    rows,
+                    breakeven=BREAKEVEN,
+                    min_high_tail_decided=int(
+                        audit_config.get("min_high_tail_decided", 30)
+                    ),
+                    min_high_tail_days=int(
+                        audit_config.get("min_high_tail_support_days", 2)
+                    ),
+                )
+                reasons.extend(audit.get("failures") or [])
                 probs = [
                     float(row.get("_v2_oof_probability") or 0.0)
                     for row in rows
@@ -369,7 +395,8 @@ def check_search(
                     float(value)
                     for value in (calibration.get("probabilities_by_total") or {}).values()
                 ]
-                above = sum(1 for value in probs if value >= BREAKEVEN)
+                above = int(audit.get("oof_high_tail_predicted_rows") or 0)
+                report["calibration_audit"] = audit
                 report["discovery"] = {
                     "raw_rows": len(discovery_rows),
                     "matched_rows": len(rows),
@@ -381,16 +408,34 @@ def check_search(
                     ),
                     "calibration_id": calibration.get("calibration_id"),
                     "calibration_sha256": calibration.get("calibration_sha256"),
+                    "family_offset_mode": offset_mode,
                     "table_min_probability": min(table_values) if table_values else None,
                     "table_max_probability": max(table_values) if table_values else None,
+                    "final_table_clears_breakeven": audit.get(
+                        "final_table_clears_breakeven"
+                    ),
                     "max_oof_probability": max(probs) if probs else None,
                     "oof_probability_above_breakeven_rows": above,
+                    "oof_high_tail_realized_win_rate": audit.get(
+                        "oof_high_tail_realized_win_rate"
+                    ),
+                    "oof_high_tail_support_days": audit.get(
+                        "oof_high_tail_support_days"
+                    ),
+                    "oof_high_tail_supported": audit.get(
+                        "oof_high_tail_supported"
+                    ),
                     "family_offsets": dict(calibration.get("family_offsets") or {}),
-                    "calibration_clears_breakeven": bool(above > 0),
+                    "offsets_stable": audit.get("offsets_stable"),
+                    "calibration_clears_breakeven": bool(
+                        audit.get("ready_for_search")
+                    ),
+                    "gate_failures": list(audit.get("failures") or []),
                 }
         except Exception as exc:
             reasons.append(f"discovery calibration preflight failed: {exc}")
 
+    report["ready_for_search"] = not reasons
     report["ready"] = not reasons
     return report
 

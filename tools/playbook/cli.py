@@ -169,10 +169,6 @@ def _asset_schedules(settings) -> Dict[str, Any]:
     return schedules
 
 
-def _calibration():
-    return EventDrivenCalibration.load(str(ROOT / "config" / "manual" / "scoring.json"))
-
-
 def _tick_ranges(path: Path) -> Dict[str, Any]:
     rows = 0
     first: Optional[float] = None
@@ -424,7 +420,6 @@ def cmd_scan(args: argparse.Namespace) -> int:
         )
     settings = _settings()
     schedules = _asset_schedules(settings)
-    calibration = _calibration()
     assets = [asset for asset in ASSETS if not args.assets or asset in set(args.assets)]
     paths["discovery"].mkdir(parents=True, exist_ok=True)
     scan_manifest: Dict[str, Any] = {
@@ -441,17 +436,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
         lane_asset = next(
             (lane.asset for lane in settings.lanes if lane.symbol == asset), None
         )
-        if lane_asset is not None and lane_asset.pip_size is not None and lane_asset.min_tick_size is not None:
-            pip_size = float(lane_asset.pip_size)
-            min_tick = float(lane_asset.min_tick_size)
-        else:
-            try:
-                pip_size = calibration.pip_size(asset)
-                min_tick = calibration.min_tick_size(asset)
-            except ValueError as exc:
-                raise SystemExit(
-                    f"scan needs pip_size/min_tick_size for {asset} in settings lanes"
-                ) from exc
+        if lane_asset is None or lane_asset.pip_size is None or lane_asset.min_tick_size is None:
+            raise SystemExit(
+                f"scan needs pip_size/min_tick_size for {asset} in settings lanes"
+            )
+        pip_size = float(lane_asset.pip_size)
+        min_tick = float(lane_asset.min_tick_size)
         schedule = schedules.get(asset)
         asset_rows: List[Dict[str, Any]] = []
         asset_stats: Dict[str, Any] = {}

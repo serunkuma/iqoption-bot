@@ -12,10 +12,10 @@
   },
   "breakeven": 0.537634,
   "context_card_schema_version": "1.1.0",
-  "created_at": "2026-12-16T19:40:09Z",
+  "created_at": "2026-12-17T02:00:42Z",
   "excluded": [],
   "family_offset_policy": "profile_calibration_only",
-  "frozen_at": "2026-12-16T19:40:09Z",
+  "frozen_at": "2026-12-17T02:00:42Z",
   "global_vetoes": [
     {
       "field": "auction_state.label",

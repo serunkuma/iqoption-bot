@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -54,12 +54,8 @@ from engines.signal.event_driven.scorecard_v2 import (
     validate_profile_calibration,
 )
 from engines.market.schedule import TradingSchedule
-from tools.manual.offline import (
-    GATE_GRID,
-    PAYOUT,
-    _gate_failures,
-    _wilson,
-)
+
+PAYOUT = 0.86
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLE_ROOT = ROOT / "config" / "playbooks" / "v2"
@@ -126,6 +122,97 @@ TIER_STREAK = {"conservative": 5, "balanced": 7, "aggressive": 9}
 TIER_HOLDOUT_MIN = {"conservative": 220, "balanced": 260, "aggressive": 300}
 MIN_OOF_DECIDED = 300
 MIN_LIVE_DECIDED_WARNING = 30
+
+GATE_GRID = (
+    {
+        "enabled": True,
+        "veto_auction_states": ["unclear"],
+        "veto_volatility_states": [],
+        "veto_short_term_structures": [],
+        "veto_against_180s_trend": False,
+        "require_180s_walk": False,
+    },
+    {
+        "enabled": True,
+        "veto_auction_states": ["unclear"],
+        "veto_volatility_states": ["dead"],
+        "veto_short_term_structures": [],
+        "veto_against_180s_trend": False,
+        "require_180s_walk": True,
+    },
+    {
+        "enabled": True,
+        "veto_auction_states": ["unclear", "trend"],
+        "veto_volatility_states": ["dead"],
+        "veto_short_term_structures": [],
+        "veto_against_180s_trend": True,
+        "require_180s_walk": True,
+    },
+    {
+        "enabled": True,
+        "veto_auction_states": ["unclear"],
+        "veto_volatility_states": ["dead"],
+        "veto_short_term_structures": [],
+        "veto_against_180s_trend": True,
+        "require_180s_walk": True,
+    },
+)
+
+
+def _truthy(value: Any) -> Optional[bool]:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float) and math.isnan(value):
+        return None
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("true", "1", "yes"):
+            return True
+        if text in ("false", "0", "no"):
+            return False
+        return None
+    return bool(value)
+
+
+def _wilson(
+    wins: int, n: int, z: float = 1.96
+) -> Tuple[Optional[float], Optional[float]]:
+    if n <= 0:
+        return None, None
+    p = wins / n
+    denominator = 1.0 + z * z / n
+    center = (p + z * z / (2.0 * n)) / denominator
+    margin = (
+        z * math.sqrt((p * (1.0 - p) + z * z / (4.0 * n)) / n) / denominator
+    )
+    return max(0.0, center - margin), min(1.0, center + margin)
+
+
+def _gate_failures(row: Mapping[str, Any], gate: Mapping[str, Any]) -> List[str]:
+    if not gate.get("enabled", False):
+        return []
+    failures: List[str] = []
+    auction = row.get("auction_state.label")
+    if auction in (gate.get("veto_auction_states") or ()):
+        failures.append(f"auction_state_{auction}")
+    volatility = row.get("volatility.state")
+    if volatility in (gate.get("veto_volatility_states") or ()):
+        failures.append(f"volatility_{volatility}")
+    structure = row.get("structure.short_term")
+    if structure in (gate.get("veto_short_term_structures") or ()):
+        failures.append(f"structure_{structure}")
+    walk_available = bool(_truthy(row.get("tick_walk_180s.available")))
+    if gate.get("require_180s_walk") and not walk_available:
+        failures.append("missing_180s_walk")
+    if (
+        gate.get("veto_against_180s_trend")
+        and walk_available
+        and bool(_truthy(row.get("tick_walk_180s.against_side")))
+    ):
+        failures.append("against_180s_trend")
+    return failures
 
 
 def _round(value: Any, digits: int = 6) -> Optional[float]:
@@ -198,16 +285,32 @@ def search_policy_document(asset: str, payout: float = PAYOUT) -> Dict[str, Any]
         },
         "calibration": {
             "method": "score_beta_binomial_pava_plus_family_offsets",
+            "family_offset_mode": FAMILY_OFFSET_MODE_STABLE,
+            "family_offsets_enabled": True,
             "table_prior_strength": 20.0,
             "family_offset_range": [-3, 3],
             "family_offset_min_support": FAMILY_OFFSET_MIN_SUPPORT,
             "family_offset_min_days": FAMILY_OFFSET_MIN_DAYS,
-            "family_offset_min_brier_gain": FAMILY_OFFSET_MIN_BRIER_GAIN,
+            "family_offset_min_brier_gain": FAMILY_OFFSET_STABLE_MIN_BRIER_GAIN,
+            "family_offset_stability_min_folds": FAMILY_OFFSET_STABILITY_MIN_FOLDS,
             "fit_split": "discovery",
             "day_blocked_oof": True,
+            "offset_note": (
+                "Stable family offsets: selected across day-blocked folds, "
+                "require the same sign/mode in at least 3 folds, support on "
+                ">=3 days, and >=0.002 Brier gain; unstable families forced 0."
+            ),
             "note": (
                 "Profile-local calibration; shared v2 scorecard/playbook stay neutral."
             ),
+        },
+        "calibration_audit": {
+            "require_final_table_clears_breakeven": True,
+            "min_high_tail_decided": AUDIT_MIN_HIGH_TAIL_DECIDED,
+            "min_high_tail_support_days": AUDIT_MIN_HIGH_TAIL_DAYS,
+            "require_high_tail_realized_win_rate_ge_breakeven": True,
+            "require_stable_offsets": True,
+            "require_high_tail_support_across_days": True,
         },
         "bands": {
             "canonical_ids": list(CANONICAL_BAND_IDS),
@@ -714,90 +817,217 @@ def _lookup(table: Mapping[str, Any], effective: int) -> float:
     return max(0.0, min(1.0, float(value)))
 
 
+FAMILY_OFFSET_MODE_ZERO = "zero_baseline"
+FAMILY_OFFSET_MODE_STABLE = "stable"
+FAMILY_OFFSET_MODES = (FAMILY_OFFSET_MODE_ZERO, FAMILY_OFFSET_MODE_STABLE)
+FAMILY_OFFSET_STABILITY_MIN_FOLDS = 3
+FAMILY_OFFSET_STABLE_MIN_BRIER_GAIN = 0.002
+AUDIT_MIN_HIGH_TAIL_DECIDED = 30
+AUDIT_MIN_HIGH_TAIL_DAYS = 2
+
+
+def _stable_family_offsets(
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    days: Sequence[str],
+    playbook_ids: Sequence[str],
+    total_max: int,
+    prior_strength: float,
+    min_gain: float,
+    min_folds: int,
+) -> Tuple[Dict[str, int], Dict[str, Any], Dict[str, Dict[str, int]]]:
+    """Select only cross-fold stable integer family offsets.
+
+    Offsets are observed independently in each outer day-blocked fold, but a
+    nonzero value is accepted only when it appears in at least ``min_folds``
+    folds, has the same sign in every nonzero fold, and the family has support
+    on the required discovery days.  The accepted vector is then used unchanged
+    by every fold table and by the final all-discovery table.
+    """
+    day_list = [str(day) for day in days]
+    fold_selected: Dict[str, Dict[str, int]] = {}
+    fold_meta: Dict[str, Dict[str, Any]] = {}
+    for held in day_list:
+        train = [
+            row for row in rows if str(row.get("_v2_day") or "") != held
+        ]
+        train_days = [day for day in day_list if day != held]
+        offsets, meta = _select_family_offsets(
+            train,
+            days=train_days,
+            playbook_ids=playbook_ids,
+            total_max=total_max,
+            prior_strength=prior_strength,
+            min_gain=min_gain,
+        )
+        fold_selected[held] = dict(offsets)
+        fold_meta[held] = {
+            "observed_offsets": dict(offsets),
+            "offset_selection": {
+                key: {
+                    "n": value.get("n"),
+                    "supported": value.get("supported"),
+                    "selected": value.get("selected"),
+                    "brier_by_offset": value.get("brier_by_offset"),
+                }
+                for key, value in meta.items()
+            },
+        }
+    stable: Dict[str, int] = {}
+    families_meta: Dict[str, Any] = {}
+    required_days = min(FAMILY_OFFSET_MIN_DAYS, len(day_list))
+    for playbook_id in playbook_ids:
+        fam_rows = [
+            row
+            for row in rows
+            if str(row.get("_v2_playbook_id") or "") == str(playbook_id)
+            and int(row.get("_v2_outcome_code", -1)) in (0, 1)
+        ]
+        present_days = {
+            str(row.get("_v2_day") or "") for row in fam_rows
+        }
+        supported = (
+            len(fam_rows) >= FAMILY_OFFSET_MIN_SUPPORT
+            and len(present_days) >= required_days
+        )
+        values = [
+            int((fold_selected.get(day) or {}).get(playbook_id, 0))
+            for day in day_list
+        ]
+        nonzero_values = [value for value in values if value != 0]
+        counts = Counter(values)
+        mode_value, mode_count = counts.most_common(1)[0] if counts else (0, 0)
+        same_sign = all(
+            value == 0 or int(value) * int(mode_value) > 0
+            for value in values
+        )
+        stable_value = 0
+        if (
+            supported
+            and mode_value != 0
+            and mode_count >= int(min_folds)
+            and same_sign
+        ):
+            stable_value = int(mode_value)
+        stable[str(playbook_id)] = stable_value
+        families_meta[str(playbook_id)] = {
+            "n": len(fam_rows),
+            "days": len(present_days),
+            "supported": bool(supported),
+            "selected": int(stable_value),
+            "fold_values": {
+                day: int((fold_selected.get(day) or {}).get(playbook_id, 0))
+                for day in day_list
+            },
+            "stable": bool(stable_value != 0),
+            "stability_min_folds": int(min_folds),
+            "min_brier_gain": float(min_gain),
+        }
+    return stable, families_meta, fold_meta
+
+
 def fit_calibration(
     rows: Sequence[Mapping[str, Any]],
     *,
     asset: str,
     playbook_ids: Sequence[str],
-    total_max: int = 15,
+    total_max: int = 12,
     prior_strength: float = TABLE_PRIOR_STRENGTH,
+    offsets_mode: str = FAMILY_OFFSET_MODE_STABLE,
+    offset_min_gain: float = FAMILY_OFFSET_STABLE_MIN_BRIER_GAIN,
+    offset_stability_min_folds: int = FAMILY_OFFSET_STABILITY_MIN_FOLDS,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Fit asset-specific day-blocked OOF calibration and enrich rows.
 
-    Returns ``(calibration_block, rows_with_oof)``.  Each row receives
-    ``_v2_oof_probability`` and ``_v2_oof_effective_score`` from the fold model
-    that did not see its day.  The final calibration block is refit on all
-    discovery days after offset selection.
+    In ``stable`` mode family offsets are selected by day-blocked folds, accepted
+    only when consistent across folds and discovery days, and then frozen for
+    all OOF fold tables and the final all-discovery table.  ``zero_baseline``
+    forces all offsets to zero for diagnostic comparison.
     """
+    mode = str(offsets_mode)
+    if mode not in FAMILY_OFFSET_MODES:
+        raise ValueError(
+            f"unsupported calibration offsets_mode: {offsets_mode!r}; "
+            f"expected one of {FAMILY_OFFSET_MODES}"
+        )
     days = sorted(
         {str(row.get("_v2_day") or "") for row in rows if row.get("_v2_day")}
     )
     if not days:
         raise ValueError("calibration requires discovery day labels")
     enriched = [dict(row) for row in rows]
-    oof_predictions: Dict[int, float] = {}
+    if mode == FAMILY_OFFSET_MODE_ZERO:
+        stable_offsets = {str(playbook_id): 0 for playbook_id in playbook_ids}
+        family_meta = {
+            str(playbook_id): {
+                "n": 0,
+                "days": 0,
+                "supported": False,
+                "selected": 0,
+                "fold_values": {day: 0 for day in days},
+                "stable": False,
+                "stability_min_folds": int(offset_stability_min_folds),
+                "min_brier_gain": float(offset_min_gain),
+            }
+            for playbook_id in playbook_ids
+        }
+        fold_selected_meta: Dict[str, Any] = {
+            held: {
+                "observed_offsets": dict(stable_offsets),
+                "offset_selection": {"mode": FAMILY_OFFSET_MODE_ZERO, "stable": True},
+            }
+            for held in days
+        }
+    else:
+        stable_offsets, family_meta, fold_selected_meta = _stable_family_offsets(
+            enriched,
+            days=days,
+            playbook_ids=playbook_ids,
+            total_max=total_max,
+            prior_strength=prior_strength,
+            min_gain=float(offset_min_gain),
+            min_folds=int(offset_stability_min_folds),
+        )
+    # Fit fold tables with the frozen stable offsets, then predict held day.
     fold_meta: Dict[str, Any] = {}
     for held in days:
         train = [
             row for row in enriched if str(row.get("_v2_day") or "") != held
         ]
-        train_days = [day for day in days if day != held]
-        fold_offsets, fold_offset_meta = _select_family_offsets(
-            train,
-            days=train_days,
-            playbook_ids=playbook_ids,
-            total_max=total_max,
-            prior_strength=prior_strength,
-        )
         fold_table, fold_table_meta = fit_table(
             train,
-            offsets=fold_offsets,
+            offsets=stable_offsets,
             total_max=total_max,
             prior_strength=prior_strength,
         )
         fold_meta[held] = {
-            "offsets": fold_offsets,
-            "offset_selection": {
-                key: {
-                    "n": value.get("n"),
-                    "supported": value.get("supported"),
-                    "selected": value.get("selected"),
-                }
-                for key, value in fold_offset_meta.items()
-            },
+            **fold_selected_meta.get(held, {}),
+            "offsets": dict(stable_offsets),
             "table_fit": {
                 "n": fold_table_meta.get("n"),
                 "wins": fold_table_meta.get("wins"),
                 "prior_mean": fold_table_meta.get("prior_mean"),
+                "scores": fold_table_meta.get("scores"),
             },
         }
         for idx, row in enumerate(enriched):
             if str(row.get("_v2_day") or "") != held:
                 continue
             playbook_id = str(row.get("_v2_playbook_id") or "")
-            offset = int(fold_offsets.get(playbook_id, 0) or 0)
+            offset = int(stable_offsets.get(playbook_id, 0) or 0)
             effective = _effective(
                 int(row.get("_v2_total_score", 0)), offset, total_max
             )
             probability = _lookup(fold_table, effective)
-            oof_predictions[idx] = probability
             row["_v2_oof_probability"] = round(probability, 6)
             row["_v2_oof_effective_score"] = int(effective)
-    # Final offsets/table on all discovery days.
-    final_offsets, offset_meta = _select_family_offsets(
-        enriched,
-        days=days,
-        playbook_ids=playbook_ids,
-        total_max=total_max,
-        prior_strength=prior_strength,
-    )
+    final_offsets = dict(stable_offsets)
     final_table, final_table_meta = fit_table(
         enriched,
         offsets=final_offsets,
         total_max=total_max,
         prior_strength=prior_strength,
     )
-    # OOF metrics.
     errors: List[float] = []
     logloss_terms: List[float] = []
     wins = 0
@@ -806,7 +1036,7 @@ def fit_calibration(
         code = int(row.get("_v2_outcome_code", -1))
         if code not in (0, 1):
             continue
-        p = float(oof_predictions.get(idx, 0.5))
+        p = float(row.get("_v2_oof_probability") or 0.5)
         y = 1.0 if code == 1 else 0.0
         errors.append((p - y) ** 2)
         logloss_terms.append(
@@ -835,10 +1065,13 @@ def fit_calibration(
         "probabilities_by_total": final_table,
         "family_offsets": dict(sorted(final_offsets.items())),
         "support": {
+            "family_offset_mode": mode,
+            "family_offset_stable": True,
             "family_offset_min_support": FAMILY_OFFSET_MIN_SUPPORT,
             "family_offset_min_days": FAMILY_OFFSET_MIN_DAYS,
-            "family_offset_min_brier_gain": FAMILY_OFFSET_MIN_BRIER_GAIN,
-            "families": offset_meta,
+            "family_offset_min_brier_gain": float(offset_min_gain),
+            "family_offset_stability_min_folds": int(offset_stability_min_folds),
+            "families": family_meta,
         },
         "day_blocked_oof": {
             **oof_metrics,
@@ -853,7 +1086,14 @@ def fit_calibration(
         "derivation": {
             "source_split": "discovery",
             "source_days": days,
-            "method": "nested_day_blocked_oof_beta_binomial_pava_plus_family_offsets",
+            "method": (
+                "day_blocked_oof_beta_binomial_pava_stable_family_offsets"
+                if mode == FAMILY_OFFSET_MODE_STABLE
+                else "day_blocked_oof_beta_binomial_pava_zero_offsets"
+            ),
+            "offsets_mode": mode,
+            "offset_min_gain": float(offset_min_gain),
+            "offset_stability_min_folds": int(offset_stability_min_folds),
             "prior_strength": float(prior_strength),
         },
         "payout_rate": PAYOUT,
@@ -875,6 +1115,130 @@ def fit_calibration(
     normalized = validate_profile_calibration(calibration)
     normalized["calibration_sha256"] = canonical_json_sha(normalized)
     return normalized, enriched
+
+
+def calibration_audit(
+    calibration: Mapping[str, Any],
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    breakeven: float = BREAKEVEN,
+    min_high_tail_decided: int = AUDIT_MIN_HIGH_TAIL_DECIDED,
+    min_high_tail_days: int = AUDIT_MIN_HIGH_TAIL_DAYS,
+) -> Dict[str, Any]:
+    """Audit deployable calibration + realized high-tail OOF support."""
+    table = calibration.get("probabilities_by_total") or {}
+    table_values = [float(value) for value in table.values()]
+    final_max = max(table_values) if table_values else None
+    high_table_scores = [
+        score
+        for score, value in table.items()
+        if float(value) >= float(breakeven)
+    ]
+    final_clears = bool(final_max is not None and final_max >= float(breakeven))
+    high_rows: List[Mapping[str, Any]] = []
+    high_days: Dict[str, int] = defaultdict(int)
+    day_stats: Dict[str, Dict[str, Any]] = {}
+    day_groups: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
+    for row in rows:
+        if int(row.get("_v2_outcome_code", -1)) not in (0, 1):
+            continue
+        day = str(row.get("_v2_day") or "unknown")
+        day_groups[day].append(row)
+        probability = float(row.get("_v2_oof_probability") or 0.0)
+        if probability >= float(breakeven):
+            high_rows.append(row)
+            high_days[day] += 1
+    high_decided = len(high_rows)
+    high_wins = sum(1 for row in high_rows if int(row.get("_v2_outcome_code", 0)) == 1)
+    high_losses = high_decided - high_wins
+    high_win_rate = high_wins / high_decided if high_decided else None
+    high_pred_mean = (
+        sum(float(row.get("_v2_oof_probability") or 0.0) for row in high_rows)
+        / high_decided
+        if high_decided
+        else None
+    )
+    high_low, high_high = _wilson(high_wins, high_decided)
+    for day, group in day_groups.items():
+        wins = sum(1 for row in group if int(row.get("_v2_outcome_code", 0)) == 1)
+        mean_p = sum(float(row.get("_v2_oof_probability") or 0.0) for row in group) / len(group)
+        day_stats[day] = {
+            "decided": len(group),
+            "wins": wins,
+            "actual_win_rate": round(wins / len(group), 6) if group else None,
+            "mean_predicted": round(mean_p, 6),
+            "high_tail_rows": int(high_days.get(day, 0)),
+        }
+    support_days = sum(1 for day, count in high_days.items() if count > 0)
+    tail_supported = bool(
+        high_decided >= int(min_high_tail_decided)
+        and support_days >= int(min_high_tail_days)
+    )
+    tail_realized_clears = bool(
+        high_win_rate is not None and high_win_rate >= float(breakeven)
+    )
+    offsets = calibration.get("family_offsets") or {}
+    nonzero_offsets = {
+        str(key): int(value)
+        for key, value in offsets.items()
+        if int(value or 0) != 0
+    }
+    support_meta = calibration.get("support") or {}
+    offsets_stable = bool(
+        not nonzero_offsets
+        or support_meta.get("family_offset_stable", False)
+    )
+    failures: List[str] = []
+    if not final_clears:
+        failures.append(
+            f"final calibration table max {final_max} is below break-even {breakeven}"
+        )
+    if not offsets_stable:
+        failures.append("family offsets are not stable across discovery folds")
+    if not tail_supported:
+        failures.append(
+            f"OOF high-tail support too thin: decided={high_decided}, "
+            f"days={support_days} (need {min_high_tail_decided} rows across "
+            f"{min_high_tail_days} days)"
+        )
+    if high_decided and not tail_realized_clears:
+        failures.append(
+            f"OOF high-tail realized win rate {high_win_rate} is below "
+            f"break-even {breakeven}"
+        )
+    return {
+        "breakeven": float(breakeven),
+        "final_table_max_probability": final_max,
+        "final_table_clears_breakeven": final_clears,
+        "final_table_scores_at_or_above_breakeven": high_table_scores,
+        "family_offsets": dict(offsets),
+        "nonzero_family_offsets": nonzero_offsets,
+        "offsets_stable": offsets_stable,
+        "oof_high_tail_predicted_rows": high_decided,
+        "oof_high_tail_wins": high_wins,
+        "oof_high_tail_losses": high_losses,
+        "oof_high_tail_predicted_mean": (
+            None if high_pred_mean is None else round(high_pred_mean, 6)
+        ),
+        "oof_high_tail_realized_win_rate": (
+            None if high_win_rate is None else round(high_win_rate, 6)
+        ),
+        "oof_high_tail_wilson_low": (
+            None if high_low is None else round(float(high_low), 6)
+        ),
+        "oof_high_tail_wilson_high": (
+            None if high_high is None else round(float(high_high), 6)
+        ),
+        "oof_high_tail_support_days": support_days,
+        "oof_high_tail_support_by_day": dict(sorted(high_days.items())),
+        "oof_high_tail_supported": tail_supported,
+        "oof_high_tail_realized_clears_breakeven": tail_realized_clears,
+        "min_high_tail_decided": int(min_high_tail_decided),
+        "min_high_tail_days": int(min_high_tail_days),
+        "by_day": dict(sorted(day_stats.items())),
+        "ready_for_search": not failures,
+        "failures": failures,
+    }
 
 
 def profile_probability(

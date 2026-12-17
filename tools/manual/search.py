@@ -34,11 +34,13 @@ from tools.manual.v2_profiles import (
     all_event_families,
     band_derivation_v2,
     bands_from_floor,
+    calibration_audit,
     canonical_json_sha,
     condition_metrics,
     condition_policy_v2,
     default_parquet_for,
     fit_calibration,
+    FAMILY_OFFSET_MODE_STABLE,
     load_search_policy,
     load_v2_bundle_policy,
     make_profile_payload,
@@ -48,7 +50,7 @@ from tools.manual.v2_profiles import (
     simulate_v2,
     write_search_policy,
 )
-from tools.manual.offline import GATE_GRID, PAYOUT, _wilson
+from tools.manual.v2_profiles import GATE_GRID, PAYOUT, _wilson
 
 COOLDOWN_GRID = (45.0, 60.0, 75.0)
 ALLOW_THRESHOLDS = (0.54, 0.53, 0.52, 0.51, 0.50)
@@ -216,12 +218,18 @@ def search_profiles(
     )
     if not prepared_all:
         raise ValueError("no discovery rows matched a v2 playbook")
+    offset_mode = str(
+        ((policy_payload.get("calibration") or {}).get("family_offset_mode"))
+        or FAMILY_OFFSET_MODE_STABLE
+    )
     calibration, rows = fit_calibration(
         prepared_all,
         asset=asset,
         playbook_ids=playbook_ids,
         total_max=int(bundle.scorecard.get("total_max_score") or 15),
+        offsets_mode=offset_mode,
     )
+    audit = calibration_audit(calibration, rows, breakeven=BREAKEVEN)
     metrics = condition_metrics(rows, payout=payout)
     policies = _policy_candidates(metrics)
     bands = bands_from_floor(BREAKEVEN)
@@ -242,11 +250,8 @@ def search_profiles(
     tiers = ("conservative", "balanced", "aggressive")
     feasible_candidates: Dict[str, List[Dict[str, Any]]] = {tier: [] for tier in tiers}
     evaluated = 0
-    above_floor_rows = sum(
-        1
-        for row in rows
-        if (row.get("_v2_oof_probability") or 0.0) >= BREAKEVEN
-    )
+    above_floor_rows = int(audit.get("oof_high_tail_predicted_rows") or 0)
+    search_gate_ready = bool(audit.get("ready_for_search"))
     # If no discovery OOF probability clears break-even, no profile can trade
     # under the no-below-break-even band rule.  Still evaluate once so the
     # report carries the exact zero metrics and remains honest.
@@ -261,7 +266,7 @@ def search_profiles(
     # Avoid explosive duplicate work for identical policy signatures.
     seen_condition_payloads: Dict[str, Dict[str, Any]] = {}
     for run_index, (policy, gate_index, cooldown, risk_budget) in enumerate(search_runs):
-        if above_floor_rows == 0:
+        if not search_gate_ready:
             break
         cache_key = canonical_json_sha(
             {
@@ -358,6 +363,11 @@ def search_profiles(
             "active_hour_coverage": coverage_breakdown,
             "oof_probability_above_breakeven_rows": above_floor_rows,
         },
+        "calibration_audit": audit,
+        "search_gate": {
+            "ready": search_gate_ready,
+            "failures": list(audit.get("failures") or []),
+        },
         "calibration": {
             "calibration_id": calibration.get("calibration_id"),
             "calibration_sha256": calibration.get("calibration_sha256"),
@@ -399,6 +409,9 @@ def search_profiles(
                 "reason": (
                     "no discovery OOF candidate met hard constraints, all-family "
                     "fixed rule, break-even floors, and strict tier rate ordering"
+                    if search_gate_ready
+                    else "calibration/preflight gate failed: "
+                    + "; ".join(audit.get("failures") or [])
                 ),
             }
             continue
@@ -436,6 +449,7 @@ def search_profiles(
                     policy_payload.get("policy_sha256")
                     or canonical_json_sha(policy_payload)
                 ),
+                "calibration_audit": audit,
                 "calibration_id": calibration_for_profile.get("calibration_id"),
                 "calibration_sha256": calibration_for_profile.get(
                     "calibration_sha256"

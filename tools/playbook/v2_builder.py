@@ -87,123 +87,27 @@ def _axis(
 
 
 def scorecard_axes() -> List[Dict[str, Any]]:
-    """Explicit deterministic point rules for the shared v2 scorecard.
+    """Validated deterministic integer-point rules for the shared v2 scorecard.
 
-    Every component is binary (points or 0) and reads a causal context-card
-    field. Missing fields simply do not match; nothing is imputed.
+    Rules were revised from discovery-only cross-asset component audits and
+    selected for stable directional lift across assets and days.  Path
+    features are oriented in the candidate's profit direction, so an adverse
+    immediate pre-trigger impulse is the positive evidence component.
     """
     return [
-        _axis(
-            "location",
-            "Location",
-            3,
-            "Is the candidate at a meaningful reference with distance from value?",
-            [
-                {
-                    "id": "outside_value",
-                    "points": 1,
-                    "when": {
-                        "field": "location.outside_value_atr",
-                        "op": "abs_gte",
-                        "value": 0.10,
-                    },
-                },
-                {
-                    "id": "range_extreme",
-                    "points": 1,
-                    "when": {
-                        "any": [
-                            {
-                                "field": "location.range_pos_8",
-                                "op": "lte",
-                                "value": 0.25,
-                            },
-                            {
-                                "field": "location.range_pos_8",
-                                "op": "gte",
-                                "value": 0.75,
-                            },
-                        ]
-                    },
-                },
-                {
-                    "id": "distance_from_poc",
-                    "points": 1,
-                    "when": {
-                        "field": "location.distances_atr.dist_poc_3_atr",
-                        "op": "abs_gte",
-                        "value": 0.50,
-                    },
-                },
-            ],
-        ),
         _axis(
             "context",
             "Context",
             3,
-            "Does the auction state support this reading?",
+            "Is the candidate at a probe auction state?",
             [
                 {
-                    "id": "auction_primary_support",
-                    "points": 1,
-                    "when": {
-                        "any": [
-                            {
-                                "all": [
-                                    {
-                                        "field": "reading",
-                                        "op": "eq",
-                                        "value": "continuation",
-                                    },
-                                    {
-                                        "field": "auction_state.label",
-                                        "op": "in",
-                                        "value": ["trend", "acceptance"],
-                                    },
-                                ]
-                            },
-                            {
-                                "all": [
-                                    {
-                                        "field": "reading",
-                                        "op": "eq",
-                                        "value": "rotation",
-                                    },
-                                    {
-                                        "field": "auction_state.label",
-                                        "op": "in",
-                                        "value": ["balance", "rejection"],
-                                    },
-                                ]
-                            },
-                        ]
-                    },
-                },
-                {
                     "id": "auction_probe_support",
-                    "points": 1,
+                    "points": 3,
                     "when": {
                         "field": "auction_state.label",
                         "op": "eq",
                         "value": "probe",
-                    },
-                },
-                {
-                    "id": "value_area_overlap",
-                    "points": 1,
-                    "when": {
-                        "any": [
-                            {
-                                "field": "auction_state.evidence.va_overlap_3v7",
-                                "op": "gte",
-                                "value": 0.55,
-                            },
-                            {
-                                "field": "structure.va_overlap_3v7",
-                                "op": "gte",
-                                "value": 0.55,
-                            },
-                        ]
                     },
                 },
             ],
@@ -211,61 +115,16 @@ def scorecard_axes() -> List[Dict[str, Any]]:
         _axis(
             "trigger",
             "Trigger",
-            3,
-            "Is there explicit acceptance, outside-time, or favorable impulse evidence?",
+            1,
+            "Is acceptance time short at the trigger?",
             [
                 {
-                    "id": "acceptance_time",
+                    "id": "low_acceptance_time",
                     "points": 1,
                     "when": {
                         "field": "auction_state.evidence.acceptance_time_ratio",
-                        "op": "gte",
-                        "value": 0.50,
-                    },
-                },
-                {
-                    "id": "time_outside_value",
-                    "points": 1,
-                    "when": {
-                        "field": "auction_state.evidence.time_outside_value_8",
-                        "op": "gte",
-                        "value": 0.50,
-                    },
-                },
-                {
-                    "id": "favorable_impulse",
-                    "points": 1,
-                    "when": {
-                        "any": [
-                            {
-                                "all": [
-                                    {
-                                        "field": "direction",
-                                        "op": "eq",
-                                        "value": "CALL",
-                                    },
-                                    {
-                                        "field": "tick_walk_180s.final_30s_impulse_atr3",
-                                        "op": "gte",
-                                        "value": 0.25,
-                                    },
-                                ]
-                            },
-                            {
-                                "all": [
-                                    {
-                                        "field": "direction",
-                                        "op": "eq",
-                                        "value": "PUT",
-                                    },
-                                    {
-                                        "field": "tick_walk_180s.final_30s_impulse_atr3",
-                                        "op": "lte",
-                                        "value": -0.25,
-                                    },
-                                ]
-                            },
-                        ]
+                        "op": "lte",
+                        "value": 0.20,
                     },
                 },
             ],
@@ -274,114 +133,83 @@ def scorecard_axes() -> List[Dict[str, Any]]:
             "structure",
             "Structure",
             2,
-            "Is the short-term structure aligned or has a breakout failed?",
+            "Does structure show a failed breakout or mixed short-term read?",
             [
                 {
-                    "id": "clear_short_term",
+                    "id": "failed_breakout",
                     "points": 1,
                     "when": {
-                        "field": "structure.short_term",
-                        "op": "in",
-                        "value": ["HH/HL", "LH/LL"],
+                        "field": "structure.failed_breakout",
+                        "op": "is_true",
                     },
                 },
                 {
-                    "id": "breakout_or_failed_breakout",
+                    "id": "short_term_mixed",
                     "points": 1,
                     "when": {
-                        "any": [
-                            {
-                                "field": "structure.breakout_state",
-                                "op": "in",
-                                "value": [
-                                    "breaking_up",
-                                    "breaking_down",
-                                    "failed_up",
-                                    "failed_down",
-                                ],
-                            },
-                            {
-                                "field": "structure.failed_breakout",
-                                "op": "is_true",
-                            },
-                        ]
+                        "field": "structure.short_term",
+                        "op": "eq",
+                        "value": "mixed",
                     },
                 },
             ],
         ),
         _axis(
             "volatility_session",
-            "Volatility / session",
-            2,
-            "Is volatility suitable and the session phase tradable?",
+            "Volatility / Session",
+            1,
+            "Is volatility contracting or stable rather than expanding?",
             [
                 {
-                    "id": "tradable_volatility",
+                    "id": "non_expanding_volatility",
                     "points": 1,
                     "when": {
                         "field": "volatility.state",
                         "op": "in",
-                        "value": ["active", "expanding", "stable"],
-                    },
-                },
-                {
-                    "id": "tradable_session",
-                    "points": 1,
-                    "when": {
-                        "field": "session.phase",
-                        "op": "in",
-                        "value": ["first_hour", "midday", "open", "close"],
+                        "value": ["contracting", "stable"],
                     },
                 },
             ],
         ),
         _axis(
             "path_180s",
-            "Path / 180s walk",
-            2,
-            "Does the 180s pre-trigger walk support the candidate side?",
+            "Path 180s",
+            8,
+            "Did the pre-trigger tick path move against the candidate?",
             [
                 {
-                    "id": "walk_side_relation",
-                    "points": 1,
+                    "id": "last_tick_reversal",
+                    "points": 4,
                     "when": {
-                        "any": [
-                            {
-                                "all": [
-                                    {
-                                        "field": "reading",
-                                        "op": "eq",
-                                        "value": "continuation",
-                                    },
-                                    {
-                                        "field": "tick_walk_180s.aligned_with_side",
-                                        "op": "is_true",
-                                    },
-                                ]
-                            },
-                            {
-                                "all": [
-                                    {
-                                        "field": "reading",
-                                        "op": "eq",
-                                        "value": "rotation",
-                                    },
-                                    {
-                                        "field": "tick_walk_180s.against_side",
-                                        "op": "is_true",
-                                    },
-                                ]
-                            },
-                        ]
+                        "field": "path_feature.path_last_tick_impulse_atr3",
+                        "op": "lte",
+                        "value": -0.10,
                     },
                 },
                 {
-                    "id": "walk_persistence",
+                    "id": "two_tick_reversal",
                     "points": 1,
                     "when": {
-                        "field": "tick_walk_180s.trend_persistence",
-                        "op": "gte",
-                        "value": 0.50,
+                        "field": "path_feature.path_favorable_2_atr3",
+                        "op": "lte",
+                        "value": -0.15,
+                    },
+                },
+                {
+                    "id": "grade_reversal",
+                    "points": 1,
+                    "when": {
+                        "field": "path_feature.path_grade_sum_favorable",
+                        "op": "lte",
+                        "value": -0.28,
+                    },
+                },
+                {
+                    "id": "walk_against_side",
+                    "points": 2,
+                    "when": {
+                        "field": "tick_walk_180s.against_side",
+                        "op": "is_true",
                     },
                 },
             ],

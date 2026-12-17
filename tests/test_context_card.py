@@ -329,7 +329,7 @@ class ContextCardTriggerAndLedgerTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        self.calibration = EventDrivenCalibration.load("config/manual/scoring.json")
+        self.calibration = EventDrivenCalibration.load("tests/fixtures/legacy_calibration.json")
 
     def tearDown(self) -> None:
         self._tmp.cleanup()

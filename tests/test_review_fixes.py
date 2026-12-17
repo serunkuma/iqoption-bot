@@ -167,7 +167,7 @@ class CandidateFamilyCoexistenceTest(unittest.TestCase):
 class ManualModeGateTest(unittest.TestCase):
     def _calibration(self):
         calibration = EventDrivenCalibration.load(
-            str(ROOT / "config" / "manual" / "scoring.json")
+            str(ROOT / "tests" / "fixtures" / "legacy_calibration.json")
         )
         calibration = calibration.with_overrides(
             {"decision": {"min_score_by_level": {1: 0.0, 2: 0.0, 3: 0.0}}}

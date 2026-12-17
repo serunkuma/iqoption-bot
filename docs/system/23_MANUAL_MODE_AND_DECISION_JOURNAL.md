@@ -59,7 +59,8 @@ filter threshold as the primary gate and journals the rubric probability
 separately when available; the active 8-band table is journaled as
 `probability_band` and caps dynamic stake. Existing trained risk profiles are
 untouched and use the global 8-band fallback; pre-v2 gold manual profile files
-were deleted and no profile is currently pinned.
+were deleted, feasible v2 profiles are discovered-search outputs only, and no
+manual profile is pinned in the committed `settings.json`.
 
 Coexistence contracts:
 
@@ -140,13 +141,16 @@ Manual mode can be automated without mutating files during a run:
   state changes; profile/calibration/wiring stay static.
 - Offline v2 profile search and validation (`tools manual check-search`,
   `tools manual search-profiles`, `tools manual validate-profiles`) use per-asset
-  policies and schedule-aware active hours from asset coverage sources. Search
-  fits/selects on discovery day-blocked OOF only under hard tier constraints,
-  freezes the profile before a single report-only holdout/live evaluation, and
-  leaves promotion manual. Validation never mutates profiles or settings;
-  search writes feasible profiles only. Main runtime and offline simulation share
-  pure scoring/band/veto/cooldown/cautious-condition helpers. Current preflight
-  is ready for all five assets; no new five-asset search has been run yet.
+  policies, stability-gated family offsets (`family_offset_mode: stable`), and
+  schedule-aware active hours from asset coverage sources. Preflight/search
+  audit gates on deployable final calibration table max, realized OOF high-tail
+  win rate/support across days, and offset stability; search refuses to run
+  when the gate fails. Search fits/selects on discovery-only day-blocked OOF
+  under hard tier constraints and writes feasible profiles only; validation is
+  read-only and evaluates holdout/live once without mutating profiles. Main
+  runtime and offline simulation share pure scoring/band/veto/cooldown/
+  cautious-condition helpers. The legacy offline fit/backtest commands and
+  `scoring.json` were removed.
 - Every decision row records the static profile identity/hash plus
   `condition` (key, action, policy, condition drawdown/streak/shadow state).
 - No settings or calibration files are edited mid-run; a new profile requires
@@ -158,7 +162,7 @@ Manual mode can be automated without mutating files during a run:
 
 All candidates that pass their gates compete in the same tick/decision window:
 
-1. Rank by playbook/scorecard total when available (only in `enforce`); otherwise by calibrated probability scaled to the 17-point rubric. In `shadow`/`off` playbook modes ranking stays legacy probability/score.
+1. Rank by playbook/scorecard total when available (only in `enforce`); otherwise by calibrated probability scaled to the 15-point rubric. In `shadow`/`off` playbook modes ranking stays legacy probability/score.
 2. A clear winner requires the top candidate to lead by at least the
    `SIGNAL_CONFLICT_MIN_GAP` (currently 2 rubric points) over every other
    admitted candidate.

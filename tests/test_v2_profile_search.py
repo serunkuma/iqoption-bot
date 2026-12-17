@@ -32,6 +32,7 @@ from tools.manual.v2_profiles import (
     active_hour_breakdown,
     active_hours,
     bands_from_floor,
+    calibration_audit,
     fit_calibration,
     lane_schedule,
     load_search_policy,
@@ -105,7 +106,11 @@ class CalibrationFitTest(unittest.TestCase):
     def test_day_blocked_fit_is_monotone_and_records_offsets(self) -> None:
         rows = self._prepared_calibration_rows()
         calibration, enriched = fit_calibration(
-            rows, asset="XAUUSD_op", playbook_ids=["pb-test", "pb-other"]
+            rows,
+            asset="XAUUSD_op",
+            playbook_ids=["pb-test", "pb-other"],
+            total_max=15,
+            offsets_mode="zero_baseline",
         )
         table = calibration["probabilities_by_total"]
         values = [table[str(score)] for score in range(16)]
@@ -116,10 +121,155 @@ class CalibrationFitTest(unittest.TestCase):
         for offset in calibration["family_offsets"].values():
             self.assertGreaterEqual(offset, -3)
             self.assertLessEqual(offset, 3)
+            self.assertEqual(0, offset)
+        self.assertEqual(
+            "zero_baseline",
+            calibration["derivation"]["offsets_mode"],
+        )
         self.assertTrue(all("_v2_oof_probability" in row for row in enriched))
         self.assertEqual(480, calibration["day_blocked_oof"]["n"])
         self.assertEqual(4, len(calibration["day_blocked_oof"]["days"]))
         self.assertTrue(calibration["calibration_sha256"])
+
+    def test_stable_family_offsets_require_cross_fold_consistency(self) -> None:
+        rows = []
+        days = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"]
+        for day_index, day in enumerate(days):
+            for score in range(11):
+                wins = round(200 * (score + 1) / 11)
+                for index in range(200):
+                    rows.append(
+                        {
+                            "_v2_day": day,
+                            "_v2_playbook_id": "pb-other",
+                            "_v2_total_score": score,
+                            "_v2_total_max": 15,
+                            "_v2_outcome_code": 1 if index < wins else 0,
+                        }
+                    )
+            for index in range(80):
+                rows.append(
+                    {
+                        "_v2_day": day,
+                        "_v2_playbook_id": "pb-hot",
+                        "_v2_total_score": 2,
+                        "_v2_total_max": 15,
+                        "_v2_outcome_code": 1 if index < 76 else 0,
+                    }
+                )
+        calibration, _ = fit_calibration(
+            rows,
+            asset="XAUUSD_op",
+            playbook_ids=["pb-hot", "pb-other"],
+            total_max=15,
+            offsets_mode="stable",
+        )
+        self.assertEqual("stable", calibration["support"]["family_offset_mode"])
+        self.assertTrue(calibration["support"]["family_offset_stable"])
+        self.assertEqual(3, calibration["family_offsets"]["pb-hot"])
+        self.assertEqual(0, calibration["family_offsets"]["pb-other"])
+        self.assertTrue(
+            calibration["support"]["families"]["pb-hot"]["stable"]
+        )
+
+    def test_stable_offset_is_zero_when_folds_disagree(self) -> None:
+        rows = []
+        days = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"]
+        for day_index, day in enumerate(days):
+            for score in range(11):
+                wins = round(200 * (score + 1) / 11)
+                for index in range(200):
+                    rows.append(
+                        {
+                            "_v2_day": day,
+                            "_v2_playbook_id": "pb-other",
+                            "_v2_total_score": score,
+                            "_v2_total_max": 15,
+                            "_v2_outcome_code": 1 if index < wins else 0,
+                        }
+                    )
+            hot_wins = 76 if day_index < 2 else 0
+            for index in range(80):
+                rows.append(
+                    {
+                        "_v2_day": day,
+                        "_v2_playbook_id": "pb-hot",
+                        "_v2_total_score": 2,
+                        "_v2_total_max": 15,
+                        "_v2_outcome_code": 1 if index < hot_wins else 0,
+                    }
+                )
+        calibration, _ = fit_calibration(
+            rows,
+            asset="XAUUSD_op",
+            playbook_ids=["pb-hot", "pb-other"],
+            total_max=15,
+            offsets_mode="stable",
+        )
+        self.assertEqual(0, calibration["family_offsets"]["pb-hot"])
+        self.assertFalse(calibration["support"]["families"]["pb-hot"]["stable"])
+
+    def _audit_calibration(self, table_max=0.60, offsets=None):
+        values = [0.48] * 15 + [float(table_max)]
+        return {
+            "probabilities_by_total": {
+                str(index): value for index, value in enumerate(values)
+            },
+            "family_offsets": {"pb-test": 0} if offsets is None else offsets,
+            "support": {"family_offset_stable": True},
+        }
+
+    def _audit_rows(self, days=("d1", "d2"), probability=0.56, wins=True):
+        rows = []
+        for day in days:
+            for index in range(30):
+                rows.append(
+                    {
+                        "_v2_day": day,
+                        "_v2_outcome_code": 1 if wins else 0,
+                        "_v2_oof_probability": probability,
+                    }
+                )
+        return rows
+
+    def test_audit_requires_final_table_and_realized_high_tail(self) -> None:
+        audit = calibration_audit(
+            self._audit_calibration(table_max=0.50),
+            self._audit_rows(),
+        )
+        self.assertFalse(audit["final_table_clears_breakeven"])
+        self.assertFalse(audit["ready_for_search"])
+        self.assertTrue(
+            any("final calibration table max" in item for item in audit["failures"])
+        )
+        losing = calibration_audit(
+            self._audit_calibration(table_max=0.60),
+            self._audit_rows(probability=0.56, wins=False),
+        )
+        self.assertTrue(losing["final_table_clears_breakeven"])
+        self.assertFalse(losing["oof_high_tail_realized_clears_breakeven"])
+        self.assertFalse(losing["ready_for_search"])
+        self.assertTrue(
+            any("realized win rate" in item for item in losing["failures"])
+        )
+
+    def test_audit_requires_high_tail_support_across_days(self) -> None:
+        single_day = calibration_audit(
+            self._audit_calibration(table_max=0.60),
+            self._audit_rows(days=("d1",), probability=0.56, wins=True),
+        )
+        self.assertEqual(1, single_day["oof_high_tail_support_days"])
+        self.assertFalse(single_day["oof_high_tail_supported"])
+        self.assertFalse(single_day["ready_for_search"])
+        ready = calibration_audit(
+            self._audit_calibration(table_max=0.60),
+            self._audit_rows(days=("d1", "d2"), probability=0.56, wins=True),
+        )
+        self.assertTrue(ready["final_table_clears_breakeven"])
+        self.assertTrue(ready["oof_high_tail_realized_clears_breakeven"])
+        self.assertTrue(ready["oof_high_tail_supported"])
+        self.assertTrue(ready["ready_for_search"])
+        self.assertEqual([], ready["failures"])
 
     def test_profile_bands_never_below_break_even(self) -> None:
         bands = bands_from_floor(BREAKEVEN)
@@ -358,6 +508,8 @@ class PerAssetPolicyAndHoursTest(unittest.TestCase):
             + _synthetic_rows(30, split="holdout")
             + _synthetic_rows(30, split="live_validation")
         )
+        for row in rows:
+            row["outcome"] = "win"
         policy_splits = {
             "discovery": sorted({row["day"] for row in rows if row["split"] == "discovery"}),
             "holdout": sorted({row["day"] for row in rows if row["split"] == "holdout"}),
@@ -415,7 +567,9 @@ class PerAssetPolicyAndHoursTest(unittest.TestCase):
                 report = validation_mod.check_search(
                     "XAUUSD_op", parquet_path=parquet_path
                 )
+            self.assertTrue(report["infrastructure_ready"])
             self.assertTrue(report["ready"], report["reasons"])
+            self.assertTrue(report["discovery"]["final_table_clears_breakeven"])
             self.assertGreater(report["discovery"]["raw_rows"], 0)
             self.assertIn("max_oof_probability", report["discovery"])
 

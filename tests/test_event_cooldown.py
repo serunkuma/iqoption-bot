@@ -44,7 +44,7 @@ class SignalCooldownTest(unittest.TestCase):
                 name,
             )
         manual_scoring = json.loads(
-            Path("config/manual/scoring.json").read_text(encoding="utf-8")
+            Path("tests/fixtures/legacy_calibration.json").read_text(encoding="utf-8")
         )
         self.assertEqual(60.0, manual_scoring.get("signal_cooldown_seconds"))
         profile_payload = json.loads(

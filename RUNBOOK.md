@@ -137,8 +137,8 @@ Persisted per-account/per-asset ladder state lives in `data/trade/martingale-sta
 
 Manual configuration lives in `config/manual/`:
 
-- `scoring.json`: shared offline base defaults.
-- `XAUUSD_op/{conservative,balanced,aggressive}.json`: checked-in legacy manual profiles from before the v2 hard cut; `balanced.json` is still pinned in `signal_sets.manual.profiles.XAUUSD_op`, but its old four-band table is ignored at runtime. Recreate manual profiles on the v2 scorecard/table before using manual mode. No router/auto-route/hysteresis or mid-run profile switching.
+- `{asset}/search-policy.json`: frozen per-asset v2 search/validation policy (all five assets).
+- `{asset}/{conservative,balanced,aggressive}.json`: feasible v2 profiles written by the discovery-only search; profile-only writes, never edits `settings.json`. No router/auto-route/hysteresis or mid-run profile switching; no manual profile is pinned in the committed `settings.json`.
 
 To run manual mode, set an account's `signal_set` to `manual` (in `settings.json` or `settings.test.json`), then validate and run:
 
@@ -147,7 +147,12 @@ To run manual mode, set an account's `signal_set` to `manual` (in `settings.json
 .\.venv\Scripts\python.exe runner.py demo --test --signal-only
 ```
 
-The v2 hard cut uses a deterministic manual probability chain: integer scorecard point components (15 max) -> shared `probabilities_by_total` lookup table -> playbook integer `score_offset` -> canonical 8-band table. v2 thresholds are per manual profile / trained risk profile; `config/playbooks/matcher-policy.json` carries the global fallback. Reproduce any candidate with:
+The v2 hard cut uses a deterministic probability chain: integer scorecard
+component points (five axes, max 15) -> profile family offset -> asset-specific
+profile `calibration.probabilities_by_total` lookup table -> canonical 8-band
+table. The shared scorecard/playbook bundle is neutral; asset calibration lives
+in each profile. v2 thresholds are per manual profile / trained risk profile;
+`config/playbooks/matcher-policy.json` carries the global fallback. Reproduce any candidate with:
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools playbook explain --input config\playbooks\v2\examples\worked_example.json
