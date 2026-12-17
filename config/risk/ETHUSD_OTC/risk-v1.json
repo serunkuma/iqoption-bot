@@ -14,7 +14,7 @@
         "utc_day_rollover"
       ],
       "shadow_recovery": {
-        "breakeven": 0.537634,
+        "breakeven": 0.543478,
         "confidence": 0.8,
         "min_shadow_trades": 8,
         "prior_alpha": 1.0,
@@ -41,10 +41,10 @@
   },
   "fit_metadata": {
     "asset": "ETHUSD_OTC",
-    "breakeven": 0.537634,
+    "breakeven": 0.543478,
     "derivation": "default_allow_pending_out_of_sample_v5_decisions",
     "note": "V5 OTC wiring risk profile: default allow with standard condition state rules because graded OTC condition support is not yet available from multi-day discovery; refine from out-of-sample v5 package decisions before promotion.",
-    "payout": 0.86,
+    "payout": 0.84,
     "profile_id": "ETHUSD_OTC-risk-v1",
     "provenance": "live_ticks",
     "source_split": "live_single_day_2026-12-17"
