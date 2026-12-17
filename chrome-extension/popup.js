@@ -329,6 +329,53 @@ function renderRunnerCard(state, status, runnerAge) {
   );
 }
 
+function renderCollection(status) {
+  const pill = byId("collectionPill");
+  const leaderEl = byId("collectionLeader");
+  const list = byId("collectorsList");
+  const collectors = status && Array.isArray(status.collectors) ? status.collectors : [];
+  const collection = status && status.collection ? status.collection : {};
+  if (!status) {
+    if (pill) {
+      pill.textContent = "NO RUNNER";
+      pill.className = "mini-pill";
+    }
+    setText("collectionLeader", "No runner heartbeat.");
+    if (list) list.textContent = "No collector lanes active.";
+    return;
+  }
+  const leader = Boolean(collection.leader);
+  if (pill) {
+    pill.textContent = leader ? "COLLECTING" : "STANDBY";
+    pill.className = `mini-pill ${leader ? "good" : "warn"}`;
+  }
+  if (leaderEl) {
+    leaderEl.textContent = leader
+      ? `This runner is the tick-store writer (${collection.account || "-"} / port ${collection.port || "-"}).`
+      : `Another runner owns tick-store collection${collection.owner && collection.owner.account ? ` (${collection.owner.account} / port ${collection.owner.port})` : ""}; this runner is standby.`;
+  }
+  if (!list) return;
+  list.replaceChildren();
+  if (!collectors.length) {
+    const empty = document.createElement("div");
+    empty.className = "small dim";
+    empty.textContent = "No collect-only lanes configured.";
+    list.append(empty);
+    return;
+  }
+  for (const item of collectors) {
+    const row = document.createElement("div");
+    row.className = "kv";
+    const name = document.createElement("span");
+    name.textContent = `${item.symbol || "-"} (${item.status || "-"})`;
+    const detail = document.createElement("span");
+    const age = item.last_tick_age_seconds;
+    detail.textContent = `ticks ${Number(item.ticks || 0)} / written ${Number(item.written || 0)}${Number.isFinite(Number(age)) ? ` / last ${formatAge(Number(age) * 1000)}` : ""}`;
+    row.append(name, detail);
+    list.append(row);
+  }
+}
+
 function renderOffline(state, runnerStatus, runnerAge) {
   const banner = byId("offlineBanner");
   const offline = !runnerStatus || !Number.isFinite(runnerAge) || runnerAge > OFFLINE_AFTER_MS;
@@ -807,6 +854,8 @@ function render(state) {
   const runnerAge = runner ? now - Number(runner.received_at || 0) : Number.POSITIVE_INFINITY;
   renderHeader(state, runner);
   renderRunnerCard(state, runnerStatus, runnerAge);
+  const collectionFresh = runnerStatus && Number.isFinite(runnerAge) && runnerAge <= OFFLINE_AFTER_MS;
+  renderCollection(collectionFresh ? runnerStatus : null);
   const offline = renderOffline(state, runnerStatus, runnerAge);
   if (offline) {
     setText("recoveryFeedState", "offline");

@@ -74,10 +74,15 @@ class LaneSettings:
     A lane is the unit ``runner.py`` fans out: its own tick subscription, signal
     runtime, observation grid, and execution engine. Account-level state (the
     bridge, the client, the guard, the ledger) stays shared.
+
+    ``collect_only`` lanes are observation/data-collection lanes: they receive
+    ticks and write the shared live tick store but never require a profile or
+    place orders.
     """
 
     asset: AssetSettings
     signal: SignalSettings
+    collect_only: bool = False
 
     @property
     def symbol(self) -> str:
@@ -448,6 +453,8 @@ class Settings:
                         "per asset"
                     )
                 seen_ids.add(key)
+            if bool(getattr(lane, "collect_only", False)):
+                continue
             signal = lane.signal
             if signal.mode == "trained":
                 if signal.calibration_path is not None:
@@ -598,6 +605,7 @@ def _lane_settings(lane_raw: Mapping[str, Any], root: Path) -> LaneSettings:
         "min_tick_size",
         "pip_size",
         "schedule",
+        "collect_only",
     }
     unknown = set(lane_raw) - known
     if unknown:
@@ -626,6 +634,9 @@ def _lane_settings(lane_raw: Mapping[str, Any], root: Path) -> LaneSettings:
             )
         except ValueError as exc:
             raise SettingsError(f"lane[{symbol}].schedule: {exc}") from exc
+    collect_raw = lane_raw.get("collect_only", False)
+    if not isinstance(collect_raw, bool):
+        raise SettingsError(f"lane[{symbol}].collect_only must be a boolean")
     return LaneSettings(
         asset=AssetSettings(
             active_id=active_id,
@@ -636,6 +647,7 @@ def _lane_settings(lane_raw: Mapping[str, Any], root: Path) -> LaneSettings:
             pip_size=pip_size,
         ),
         signal=SignalSettings(engine="event_driven"),
+        collect_only=collect_raw,
     )
 
 
@@ -1241,7 +1253,11 @@ def load_settings(
     lanes = [
         _lane_settings(_mapping(entry, "lanes[]"), root) for entry in lanes_raw
     ]
-    lane_symbols = tuple(lane.symbol for lane in lanes)
+    lane_symbols = tuple(
+        lane.symbol
+        for lane in lanes
+        if not bool(getattr(lane, "collect_only", False))
+    )
 
     signal_sets_raw = _mapping(payload.get("signal_sets"), "signal_sets")
     if not signal_sets_raw:
@@ -1373,6 +1389,7 @@ def load_settings(
         LaneSettings(
             asset=lane.asset,
             signal=_resolved_signal_settings(selected_set, lane.asset, root),
+            collect_only=bool(getattr(lane, "collect_only", False)),
         )
         for lane in lanes
     )

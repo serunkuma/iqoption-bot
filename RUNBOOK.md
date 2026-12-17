@@ -9,7 +9,7 @@ Status: Current
 ## Core Rules
 
 1. **Documentation is authority.** Read `AGENTS.md` before changing or operating the system.
-2. **The account is the environment.** `settings.json` schema 5 declares four global manual lanes, named signal sets, and the `live`, `tournament1`, `tournament2`, `tournament3`, and `demo` accounts. There is no `--settings` flag and no live confirmation flag; a live account command sends real orders.
+2. **The account is the environment.** `settings.json` schema 5 declares seven global lanes (four trading/manual lanes plus three collect-only lanes), named signal sets, and the `live`, `tournament1`, `tournament2`, `tournament3`, and `demo` accounts. There is no `--settings` flag and no live confirmation flag; a live account command sends real orders.
 3. **Live is pinned.** Every account pins its balance id; a wrong type is refused. There is no loss cap; every live settlement is recorded in the account's day ledger (`data/trade/<account>-ledger/`). Never widen the pin.
 4. **Check the status label.** Only follow docs marked `Status: Current`.
 5. **Use the virtual environment.** Never run bare `python`.
@@ -28,7 +28,7 @@ Status: Current
 | `tournament2` (TOURNAMENT IQ LAUNCH) | live | `8768` | `manual` | dynamic base $5, max multiplier 2.0 / max stake $10 | 4 (1 per asset) | `data/trade/tournament2-orders.jsonl`, `data/trade/tournament2-ledger/` |
 | `tournament3` (TOURNAMENT WEEKEND TREAT) | live | `8769` | `manual` | fixed $1 | 4 (1 per asset) | `data/trade/tournament3-orders.jsonl`, `data/trade/tournament3-ledger/` |
 
-All accounts trade the same four lanes: `US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op` (schedules UTC+03:00, 60s pre-close buffer). DXY has no feasible manual profile and is not in the active lane list. Each asset needs its own open chart in the matching Chrome profile. Ticks, candidates, and decision journals are shared by asset; order journals and day ledgers are per account.
+All accounts trade the same four trading lanes: `US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op` (schedules UTC+03:00, 60s pre-close buffer). Three additional **collect-only** lanes, `US30_N` (active_id `1472`, broker `US30:N`), `US100_N` (active_id `1471`, broker `USNDAQ100:N`), and `DXY` (active_id `2325`, broker `DXY`), use the same schedule and write live ticks to `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`) but require no profile and place no orders. DXY is collected but remains untraded because no feasible manual profile exists. Each configured asset needs its own open chart in the matching Chrome profile. Ticks, candidates, and decision journals are shared by asset; order journals and day ledgers are per account.
 
 All accounts use the `manual` signal set with pinned `XAUUSD_op`, `US2000_N`, `USSPX500_N`, and `USOUSD_op` aggressive profiles (`config/manual/{asset}/aggressive.json`). Manual mode is hard-gated by the profile probability bands and requires `playbook.enabled` with `shadow` or `enforce` (currently `shadow`). Dynamic stake requires an enabled playbook and amplifies only on matcher-pass `allow` conditions in bands above `edge_low_*`; cautious conditions stay at base stake.
 
@@ -68,6 +68,7 @@ All accounts use the `manual` signal set with pinned `XAUUSD_op`, `US2000_N`, `U
 - Active runners register under `data/trade/active-runners/<port>.json` with `account`, `pid`, `port`, `run_id`, `mode`, `status`, and heartbeat age; the entry is removed on graceful exit.
 - `tools runner status` lists registered runners; `tools runner stop <account>` writes `data/trade/<account>.stop`, which the runner heartbeat consumes and performs normal graceful shutdown (settle open trades, write final status/report, close the bridge port). `tools runner stop --all` writes the global `data/trade/STOP` marker.
 - `KILL` blocks new orders; `STOP`/`<account>.stop` stop the runner process cleanly. The extension popup also has a **Stop runner** button and displays the active runner identity (`pid`, `port`, `run_id`, account, signal set, stake mode, heartbeat age).
+- Collection is shared across accounts through a single-writer lease at `data/trade/collector.lock`. Only the lease leader appends to `data/ticks`; other active runners remain collection standby and take over automatically if the leader releases or its heartbeat goes stale (>20s). The popup **Data collection** card shows leader/standby state and each collector lane's status, ticks, written rows, and last-tick age.
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools runner status
@@ -91,13 +92,14 @@ All accounts use the `manual` signal set with pinned `XAUUSD_op`, `US2000_N`, `U
 .\.venv\Scripts\python.exe runner.py check tournament2 --test
 ```
 
-`check` prints one line per lane with engine, mode, tick size, payout floor, package scope, calibration/signal set, schedule state, and the playbook mode. It fails closed if a profile, calibration, or schedule is invalid. `tournament2` is four lanes with four concurrent slots and dynamic base $5 stake (max $10); the other live accounts use fixed $1. Manual-profile holdout/live evidence is not proven and `live` still awaits its planned max-2-consecutive-loss guard.
+`check` prints one line per trading lane (engine, mode, tick size, payout floor, package scope, calibration/signal set, schedule state, playbook mode) plus one line per collect-only lane (active_id, collect-only mode, schedule state). It fails closed if a profile, calibration, or schedule is invalid. `tournament2` has four trading lanes with four concurrent slots and dynamic base $5 stake (max $10); the other live accounts use fixed $1. Collect-only lanes add no trading slot. Manual-profile holdout/live evidence is not proven and `live` still awaits its planned max-2-consecutive-loss guard.
 
 ### Live/session notes
 
 - `mode` is `live` for live/tournament accounts, `demo` for `demo`, and `paper` for `--paper` or replay. `--signal-only` keeps the account kind and sets `execution_policy=signal_only`.
 - Order journals and day ledgers are per account; `tools report` reads the broker journal path recorded in `run.json`.
-- A lane that cannot be quoted refuses the whole run (`start()` fails closed); every lane must be tradable at start.
+- A lane that cannot be quoted refuses the whole run (`start()` fails closed); every trading lane must be tradable at start.
+- When the most recent 8 contiguous completed live one-minute candles exist in `data/ticks/{asset}` ending immediately before the current minute, a trading lane seeds from those real live tick profiles and skips the normal ~7-8 minute warm-up. Missing minutes, gaps, or new lanes fall back to broker-seed history then normal live warm-up. Collect-only lanes always start collecting immediately.
 - `--test` on a live account can place real orders at the test file's risk. Verify `settings.test.json` before using it on a live/tournament account.
 
 ---

@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Mapping, Optional
 
 #: A registry entry older than this is shown as stale by the status tool.
 ACTIVE_STALE_SECONDS = 30.0
+COLLECTOR_LEASE_STALE_SECONDS = 20.0
 
 GLOBAL_STOP_NAME = "STOP"
 ACCOUNT_STOP_SUFFIX = ".stop"
@@ -180,3 +181,134 @@ def clear_account_stop(settings: Any, account: str) -> None:
         account_path.unlink()
     except FileNotFoundError:
         pass
+
+
+
+def collector_lock_path(settings: Any) -> Path:
+    root = Path(getattr(getattr(settings, "storage", None), "data_root", "") or "data")
+    return root / "trade" / "collector.lock"
+
+
+class CollectionLease:
+    """Single-writer lease for the shared live tick corpus.
+
+    Every running account can carry the collection lanes, but only the lease
+    holder appends to ``data/ticks``. If the holder exits or stalls past
+    ``stale_after`` seconds, another active runner takes over on a heartbeat.
+    """
+
+    def __init__(
+        self,
+        settings: Any,
+        *,
+        run_id: str,
+        port: int,
+        account: str,
+        pid: Optional[int] = None,
+        stale_after: float = COLLECTOR_LEASE_STALE_SECONDS,
+    ) -> None:
+        self.settings = settings
+        self.run_id = str(run_id)
+        self.port = int(port)
+        self.account = str(account)
+        self.pid = int(pid if pid is not None else os.getpid())
+        self.stale_after = float(stale_after)
+        self.is_leader = False
+        self.owner: Dict[str, Any] = {}
+        self._enabled = _has_storage(settings)
+
+    def _payload(self, now: float) -> Dict[str, Any]:
+        return {
+            "run_id": self.run_id,
+            "port": self.port,
+            "account": self.account,
+            "pid": self.pid,
+            "updated_at": now,
+        }
+
+    def _read_owner(self, path: Path) -> Optional[Dict[str, Any]]:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    def renew(self, now: Optional[float] = None) -> bool:
+        if not self._enabled:
+            self.is_leader = False
+            return False
+        moment = time.time() if now is None else float(now)
+        path = collector_lock_path(self.settings)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = self._payload(moment)
+        existing = self._read_owner(path)
+        if existing is not None and str(existing.get("run_id") or "") == self.run_id:
+            try:
+                path.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+            except OSError:
+                self.is_leader = False
+                return False
+            self.owner = payload
+            self.is_leader = True
+            return True
+        if existing is not None:
+            updated = existing.get("updated_at")
+            age = (
+                moment - float(updated)
+                if isinstance(updated, (int, float)) and not isinstance(updated, bool)
+                else None
+            )
+            if age is None or age > self.stale_after:
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    self.owner = dict(existing)
+                    self.is_leader = False
+                    return False
+            else:
+                self.owner = dict(existing)
+                self.is_leader = False
+                return False
+        try:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            self.owner = self._read_owner(path) or {}
+            self.is_leader = False
+            return False
+        except OSError:
+            self.is_leader = False
+            return False
+        try:
+            os.write(fd, (json.dumps(payload, sort_keys=True) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        self.owner = payload
+        self.is_leader = True
+        return True
+
+    def release(self) -> None:
+        if not self._enabled:
+            self.is_leader = False
+            return
+        path = collector_lock_path(self.settings)
+        existing = self._read_owner(path)
+        if existing is not None and str(existing.get("run_id") or "") == self.run_id:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        self.is_leader = False
+        self.owner = {}
+
+    def snapshot(self) -> Dict[str, Any]:
+        return {
+            "leader": bool(self.is_leader),
+            "run_id": self.run_id,
+            "port": self.port,
+            "account": self.account,
+            "pid": self.pid,
+            "owner": dict(self.owner),
+            "stale_after_seconds": self.stale_after,
+        }

@@ -47,7 +47,8 @@ def _status(args) -> int:
             f"{int(row.get('pid') or 0):<8} "
             f"{status:<10} {age_text:>6}  {row.get('run_id') or '-'}"
         )
-    print("* stale heartbeat (>30s)")
+    if any(row.get("stale") for row in runners):
+        print("* stale heartbeat (>30s)")
     return 0
 
 

@@ -45,8 +45,9 @@ Runtime modifiers (`runner.py`): `<account>` normal trading (`demo`/`live` by ac
 | `min_tick_size` | Smallest positive price step measured from that asset's own live tick store; overrides calibration fallback maps. |
 | `pip_size` | Round display/score scale on top of `min_tick_size`. |
 | `schedule` | Optional weekly market-hours schedule: `timezone_offset_hours`, `entry_buffer_seconds`, and `weekly` (`mon`..`sun`) lists of `[start, end]` local times. Scheduled closures idle the lane without stopping others; entries are blocked in the buffer before close. |
+| `collect_only` | Optional boolean (default `false`). A collect-only lane subscribes to live ticks and writes the shared tick store (`data/ticks/{symbol}/{UTC-day}.csv`, `provenance=live`) without requiring a profile/risk profile, running a signal engine, or placing orders. |
 
-Every account uses the same lanes. `Settings.symbols`, `lane(symbol)`, `with_lane(symbol)`, and the primary `asset`/`signal` views are derived from them.
+Every account uses the same lanes. `Settings.symbols`, `lane(symbol)`, `with_lane(symbol)`, and the primary `asset`/`signal` views are derived from them. Committed lanes are the four trading lanes (`US2000_N`, `XAUUSD_op`, `USSPX500_N`, `USOUSD_op`) plus three collect-only lanes (`US30_N` active_id `1472` broker `US30:N`; `US100_N` active_id `1471` broker alias `USNDAQ100:N`; `DXY` active_id `2325` broker `DXY`). Collect-only symbols are excluded from `signal_sets` profile/package requirement checks. Shared tick writes across concurrent account runners are serialized by the single-writer `CollectionLease` (`data/trade/collector.lock`).
 
 ---
 
@@ -107,7 +108,7 @@ A v2 manual profile owns only the v2 fields: `calibration` (asset-specific `prob
 | `martingale` | Optional ladder: `enabled` (default false), `payout_rate` (0.86, must not exceed floor), `max_level` (>=1), `amounts` (`level_1..level_N`, strictly increasing; `level_1 == stake`), `on_bust` (`reset`/`halt`), `halt_scope` (`lane`/`account`) |
 | `dynamic_stake` | Optional conviction sizing, mutually exclusive with martingale: `enabled`, `max_multiplier` (>=1, default 2.0), `max_stake` (>= stake), `max_stake_pct_balance` (0..1), `stake_step` (positive) |
 
-Committed accounts (all `signal_set: manual`, all four active lanes):
+Committed accounts (all `signal_set: manual`, four trading lanes plus three collect-only lanes):
 
 - `demo` (PRACTICE ACCOUNT): kind `demo`, balance `108121381`, port `8777`, stake `1`, fixed, max open 4 (1 per asset), journal `data/trade/demo-orders.jsonl`, day ledger `data/trade/demo-ledger`.
 - `live` (REAL ACCOUNT): kind `live`, balance `12633665`, port `8766`, stake `1`, fixed, max open 1 (1 per asset), journal `data/trade/live-orders.jsonl`, day ledger `data/trade/live-ledger`.

@@ -22,7 +22,7 @@ IQ trains **its own models on its own data**. No Pocket-trained artifact is impo
 
 ## Accounts and Commands
 
-`settings.json` (schema 5) declares four global manual lanes, named signal sets, and five accounts. The account name is the runner command:
+`settings.json` (schema 5) declares seven global lanes (four trading/manual lanes plus three collect-only lanes), named signal sets, and five accounts. The account name is the runner command:
 
 ```powershell
 # normal trading (Blitz orders; no confirmation flag)
@@ -51,6 +51,10 @@ IQ trains **its own models on its own data**. No Pocket-trained artifact is impo
 - `tournament1` (old live1 / New Year Global Tournament): balance `1178575504`, port `8767`, fixed $1, max open 2.
 - `tournament2` (TOURNAMENT IQ LAUNCH): balance `1178610277`, port `8768`, dynamic stake base $5, max multiplier 2.0 / max stake $10, max open 4 (all four assets).
 - `tournament3` (TOURNAMENT WEEKEND TREAT): balance `1178610290`, port `8769`, fixed $1, max open 4.
+- `US30_N` (active_id `1472`, broker `US30:N`), `US100_N` (active_id `1471`, broker alias `USNDAQ100:N`), and `DXY` (active_id `2325`, broker `DXY`) are **collect-only** lanes with the same UTC+03:00 schedule. They subscribe to live ticks and write `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`) but need no manual profile and place no orders.
+- Only the `collection` lease leader (`data/trade/collector.lock`) writes the shared tick store when multiple account runners are active; other runners carry the lanes as standby and take over if the lease holder stops or goes stale.
+- On startup, a lane warm-starts from the most recent 8 contiguous completed live one-minute candles in its own `data/ticks/{asset}` store (ending immediately before the current minute) and skips the ~7-minute warm-up; otherwise it falls back to broker-seed history then normal live warm-up.
+- The extension popup includes a **Data collection** card showing collection leader/standby state and each collector lane's status, ticks, written count, and last-tick age.
 - `--paper` and `--signal-only` are mutually exclusive. `--test` selects the gitignored full-copy `settings.test.json` sandbox on runner commands.
 - No `--settings` flag and no live confirmation flag. Bare `runner.py` lists known accounts and exits 2.
 - Signal sets: `manual` (active for all accounts), plus retained `trained_v4` / `trained_v4_live`. The active playbook is the **v2 hard cut** (`playbook.version: v2`, production statuses, `mode: shadow`): deterministic five-axis integer scorecard (max 15) -> profile-local calibration table + stable family offsets -> canonical **8-band** table (`below_breakeven`, `edge_low_1..3`, `edge_moderate_1..2`, `edge_high_1..2`; caps 1.0/1.0/1.0/1.0/1.25/1.5/1.75/2.0). Manual admission is hard-gated by the pinned profile's bands; dynamic stake only amplifies on `allow` conditions with matcher pass and a moderate/high band cap.
@@ -69,6 +73,8 @@ History is collected on demand by scrolling the chart:
 ```
 
 Output lands in `data/history/assets/{asset}/`: `candles-5s.csv` (`broker_seed`) and `derived-ticks.csv` (`candle_derived`).
+
+Every active runner also records live ticks for its configured lanes into `data/ticks/{asset}/{UTC-day}.csv` with `provenance=live`; collect-only lanes write only this shared corpus and never place orders.
 
 ## Trading Tools
 

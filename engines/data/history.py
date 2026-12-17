@@ -193,6 +193,50 @@ class CandleHistory:
         )
         self._seeded = True
 
+    def seed_live_candles(self, candles: Sequence[CandleSnapshot]) -> None:
+        """Seed completed candles that already carry real tick distributions.
+
+        Used only for an explicit recent-live resume (same asset, contiguous
+        recent live minutes).  Unlike ``seed_candles`` this preserves ticks and
+        tick_count so the tick-profile readiness tier can be ready immediately.
+        """
+        if not candles:
+            return
+        ordered = sorted(
+            (replace(candle, source="live") for candle in candles),
+            key=lambda candle: candle.start_timestamp,
+        )
+        if any(
+            ordered[index + 1].start_timestamp <= ordered[index].start_timestamp
+            for index in range(len(ordered) - 1)
+        ):
+            raise ValueError("Live seed candles must be ordered by timestamp")
+        continuous_start = len(ordered) - 1
+        while continuous_start > 0 and math.isclose(
+            ordered[continuous_start].start_timestamp
+            - ordered[continuous_start - 1].start_timestamp,
+            CANDLE_SECONDS,
+            abs_tol=1e-6,
+        ):
+            continuous_start -= 1
+        selected = ordered[
+            max(continuous_start, len(ordered) - HOUR_WINDOW_MINUTES) :
+        ]
+        self._completed = deque(selected, maxlen=HOUR_WINDOW_MINUTES)
+        self._forming_start = None
+        self._forming_ticks = []
+        self._last_timestamp = selected[-1].start_timestamp + CANDLE_SECONDS - 1.0
+        self._seed_end_timestamp = selected[-1].start_timestamp + CANDLE_SECONDS
+        self._gap_detected = continuous_start > 0
+        self._gap_active = continuous_start > 0
+        self._missing_minutes = 0 if not self._gap_active else 1
+        self._last_gap_at = (
+            ordered[continuous_start].start_timestamp
+            if self._gap_active
+            else None
+        )
+        self._seeded = True
+
     def reset(self) -> None:
         self._completed.clear()
         self._forming_start = None

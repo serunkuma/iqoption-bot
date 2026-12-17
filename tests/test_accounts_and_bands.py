@@ -45,7 +45,21 @@ class AccountResolutionTest(unittest.TestCase):
         tournament3 = load_settings(
             "settings.json", account="tournament3", repo_root=ROOT
         )
-        self.assertEqual(["US2000_N", "XAUUSD_op", "USSPX500_N", "USOUSD_op"], [lane.symbol for lane in demo.lanes])
+        self.assertEqual(
+            [
+                "US2000_N",
+                "XAUUSD_op",
+                "USSPX500_N",
+                "USOUSD_op",
+                "US30_N",
+                "US100_N",
+                "DXY",
+            ],
+            [lane.symbol for lane in demo.lanes],
+        )
+        self.assertTrue(demo.lane("US30_N").collect_only)
+        self.assertTrue(demo.lane("US100_N").collect_only)
+        self.assertTrue(demo.lane("DXY").collect_only)
         self.assertEqual("demo", demo.mode)
         self.assertEqual("demo", demo.account_name)
         self.assertEqual("demo", demo.account_kind)

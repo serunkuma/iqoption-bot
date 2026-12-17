@@ -65,9 +65,14 @@ def resolve_asset(
 
     entry = registry.get(active_id)
     if entry is not None:
-        if not registry.matches(active_id, symbol):
-            raise TickRejected("asset_mismatch")
-        return entry.name
+        if registry.matches(active_id, symbol):
+            return entry.name
+        if expected_active_id is not None and str(active_id) == str(expected_active_id):
+            # Explicit lane alias: the configured symbol and pinned active_id
+            # define the lane identity even when the broker catalogue uses a
+            # fuller name (for example US100_N -> USNDAQ100:N).
+            return symbol
+        raise TickRejected("asset_mismatch")
 
     if expected_active_id is not None:
         if str(active_id) != str(expected_active_id):
