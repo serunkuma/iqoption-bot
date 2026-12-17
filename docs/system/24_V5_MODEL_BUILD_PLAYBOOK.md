@@ -18,8 +18,10 @@ state below.
 
 - `settings.json` (schema 5) is the single tracked document:
   - `lanes[]`: global assets (`US2000_N`, `XAUUSD_op`, `USSPX500_N`,
-    `USOUSD_op`) with tick sizes and UTC+03:00 schedules; DXY is excluded from
-    active lanes because no feasible manual profile exists.
+    `USOUSD_op`) with tick sizes and UTC+03:00 schedules, plus collect-only
+    lanes `US30_N` (active_id `1472`) and `US100_N` (active_id `1471`) that
+    write live ticks to `data/ticks/{asset}` without profiles or orders; DXY is
+    excluded from active lanes because no feasible manual profile exists.
   - `signal_sets`: `manual` (active for every account; pinned aggressive
     profiles for the four lanes), plus retained `trained_v4`,
     `trained_v4_live`.

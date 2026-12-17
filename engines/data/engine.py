@@ -278,6 +278,49 @@ class DataEngine:
         self.latest_data_feature_snapshot = None
         self._rebuild_context()
 
+    def seed_live_history(
+        self,
+        candles: Sequence[CandleSnapshot],
+        now: Optional[float] = None,
+    ) -> bool:
+        """Warm-start from recent completed live candles with real ticks."""
+        if self.candle_history is None or not candles:
+            return False
+        ordered = sorted(
+            (candle for candle in candles if isinstance(candle, CandleSnapshot)),
+            key=lambda candle: candle.start_timestamp,
+        )
+        if now is not None and now > 0:
+            forming_start = float(int(now // CANDLE_SECONDS) * CANDLE_SECONDS)
+            ordered = [
+                candle
+                for candle in ordered
+                if candle.start_timestamp < forming_start
+            ]
+        if len(ordered) < 8:
+            return False
+        self.candle_history.seed_live_candles(ordered)
+        self.structure_builder.seed_candles(
+            [
+                {
+                    "timestamp": candle.start_timestamp,
+                    "open": candle.open,
+                    "high": candle.high,
+                    "low": candle.low,
+                    "close": candle.close,
+                }
+                for candle in ordered
+            ]
+        )
+        self.rolling_physics.reset()
+        self._seeded_candle_source = False
+        self.latest_window = None
+        self.latest_event_feature_input = None
+        self.latest_snapshot = None
+        self.latest_data_feature_snapshot = None
+        self._rebuild_context()
+        return True
+
     def _provenance(self) -> SnapshotProvenance:
         if self.candle_history is None:
             return SnapshotProvenance()

@@ -631,6 +631,16 @@ def build_operator_status(
         "lane": primary,
         "lanes": lane_blocks,
         "extension": extension,
+        "collectors": [
+            dict(item)
+            for item in (payload.get("collectors") or [])
+            if isinstance(item, Mapping)
+        ],
+        "collection": (
+            dict(payload.get("collection") or {})
+            if isinstance(payload.get("collection"), Mapping)
+            else {}
+        ),
         "events": [
             dict(event)
             for event in list(events or [])[-12:]

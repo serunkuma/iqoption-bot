@@ -46,10 +46,10 @@ class BridgeFeed:
     def open(self) -> None:
         """Subscribe to the configured asset, resolving symbol → active_id."""
 
-        self._subscription = self.client.subscribe(
-            self.settings.asset.symbol,
-            history=0,
-        )
+        target = self.settings.asset.active_id
+        if target is None:
+            target = self.settings.asset.symbol
+        self._subscription = self.client.subscribe(target, history=0)
 
     def close(self) -> None:
         if self._subscription is not None:

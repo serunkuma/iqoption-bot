@@ -124,6 +124,17 @@ class TickNormalizationTest(unittest.TestCase):
         )
         self.assertEqual("btcusd_otc", tick.asset)
 
+    def test_configured_lane_alias_accepts_matching_pinned_id(self) -> None:
+        tick = normalize_tick(
+            1471,
+            {"close": 100, "received_at": 1.0},
+            registry=registry(("1471", "USNDAQ100:N")),
+            symbol="US100_N",
+            expected_active_id=1471,
+            sequence=1,
+        )
+        self.assertEqual("US100_N", tick.asset)
+
     def test_bad_price_rejected(self) -> None:
         with self.assertRaises(TickRejected) as ctx:
             normalize_tick(

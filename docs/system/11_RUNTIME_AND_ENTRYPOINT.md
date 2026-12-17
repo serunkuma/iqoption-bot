@@ -55,9 +55,9 @@ Startup order:
 2. Apply runtime modifiers: `--paper` forces paper mode with the account risk; `--signal-only` keeps the account kind and sets `execution_policy=signal_only`. Replay forces paper mode.
 3. Create the run directory, journals, candidate ledger, decision journal, run log, and shared `Portfolio`.
 4. Connect the bridge and wait for the extension.
-5. Open one plan per lane: runtime, broker-history minute seed, executor (for normal `demo`/`live`: sync time, balance, payout floor, adopt an open position), and a tick subscription. A `--paper` or `--signal-only` run uses the local adapter and plain bridge client.
-6. Start the heartbeat loop and one consumer task per lane.
-7. On shutdown: stop ticks, let every `execution.close()` settle or mark unresolved, archive each lane, write one report, finalise `run.json`.
+5. Open one plan per trading lane: runtime, live warm-start seed from recent contiguous tick-store candles (falling back to broker-history minute seed), executor (for normal `demo`/`live`: sync time, balance, payout floor, adopt an open position), and a tick subscription. A `--paper` or `--signal-only` run uses the local adapter and plain bridge client. Open one collect-only worker per `collect_only` lane: tick subscription plus shared `TickStore` writer only, with no profile, signal runtime, executor, or orders.
+6. Acquire/renew the shared `CollectionLease` (`data/trade/collector.lock`; one active runner is tick-store leader, others standby and take over if the lease stale >20s), start the heartbeat loop, one consumer task per trading lane, and one collector task per collect-only lane.
+7. On shutdown: stop ticks, close/flush tick stores, release the collection lease, let every `execution.close()` settle or mark unresolved, archive each trading lane, write one report, finalise `run.json`.
 
 The lane refuses to start if the extension never connects, settings are invalid, any lane's package/calibration is invalid, a quote is below the floor, a global or per-account kill switch is present for broker modes, or an open position cannot be identified. Paper and signal-only never place a broker order.
 
@@ -72,7 +72,7 @@ check ok: run_mode=demo adapter=blitz_demo lanes=5 max_open_trades=5 max_open_tr
   lane US2000_N: active_id=1473 engine=event_driven engine_mode=trained min_tick=0.01 floor=0.8600 min_payout=86 ... calibration=inline:trained_v4 signal_set=trained_v4 package=v4/paper grid=tick ...
 ```
 
-One line per lane. Exit `2` means a settings, calibration, executor, package, account, or band error. `run_mode=demo` prints a demo-account warning; `run_mode=live` prints a real-money warning with the pinned balance and no loss cap. `signal_only`/`paper` lines show the local adapter policy.
+One line per trading lane plus one line per collect-only lane; the header reports `lanes=<trading lanes> collect_only_lanes=<collectors>`. Exit `2` means a settings, calibration, executor, package, account, or band error. `run_mode=demo` prints a demo-account warning; `run_mode=live` prints a real-money warning with the pinned balance and no loss cap. `signal_only`/`paper` lines show the local adapter policy.
 
 ---
 
@@ -104,15 +104,17 @@ Replay remaps every storage root under `--data-root`, forces paper mode, and use
 
 The first SIGINT/SIGTERM sets a shared stop event. The heartbeat also consumes `data/trade/STOP`, the account `data/trade/{account}.stop` marker, and an extension bridge `IQ_CONTROL stop` request (popup **Stop runner**). Lanes stop taking signals, the runner waits for every open trade (bounded by the contract plus `execution.shutdown_settle_seconds`), publishes a final stopped status, writes `run.json`, final `status.json`, `summary.json`, and the report, and closes the bridge port. The console prints stop reason, report paths, trades, win rate, net PnL, runtime, and day ledger. A second signal forces exit.
 
-A feed with no ticks for 90s logs `feed_stalled` and moves the lane to `feed_waiting`; it does not stop the run. During open market, a flat lane silent for 120s asks the owning extension tab to reload (300s cooldown, up to three attempts, then manual-recovery waiting). Open trades are never interrupted by a reload. Missing `IQ_ACK` is logged as `page_reload_unacked`. On tick resume the lane resets market state and requires fresh warm-up. Scheduled closures use the same wait semantics without reloads. Completed settlements are drained by the heartbeat so counters/cooldown do not wait for a tick; only Ctrl+C/SIGTERM or fatal errors end the run.
+A feed with no ticks for 90s logs `feed_stalled` and moves the lane to `feed_waiting`; it does not stop the run. During open market, a flat lane silent for 120s asks the owning extension tab to reload (300s cooldown, up to three attempts, then manual-recovery waiting). Open trades are never interrupted by a reload. Missing `IQ_ACK` is logged as `page_reload_unacked`. On tick resume the lane resets market state and requires fresh warm-up. Scheduled closures use the same wait semantics without reloads. Completed settlements are drained by the heartbeat so counters/cooldown do not wait for a tick; the heartbeat also flushes all lane and collector tick stores so live ticks are durable/readable. Only Ctrl+C/SIGTERM or fatal errors end the run.
+
+At startup `recent_live_candles` reads the same asset's tick store for the most recent 8 contiguous completed one-minute candles ending immediately before the current UTC minute and seeds the lane's real tick profiles, skipping the ~7-minute warm-up when valid. Any gap or missing day falls back to broker-seed history and standard live warm-up. Collect-only lanes never require profiles and run no signal/execution engines.
 
 ---
 
 ## Operator Status Popup
 
-Each heartbeat (and on start) the runner builds an operator status document (`engines/telemetry/operator.py`) and pushes `IQ_SYSTEM_STATUS` over the bridge. The extension content script forwards it to its background worker and the **IQ Bot Status** popup. Extension v1.8 requires an explicit per-Chrome-profile **Bridge port** selection (top popup card; `live` 8766, `tournament1` 8767, `tournament2` 8768, `tournament3` 8769, `demo` 8777), does not auto-connect until a port is chosen, and connects to `ws://127.0.0.1:<port>` for macOS IPv4-only bridges.
+Each heartbeat (and on start) the runner builds an operator status document (`engines/telemetry/operator.py`) and pushes `IQ_SYSTEM_STATUS` over the bridge. The extension content script forwards it to its background worker and the **IQ Bot Status** popup. Extension v1.9 requires an explicit per-Chrome-profile **Bridge port** selection (top popup card; `live` 8766, `tournament1` 8767, `tournament2` 8768, `tournament3` 8769, `demo` 8777), does not auto-connect until a port is chosen, and connects to `ws://127.0.0.1:<port>` for macOS IPv4-only bridges.
 
-The heartbeat includes runner identity (`pid`, `port`, `account`, `account_kind`, `signal_set`, `stake_mode`, `started_at`, `run_id`). The popup shows a **Runner process** card with that identity, heartbeat age/stale state, distinct `NO RUNNER LISTENING` / `BRIDGE CONNECTED / NO RUNNER` / `RUNNER OFFLINE` states, and a **Stop runner** button that sends `IQ_CONTROL stop` over the bridge. The popup also shows overall state, warm-up progress/ETA, session statistics, persistent UTC-day ledger totals, open trade countdown, feed health, recovery state, and recent events; the Detach button opens the same dashboard in a normal Chrome window. A runner process registers in `data/trade/active-runners/<port>.json` while active and removes the entry on graceful exit.
+The heartbeat includes runner identity (`pid`, `port`, `account`, `account_kind`, `signal_set`, `stake_mode`, `started_at`, `run_id`), collector lane status (`collectors[]`: symbol, active_id, status, ticks, written, skipped, last_tick_age_seconds), and collection lease state (`collection`: leader/standby, owner account/port/pid/run_id, stale_after_seconds). The popup shows a **Runner process** card with that identity, heartbeat age/stale state, distinct `NO RUNNER LISTENING` / `BRIDGE CONNECTED / NO RUNNER` / `RUNNER OFFLINE` states, and a **Stop runner** button that sends `IQ_CONTROL stop` over the bridge. A **Data collection** card shows whether this runner is the tick-store writer or standby plus each collector lane's status, ticks, written count, and last-tick age. The popup also shows overall state, warm-up progress/ETA, session statistics, persistent UTC-day ledger totals, open trade countdown, feed health, recovery state, and recent events; the Detach button opens the same dashboard in a normal Chrome window. A runner process registers in `data/trade/active-runners/<port>.json` while active (including `collector` leader flag) and removes the entry on graceful exit.
 
 ---
 
@@ -135,4 +137,4 @@ The heartbeat includes runner identity (`pid`, `port`, `account`, `account_kind`
 
 ---
 
-*Last updated: 2026-12-16*
+*Last updated: 2026-12-17*

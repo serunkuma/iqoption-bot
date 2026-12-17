@@ -42,6 +42,7 @@ from engines.market.feed import BridgeFeed
 from engines.market.ticks import TickRejected, normalize_tick
 from engines.risk.stake import max_stake_limit
 from engines.runtime.runner_control import (
+    CollectionLease,
     clear_account_stop,
     pending_stop_reason,
     register_active_runner,
@@ -64,7 +65,7 @@ from engines.signal.runtime import SignalRuntime
 from engines.storage.history_csv import candles_path as history_candles_path
 from engines.storage.history_csv import read_candles
 from engines.storage.journals import RunJournals
-from engines.storage.ticks import TickStore
+from engines.storage.ticks import TickStore, recent_live_candles
 from engines.telemetry.operator import SessionStats, build_operator_status
 from engines.telemetry.status import StatusReporter
 from iqoption_api import IQClient, IQOptionError, OrderLimits
@@ -238,6 +239,7 @@ class _Lane:
     last_tick_time: Optional[float] = None
     failed: bool = False
     seeded_candles: int = 0
+    seed_source: str = "none"
     history_asset: str = ""
     #: Set by the heartbeat when this lane's feed has gone quiet. The lane simply
     #: cannot signal; it never stops the other lanes.
@@ -254,6 +256,123 @@ class _Lane:
     session_stats: Optional[SessionStats] = None
 
 
+@dataclass
+class _Collector:
+    """A collect-only lane: raw live ticks to the shared tick store, no orders."""
+
+    lane: Any
+    symbol: str
+    feed: BridgeFeed
+    tick_store: TickStore
+    active_id: Optional[int] = None
+    counters: Counter = field(default_factory=Counter)
+    failed: bool = False
+    error: str = ""
+    last_tick_time: Optional[float] = None
+    last_tick_wall_time: Optional[float] = None
+
+
+def _collector_payload(collector: _Collector, *, now: float) -> dict[str, Any]:
+    schedule = getattr(getattr(collector.lane, "asset", None), "schedule", None)
+    market_open = schedule.is_open(now) if schedule is not None else True
+    age = (
+        round(max(0.0, now - collector.last_tick_wall_time), 1)
+        if collector.last_tick_wall_time is not None
+        else None
+    )
+    tick_lease = getattr(collector.tick_store, "lease", None)
+    is_leader = True if tick_lease is None else bool(getattr(tick_lease, "is_leader", False))
+    if collector.failed:
+        status = "failed"
+    elif not market_open:
+        status = "market_closed"
+    elif not is_leader:
+        status = "standby"
+    elif collector.counters.get("ticks", 0) > 0:
+        status = "collecting"
+    else:
+        status = "waiting"
+    return {
+        "symbol": collector.symbol,
+        "active_id": collector.active_id,
+        "status": status,
+        "leader": is_leader,
+        "market_open": bool(market_open),
+        "ticks": int(collector.counters.get("ticks", 0) or 0),
+        "written": int(getattr(collector.tick_store, "written", 0) or 0),
+        "skipped": int(getattr(collector.tick_store, "skipped", 0) or 0),
+        "last_tick_age_seconds": age,
+        "failed": bool(collector.failed),
+        "error": collector.error or None,
+        "provenance": "live",
+    }
+
+
+async def _open_collector(
+    lane: Any,
+    *,
+    settings: Settings,
+    client: IQClient,
+    registry: AssetRegistry,
+    lease: Optional[CollectionLease] = None,
+) -> _Collector:
+    view = settings.with_lane(lane.symbol)
+    feed = BridgeFeed(view, client, registry=registry)
+    feed.open()
+    entry = registry.find(lane.symbol)
+    active_id = view.asset.active_id
+    if active_id is None and entry is not None:
+        active_id = entry.active_id
+    if active_id is not None:
+        try:
+            active_id = int(active_id)
+        except (TypeError, ValueError):
+            active_id = None
+    return _Collector(
+        lane=lane,
+        symbol=lane.symbol,
+        feed=feed,
+        tick_store=TickStore(
+            settings.storage.tick_root,
+            lane.symbol,
+            lease=lease,
+        ),
+        active_id=active_id,
+    )
+
+
+async def _collector_worker(
+    collector: _Collector,
+    status: StatusReporter,
+    *,
+    stop: Optional[StopController] = None,
+) -> None:
+    try:
+        while True:
+            if stop is not None:
+                raw, stopped = await _next_tick_or_stop(collector.feed, stop)
+                if stopped:
+                    return
+            else:
+                raw = await collector.feed.next_tick()
+            if raw is None:
+                continue
+            collector.counters["ticks"] += 1
+            collector.last_tick_time = raw.timestamp_ms / 1000.0
+            collector.last_tick_wall_time = time.time()
+            collector.tick_store.record(raw)
+    except asyncio.CancelledError:
+        current = asyncio.current_task()
+        cancelling = getattr(current, "cancelling", None)
+        if cancelling is not None and cancelling() > 0:
+            raise
+    except Exception as exc:
+        collector.failed = True
+        collector.error = str(exc)
+        LOGGER.error("[COLLECTOR] %s stopped: %s", collector.symbol, exc)
+        status.event("collector_failed", asset=collector.symbol, detail=str(exc))
+
+
 async def _open_lane(
     plan: LanePlan,
     *,
@@ -265,6 +384,7 @@ async def _open_lane(
     journals: RunJournals,
     status: StatusReporter,
     run_id: str,
+    lease: Optional[CollectionLease] = None,
 ) -> _Lane:
     """Build one lane: runtime, seeded candles, execution engine, tick feed."""
 
@@ -279,18 +399,38 @@ async def _open_lane(
     )
     entry = registry.find(view.asset.symbol)
     history_asset = entry.name if entry is not None else view.asset.symbol
-    seeded = read_candles(
-        history_candles_path(settings.storage.history_root, history_asset, 60),
+    warm_now = time.time()
+    recent_live = recent_live_candles(
+        settings.storage.tick_root,
+        view.asset.symbol,
+        now=warm_now,
+        count=8,
         size=60,
-        limit=75,
     )
-    if seeded:
-        runtime.seed_candles(seeded, now=time.time())
+    seed_source = "none"
+    seeded: list[Any] = []
+    if recent_live and runtime.seed_live_history(recent_live, now=warm_now):
+        seeded = list(recent_live)
+        seed_source = "live_tick_store"
         LOGGER.info(
-            "seeded %d broker candles for %s; tick profiles remain live",
-            len(seeded),
+            "warm-started %s from %d recent live tick-store candles; warm-up skipped",
             view.asset.symbol,
+            len(seeded),
         )
+    else:
+        seeded = read_candles(
+            history_candles_path(settings.storage.history_root, history_asset, 60),
+            size=60,
+            limit=75,
+        )
+        if seeded:
+            runtime.seed_candles(seeded, now=warm_now)
+            seed_source = "broker_seed"
+            LOGGER.info(
+                "seeded %d broker candles for %s; tick profiles remain live",
+                len(seeded),
+                view.asset.symbol,
+            )
     if getattr(view.execution, "signal_only", False) and float(runtime.state.payout_rate or 0.0) <= 0:
         fallback_payout = float(
             getattr(plan.calibration, "payout_floor", 0.0)
@@ -318,9 +458,14 @@ async def _open_lane(
         runtime=runtime,
         execution=execution,
         feed=feed,
-        tick_store=TickStore(settings.storage.tick_root, view.asset.symbol),
+        tick_store=TickStore(
+            settings.storage.tick_root,
+            view.asset.symbol,
+            lease=lease,
+        ),
         bar_size=bar_size_from_grid(grid),
         seeded_candles=len(seeded),
+        seed_source=seed_source,
         history_asset=history_asset,
     )
 
@@ -374,6 +519,8 @@ def _build_plans(settings: Settings) -> list[LanePlan]:
 
     plans: list[LanePlan] = []
     for lane in settings.lanes:
+        if bool(getattr(lane, "collect_only", False)):
+            continue
         view = settings.with_lane(lane.symbol)
         built = build_lane(view)
         plans.append(
@@ -455,6 +602,8 @@ def _heartbeat_payload(
     status: str,
     portfolio: Optional[Any] = None,
     started_at: Optional[float] = None,
+    collectors: Optional[Iterable[_Collector]] = None,
+    lease: Optional[CollectionLease] = None,
 ) -> dict[str, Any]:
     lanes = list(lanes)
     totals = Counter()
@@ -565,6 +714,11 @@ def _heartbeat_payload(
         min_payout = getattr(execution_settings, "min_payout", None)
         if min_payout is not None:
             payload["min_payout"] = int(min_payout)
+    payload["collectors"] = [
+        _collector_payload(collector, now=time.time())
+        for collector in (collectors or [])
+    ]
+    payload["collection"] = lease.snapshot() if lease is not None else None
     return payload
 
 
@@ -735,6 +889,8 @@ async def _heartbeat_loop(
     client: Optional[Any] = None,
     session_stats: Optional[SessionStats] = None,
     schedules: Optional[Mapping[str, Any]] = None,
+    collectors: Optional[list] = None,
+    lease: Optional[CollectionLease] = None,
 ) -> None:
     warned: set[str] = set()
     started = time.time()
@@ -745,6 +901,15 @@ async def _heartbeat_loop(
             await asyncio.sleep(settings.telemetry.heartbeat_seconds)
         first = False
         now = time.time()
+        if lease is not None:
+            lease.renew(now=now)
+        for owner in [*lanes, *(collectors or [])]:
+            flush = getattr(getattr(owner, "tick_store", None), "flush", None)
+            if callable(flush):
+                try:
+                    flush()
+                except OSError as exc:
+                    LOGGER.warning("[TICKS] flush failed: %s", exc)
         if stop is not None and not stop.event.is_set() and getattr(getattr(settings, "storage", None), "data_root", None) is not None:
             account_name = getattr(settings, "account_name", "") or ""
             pending = pending_stop_reason(settings, account_name)
@@ -844,6 +1009,8 @@ async def _heartbeat_loop(
             status="stopping" if stop is not None and stop.event.is_set() else "running",
             portfolio=portfolio,
             started_at=started,
+            collectors=collectors,
+            lease=lease,
         )
         status.heartbeat(payload)
         bridge_port = getattr(getattr(settings, "bridge", None), "port", None)
@@ -853,6 +1020,7 @@ async def _heartbeat_loop(
                 port=int(bridge_port),
                 run_id=run_id,
                 status=payload["status"],
+                collector=bool(lease.is_leader) if lease is not None else False,
             )
         publisher = getattr(client, "publish_system_status", None)
         if (
@@ -1309,6 +1477,11 @@ async def _run_paper_async(
     except IQOptionError as exc:
         raise SettingsError(str(exc)) from exc
     plans = _build_plans(settings)
+    if not plans:
+        raise SettingsError("settings define no trading lanes (all are collect_only)")
+    collector_lanes = [
+        lane for lane in settings.lanes if bool(getattr(lane, "collect_only", False))
+    ]
     primary = plans[0]
     session = RunSession.open(
         settings,
@@ -1343,6 +1516,8 @@ async def _run_paper_async(
         started_at=time.time(),
     )
     lanes: list[_Lane] = []
+    collectors: list[_Collector] = []
+    lease: Optional[CollectionLease] = None
     heartbeat_task: Optional[asyncio.Task] = None
     worker_tasks: list[asyncio.Task] = []
     failed = False
@@ -1421,6 +1596,14 @@ async def _run_paper_async(
             started_at=started_at,
         )
         registered = True
+        lease = CollectionLease(
+            settings,
+            run_id=run_id,
+            port=settings.bridge.port,
+            account=settings.account_name,
+            pid=os.getpid(),
+        )
+        lease.renew()
         for index, plan in enumerate(plans):
             lane = await _open_lane(
                 plan,
@@ -1432,6 +1615,7 @@ async def _run_paper_async(
                 journals=journals,
                 status=status,
                 run_id=run_id,
+                lease=lease,
             )
             lane.session_stats = session_stats
             lanes.append(lane)
@@ -1439,9 +1623,23 @@ async def _run_paper_async(
             block["signal"]["observation_grid"] = _observation_grid(plan)
             block["seed"] = {
                 "candles": lane.seeded_candles,
-                "source": "broker_seed",
+                "source": lane.seed_source,
                 "asset": lane.history_asset,
             }
+        for collector_lane in collector_lanes:
+            collectors.append(
+                await _open_collector(
+                    collector_lane,
+                    settings=settings,
+                    client=client,
+                    registry=registry,
+                    lease=lease,
+                )
+            )
+        run_payload["collectors"] = [
+            _collector_payload(collector, now=time.time())
+            for collector in collectors
+        ]
         _apply_execution_metadata(run_payload, lanes[0].execution)
         run_payload["portfolio"] = portfolio.status()
         session_stats.observe_balance(run_payload.get("execution", {}).get("balance"))
@@ -1476,6 +1674,8 @@ async def _run_paper_async(
                 stop=stop,
                 client=client,
                 session_stats=session_stats,
+                collectors=collectors,
+                lease=lease,
             )
         )
         worker_tasks = [
@@ -1484,6 +1684,12 @@ async def _run_paper_async(
             )
             for lane in lanes
         ]
+        worker_tasks.extend(
+            asyncio.create_task(
+                _collector_worker(collector, status, stop=stop)
+            )
+            for collector in collectors
+        )
         await asyncio.gather(*worker_tasks)
         shutdown_reason = stop.reason
     except (IQOptionError, SettingsError, ValueError) as exc:
@@ -1501,6 +1707,10 @@ async def _run_paper_async(
                 await task
         for lane in lanes:
             lane.feed.close()
+            lane.tick_store.close()
+        for collector in collectors:
+            collector.feed.close()
+            collector.tick_store.close()
         failed_lanes = [lane.plan.symbol for lane in lanes if lane.failed]
         if failed_lanes:
             failed = True
@@ -1529,6 +1739,8 @@ async def _run_paper_async(
                     status="stopped",
                     portfolio=portfolio,
                     started_at=started_at,
+                    collectors=collectors,
+                    lease=lease,
                 )
                 schedule_map = {
                     getattr(getattr(lane, "plan", None), "symbol", "?"): _lane_schedule(lane)
@@ -1550,6 +1762,8 @@ async def _run_paper_async(
                 raise
             except Exception:
                 LOGGER.debug("final stopped status publish failed", exc_info=True)
+        if lease is not None:
+            lease.release()
         await client.close()
         if registered:
             unregister_active_runner(
@@ -1578,6 +1792,11 @@ async def _run_paper_async(
                 "lanes": _final_lane_blocks(lanes, run_payload, archives),
                 "failed_lanes": failed_lanes,
                 "portfolio": portfolio.status(),
+                "collectors": [
+                    _collector_payload(collector, now=time.time())
+                    for collector in collectors
+                ],
+                "collection": lease.snapshot() if lease is not None else None,
                 "session_stats": session_stats.to_dict(
                     open_trades=portfolio.count(),
                     ticks=int(counters.get("ticks", 0) or 0),
@@ -1653,10 +1872,13 @@ def _run_check(settings: Settings) -> int:
         if playbook_settings.enabled
         else "off"
     )
+    collector_lanes = [
+        lane for lane in settings.lanes if bool(getattr(lane, "collect_only", False))
+    ]
     print(
         "check ok: "
         f"run_mode={settings.mode} adapter={adapter} "
-        f"lanes={len(plans)} "
+        f"lanes={len(plans)} collect_only_lanes={len(collector_lanes)} "
         f"max_open_trades={settings.execution.max_open_trades} "
         f"max_open_trades_per_asset={settings.execution.max_open_trades_per_asset} "
         f"stake={settings.execution.stake:g} "
@@ -1706,6 +1928,21 @@ def _run_check(settings: Settings) -> int:
             f"calibration={_calibration_label(plan.settings)} "
             f"signal_set={plan.settings.signal_set_name} "
             f"{details}{schedule_text}"
+        )
+    for lane in collector_lanes:
+        schedule = getattr(lane.asset, "schedule", None)
+        schedule_text = " schedule=none"
+        if schedule is not None:
+            now = time.time()
+            schedule_text = (
+                f" schedule={schedule.describe()}"
+                f" market={'open' if schedule.is_open(now) else 'closed'}"
+                f" buffer={schedule.entry_buffer_seconds:g}s"
+            )
+        print(
+            f"  lane {lane.symbol}: active_id={lane.asset.active_id} "
+            "mode=collect_only (live tick collection, no orders)"
+            f"{schedule_text}"
         )
     if settings.mode == "demo":
         balance_note = (

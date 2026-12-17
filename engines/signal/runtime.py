@@ -173,6 +173,12 @@ class SignalRuntime:
         if candles:
             self.data_engine.seed_signal_history(candles, now=now)
 
+    def seed_live_history(self, candles: Any, *, now: Optional[float] = None) -> bool:
+        """Warm-start from recent completed live candles (real tick profiles)."""
+        if not candles:
+            return False
+        return bool(self.data_engine.seed_live_history(candles, now=now))
+
     def on_tick(self, tick: TickData) -> Optional[Signal]:
         if not isinstance(tick, TickData):
             raise TypeError("tick must be TickData")
