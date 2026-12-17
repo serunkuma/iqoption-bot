@@ -19,7 +19,7 @@ from typing import Iterable, Optional
 from settings import SettingsError, load_settings
 
 from engines.storage.ticks import describe_ticks
-from iqoption_api import inspect as frame_inspect
+from iqoption_api import IQOptionError, inspect as frame_inspect
 
 from .capture import (
     COMMAND_SOURCE,
@@ -27,6 +27,7 @@ from .capture import (
     DEFAULT_CAPTURE_PORT,
     CaptureServer,
     CaptureWriter,
+    DaemonCaptureServer,
     new_session_id,
 )
 from .dates import format_utc, resolve_range
@@ -583,7 +584,13 @@ async def _run_backfill(
 
 def _record_session(settings, args, symbol: str, window) -> Optional[Path]:
     writer = CaptureWriter(root=_capture_root(settings), session_id=new_session_id())
-    server = CaptureServer(args.host, args.port, writer)
+    server = DaemonCaptureServer(
+        settings,
+        args.host,
+        args.port,
+        writer,
+        run_id=f"history-{writer.session_id}",
+    )
 
     print(f"capture  : {writer.directory}")
     if args.capture_trade:
@@ -645,9 +652,9 @@ def _record_session(settings, args, symbol: str, window) -> Optional[Path]:
         except KeyboardInterrupt:
             print("")
             print(f"stopped  : frames={writer.frames} candles={writer.candles}")
-        except OSError as exc:
+        except (OSError, RuntimeError, SettingsError, IQOptionError) as exc:
             LOGGER.error(
-                "cannot bind %s:%s (%s); another process is using the capture port",
+                "cannot start history capture on %s:%s (%s)",
                 args.host,
                 args.port,
                 exc,
@@ -688,9 +695,9 @@ def _record_session(settings, args, symbol: str, window) -> Optional[Path]:
     except KeyboardInterrupt:
         print("")
         print(f"stopped  : frames={writer.frames} candles={writer.candles}")
-    except OSError as exc:
+    except (OSError, RuntimeError, SettingsError, IQOptionError) as exc:
         LOGGER.error(
-            "cannot bind %s:%s (%s); another process is using the capture port",
+            "cannot start history capture on %s:%s (%s)",
             args.host,
             args.port,
             exc,

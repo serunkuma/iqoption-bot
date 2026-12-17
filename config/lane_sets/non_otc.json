@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "non_otc",
+  "description": "Weekday/non-OTC 10-asset portfolio",
+  "lanes": [
+    "EU50_N",
+    "FR40_N",
+    "GER30_N",
+    "UK100_N",
+    "HK33_N",
+    "US2000_N",
+    "XAUUSD_op",
+    "USOUSD_op",
+    "AXY",
+    "BTCUSD_op"
+  ]
+}

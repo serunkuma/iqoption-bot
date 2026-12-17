@@ -28,6 +28,7 @@ import warnings
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Iterable, Mapping, Optional
 
 from engines.execution.payout_log import PayoutLogger
@@ -50,6 +51,7 @@ from engines.runtime.runner_control import (
     unregister_active_runner,
     update_active_runner,
 )
+from engines.runtime.daemon_service import ensure_daemon
 from engines.runtime.session import (
     RunSession,
     broker_journal_path,
@@ -349,6 +351,7 @@ async def _open_collector(
             settings.storage.tick_root,
             lane.symbol,
             lease=lease,
+            write_enabled=not bool(getattr(client, "daemon_hosted", False)),
         ),
         active_id=active_id,
     )
@@ -477,6 +480,7 @@ async def _open_lane(
             settings.storage.tick_root,
             view.asset.symbol,
             lease=lease,
+            write_enabled=not bool(getattr(client, "daemon_hosted", False)),
         ),
         bar_size=bar_size_from_grid(grid),
         seeded_candles=len(seeded),
@@ -636,6 +640,24 @@ def _heartbeat_payload(
         "signal_set": getattr(settings, "signal_set_name", ""),
         "signal_mode": getattr(getattr(settings, "signal", None), "mode", ""),
         "stake_mode": getattr(getattr(settings, "execution", None), "stake_mode", ""),
+        "lane_set_name": getattr(settings, "lane_set_name", None),
+        "lane_set": getattr(settings, "lane_set_name", None),
+        "lane_set_path": (
+            str(settings.lane_set_path)
+            if getattr(settings, "lane_set_path", None) is not None
+            else None
+        ),
+        "lane_set_sha256": getattr(settings, "lane_set_sha256", None),
+        "lane_selection_source": getattr(settings, "lane_selection_source", "catalog"),
+        "lanes_selected": [lane.asset.symbol for lane in getattr(settings, "lanes", ())],
+        "configured_max_open_trades": int(
+            getattr(
+                settings,
+                "configured_max_open_trades",
+                getattr(getattr(settings, "execution", None), "max_open_trades", 0),
+            )
+            or 0
+        ),
         "started_at": round(float(started_at if started_at is not None else time.time()), 3),
         "asset": settings.asset.symbol,
         "assets": list(settings.symbols),
@@ -655,6 +677,7 @@ def _heartbeat_payload(
     payload["lanes"] = [
         {
             "symbol": lane.plan.symbol,
+            "collect_only": False,
             "failed": lane.failed,
             "stalled": bool(getattr(lane, "stalled", False)),
             "feed_state": (
@@ -739,6 +762,25 @@ def _heartbeat_payload(
         for collector in (collectors or [])
     ]
     payload["collection"] = lease.snapshot() if lease is not None else None
+    payload["collector_only"] = not bool(lanes)
+    guards = []
+    for lane in lanes:
+        guard_obj = getattr(lane.execution, "guard", None)
+        if guard_obj is not None:
+            guards.append(guard_obj)
+    if guards:
+        payload["halted"] = any(bool(getattr(item, "halted", False)) for item in guards)
+        payload["halt_reason"] = next(
+            (
+                getattr(item, "halt_reason", None)
+                for item in guards
+                if bool(getattr(item, "halted", False))
+            ),
+            None,
+        )
+    else:
+        payload["halted"] = False
+        payload["halt_reason"] = None
     return payload
 
 
@@ -1022,6 +1064,15 @@ async def _heartbeat_loop(
                     else:
                         status.event("warmup_started", asset=symbol)
                 ready_state[symbol] = ready
+        for lane in lanes:
+            refresh = getattr(lane.execution, "refresh_coordinator", None)
+            if callable(refresh):
+                try:
+                    await refresh()
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    LOGGER.exception("coordinator refresh failed for %s", lane.plan.symbol)
         payload = _heartbeat_payload(
             settings,
             lanes,
@@ -1205,6 +1256,9 @@ async def _consume(
             entry=signal.entry_price,
         )
         try:
+            refresh = getattr(execution, "refresh_coordinator", None)
+            if callable(refresh):
+                await refresh()
             risk_engine = getattr(execution, "risk_engine", None)
             risk_decision = None
             if risk_engine is not None:
@@ -1335,18 +1389,43 @@ def _resolve_active_id(settings: Settings, registry: AssetRegistry) -> int:
     return int(entry.active_id)
 
 
-def _build_client(settings: Settings, registry: AssetRegistry) -> IQClient:
+def _lane_active_ids(settings: Settings, registry: AssetRegistry) -> set[int]:
+    active_ids: set[int] = set()
+    for lane in settings.lanes:
+        active_id = lane.asset.active_id
+        if active_id is None:
+            entry = registry.find(lane.asset.symbol)
+            active_id = entry.active_id if entry is not None else None
+        if active_id is not None:
+            try:
+                active_ids.add(int(active_id))
+            except (TypeError, ValueError):
+                pass
+    return active_ids
+
+
+def _build_client(
+    settings: Settings,
+    registry: AssetRegistry,
+    *,
+    run_id: Optional[str] = None,
+) -> IQClient:
+    subscriptions = _lane_active_ids(settings, registry)
+    daemon_kwargs = {
+        "host": settings.bridge.host,
+        "port": settings.bridge.port,
+        "assets": registry,
+        "daemon": True,
+        "run_id": run_id or f"runner-{os.getpid()}",
+        "subscriptions": subscriptions,
+        "all_frames": not subscriptions,
+        "account": settings.account_name,
+    }
     if settings.mode == "paper" or getattr(
         settings.execution, "signal_only", False
     ):
-        return IQClient(
-            host=settings.bridge.host,
-            port=settings.bridge.port,
-            assets=registry,
-        )
+        return IQClient(**daemon_kwargs)
     return IQClient(
-        host=settings.bridge.host,
-        port=settings.bridge.port,
         journal_path=broker_journal_path(settings),
         limits=OrderLimits(
             max_stake=max_stake_limit(settings),
@@ -1355,7 +1434,7 @@ def _build_client(settings: Settings, registry: AssetRegistry) -> IQClient:
             kill_switch_path=settings.execution.kill_switch_path,
             demo_only=settings.execution.demo_only,
         ),
-        assets=registry,
+        **daemon_kwargs,
     )
 
 
@@ -1372,6 +1451,7 @@ def _build_execution(
     portfolio: Optional[Any] = None,
     stake_policy: Optional[Any] = None,
 ):
+    coordinator = getattr(client, "coordinator", None)
     if getattr(settings.execution, "signal_only", False):
         return SignalOnlyExecution(
             settings,
@@ -1380,6 +1460,7 @@ def _build_execution(
             trade_journal=journals.trades,
             portfolio=portfolio,
             stake_policy=stake_policy,
+            coordinator=coordinator,
         )
     if settings.mode == "paper":
         return PaperExecutionEngine(
@@ -1389,6 +1470,7 @@ def _build_execution(
             trade_journal=journals.trades,
             portfolio=portfolio,
             stake_policy=stake_policy,
+            coordinator=coordinator,
         )
     floor = int(settings.execution.min_payout)
     calibration_floor = getattr(calibration, "payout_floor", None)
@@ -1496,35 +1578,57 @@ async def _run_paper_async(
             f"global stop marker present at {global_stop}; remove it before starting"
         )
     clear_account_stop(settings, settings.account_name)
-    try:
-        ensure_port_available(settings.bridge.host, settings.bridge.port)
-    except IQOptionError as exc:
-        raise SettingsError(str(exc)) from exc
     plans = _build_plans(settings)
-    if not plans:
-        raise SettingsError("settings define no trading lanes (all are collect_only)")
     collector_lanes = [
         lane for lane in settings.lanes if bool(getattr(lane, "collect_only", False))
     ]
+    if not plans and not collector_lanes:
+        raise SettingsError("settings define no lanes")
+    collector_only = not plans
     shared_stake_policy = _account_stake_policy(settings)
-    primary = plans[0]
-    session = RunSession.open(
-        settings,
-        lane=primary.lane,
-        calibration=primary.calibration,
-        prefix=settings.mode,
-        include_ticks=include_ticks,
-        plans=plans,
-    )
+    primary = plans[0] if plans else None
+    primary_symbol = primary.symbol if primary is not None else settings.asset.symbol
+    if collector_only:
+        placeholder = SimpleNamespace(
+            package=None,
+            engine="collect_only",
+            mode="collect_only",
+            feature_schema_version="collect_only",
+        )
+        placeholder_calibration = SimpleNamespace(sources=())
+        session = RunSession.open(
+            settings,
+            lane=placeholder,
+            calibration=placeholder_calibration,
+            prefix=settings.mode,
+            include_ticks=include_ticks,
+            with_ledger=False,
+            plans=[],
+        )
+    else:
+        session = RunSession.open(
+            settings,
+            lane=primary.lane,
+            calibration=primary.calibration,
+            prefix=settings.mode,
+            include_ticks=include_ticks,
+            plans=plans,
+        )
     run_id = session.run_id
     journals = session.journals
     status = session.status
     run_payload = session.payload
     counters: Counter[str] = session.counters
     registry = AssetRegistry.load(default_registry_path(settings.repo_root))
-    client = _build_client(settings, registry)
+    client = _build_client(settings, registry, run_id=run_id)
+    if getattr(client, "daemon_mode", False):
+        try:
+            ensure_daemon(settings, settings_path=settings.source_path)
+        except (SettingsError, RuntimeError, OSError) as exc:
+            session.close()
+            raise SettingsError(str(exc)) from exc
     # One portfolio for the account: one guard, one ledger, one exposure count.
-    portfolio = Portfolio(
+    portfolio = None if collector_only else Portfolio(
         settings,
         live_ledger=(
             LiveDayLedger(
@@ -1620,6 +1724,22 @@ async def _run_paper_async(
             stake_mode=settings.execution.stake_mode,
             status="starting",
             started_at=started_at,
+            lane_set=settings.lane_set_name,
+            lane_set_path=settings.lane_set_path,
+            lane_set_sha256=settings.lane_set_sha256,
+            lane_selection_source=settings.lane_selection_source,
+            lanes=[lane.symbol for lane in settings.lanes],
+            trading_lanes=[
+                lane.symbol
+                for lane in settings.lanes
+                if not bool(getattr(lane, "collect_only", False))
+            ],
+            collect_only_lanes=[
+                lane.symbol
+                for lane in settings.lanes
+                if bool(getattr(lane, "collect_only", False))
+            ],
+            configured_max_open_trades=settings.configured_max_open_trades,
         )
         registered = True
         lease = CollectionLease(
@@ -1667,14 +1787,17 @@ async def _run_paper_async(
             _collector_payload(collector, now=time.time())
             for collector in collectors
         ]
-        _apply_execution_metadata(run_payload, lanes[0].execution)
-        run_payload["portfolio"] = portfolio.status()
+        run_payload["collector_only"] = bool(collector_only)
+        if lanes:
+            _apply_execution_metadata(run_payload, lanes[0].execution)
+        if portfolio is not None:
+            run_payload["portfolio"] = portfolio.status()
         session_stats.observe_balance(run_payload.get("execution", {}).get("balance"))
         session.write()
         LOGGER.info(
             "[START] run=%s lanes=%s mode=%s adapter=%s max_open=%s per_asset=%s",
             run_id,
-            ",".join(plan.symbol for plan in plans),
+            ",".join(plan.symbol for plan in plans) if plans else ",".join(lane.symbol for lane in collector_lanes),
             settings.mode,
             run_payload["execution"].get("adapter"),
             settings.execution.max_open_trades,
@@ -1757,7 +1880,7 @@ async def _run_paper_async(
                 lane.counters[key] += 1
                 if close_settlement.trade is not None:
                     session_stats.record_settlement(close_settlement.trade)
-        if lanes and client is not None and session_stats is not None:
+        if (lanes or collectors) and client is not None and session_stats is not None:
             try:
                 final_payload = _heartbeat_payload(
                     settings,
@@ -1799,7 +1922,8 @@ async def _run_paper_async(
                 run_id=run_id,
             )
             registered = False
-        clear_account_stop(settings, settings.account_name)
+        # An account stop marker stays until the next run start so every
+        # runner on the account observes the same request.
         archives: dict[str, Any] = {}
         for lane in lanes:
             archives[lane.plan.symbol] = lane.runtime.shutdown(
@@ -1812,20 +1936,21 @@ async def _run_paper_async(
                 counters[key] = counters.get(key, 0) + value
         session.finish(
             failed=failed,
-            archive=archives.get(primary.symbol),
+            archive=archives.get(primary_symbol),
             readiness=_readiness_fields(lanes[0].runtime) if lanes else {},
             shutdown_reason=shutdown_reason,
             extra={
                 "lanes": _final_lane_blocks(lanes, run_payload, archives),
                 "failed_lanes": failed_lanes,
-                "portfolio": portfolio.status(),
+                "collector_only": bool(collector_only),
+                "portfolio": portfolio.status() if portfolio is not None else None,
                 "collectors": [
                     _collector_payload(collector, now=time.time())
                     for collector in collectors
                 ],
                 "collection": lease.snapshot() if lease is not None else None,
                 "session_stats": session_stats.to_dict(
-                    open_trades=portfolio.count(),
+                    open_trades=portfolio.count() if portfolio is not None else 0,
                     ticks=int(counters.get("ticks", 0) or 0),
                     signals=int(counters.get("signals", 0) or 0),
                 ),
@@ -2012,7 +2137,13 @@ def _discover_asset(settings: Settings, seconds: float) -> int:
             host=settings.bridge.host,
             port=settings.bridge.port,
             assets=registry,
+            daemon=True,
+            run_id=f"discover-{os.getpid()}",
+            all_frames=True,
+            account=settings.account_name,
         )
+        if getattr(client, "daemon_mode", False):
+            ensure_daemon(settings, settings_path=settings.source_path)
         await client.connect()
         try:
             subscription = client.subscribe_all()
@@ -2038,7 +2169,7 @@ def _discover_asset(settings: Settings, seconds: float) -> int:
 
     try:
         asyncio.run(listen())
-    except IQOptionError as exc:
+    except (IQOptionError, SettingsError, RuntimeError, OSError) as exc:
         print(f"asset discovery failed: {exc}")
         return 2
 
@@ -2252,6 +2383,8 @@ def _load(
     test: bool = False,
     paper: bool = False,
     signal_only: bool = False,
+    lane_set: Optional[str] = None,
+    lane_names: Optional[list[str]] = None,
 ) -> Settings:
     path = TEST_SETTINGS_FILE if test else SETTINGS_FILE
     return load_settings(
@@ -2260,7 +2393,61 @@ def _load(
         repo_root=repo_root,
         paper=paper,
         signal_only=signal_only,
+        lane_set=lane_set,
+        lane_names=lane_names,
+        enforce_lane_selection=True,
     )
+
+
+def _add_lane_selection_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--lane-set",
+        dest="lane_set",
+        action="append",
+        default=None,
+        help="static lane-set name/path under config/lane_sets or explicit JSON path (once)",
+    )
+    parser.add_argument(
+        "--lanes",
+        action="append",
+        default=None,
+        help="comma-separated lane symbols (max 10; repeatable)",
+    )
+    parser.add_argument(
+        "--lane",
+        dest="lane",
+        action="append",
+        default=None,
+        help="lane symbol to include (repeatable; max 10 total)",
+    )
+
+
+def _lane_selection_args(args: argparse.Namespace) -> tuple[Optional[str], Optional[list[str]]]:
+    raw_sets = getattr(args, "lane_set", None)
+    if isinstance(raw_sets, (list, tuple)):
+        if len(raw_sets) > 1:
+            raise SettingsError("--lane-set may be given only once per run")
+        lane_set = raw_sets[0] if raw_sets else None
+    else:
+        lane_set = raw_sets
+    inline_provided = bool(
+        getattr(args, "lanes", None) or getattr(args, "lane", None)
+    )
+    chunks: list[str] = []
+    for raw in getattr(args, "lanes", None) or []:
+        parts = [part.strip() for part in str(raw).split(",")]
+        if any(not part for part in parts):
+            raise SettingsError("--lanes contains an empty lane symbol")
+        chunks.extend(parts)
+    for raw in getattr(args, "lane", None) or []:
+        parts = [part.strip() for part in str(raw).split(",")]
+        if any(not part for part in parts):
+            raise SettingsError("--lane contains an empty lane symbol")
+        chunks.extend(parts)
+    names = chunks if inline_provided else None
+    if names is not None and not names:
+        raise SettingsError("--lanes/--lane must select at least one lane")
+    return lane_set, names
 
 
 def _run_parser() -> argparse.ArgumentParser:
@@ -2294,6 +2481,7 @@ def _run_parser() -> argparse.ArgumentParser:
         default=0.0,
         help="stop cleanly after N seconds; 0 runs until interrupted",
     )
+    _add_lane_selection_args(parser)
     return parser
 
 
@@ -2308,6 +2496,7 @@ def _check_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=f"use the local untracked {TEST_SETTINGS_FILE} sandbox",
     )
+    _add_lane_selection_args(parser)
     return parser
 
 
@@ -2331,6 +2520,7 @@ def _replay_parser() -> argparse.ArgumentParser:
     parser.add_argument("--input", required=True)
     parser.add_argument("--data-root", required=True)
     parser.add_argument("--test", action="store_true")
+    _add_lane_selection_args(parser)
     return parser
 
 
@@ -2392,6 +2582,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         args = run_parser.parse_args(args_list)
 
     try:
+        lane_set_arg, lane_names_arg = _lane_selection_args(args)
         settings = _load(
             ROOT,
             args.account,
@@ -2400,6 +2591,8 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             signal_only=bool(getattr(args, "signal_only", False))
             if command is None
             else False,
+            lane_set=lane_set_arg,
+            lane_names=lane_names_arg,
         )
     except SettingsError as exc:
         LOGGER.error("settings error: %s", exc)

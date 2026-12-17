@@ -50,15 +50,29 @@ class AccountResolutionTest(unittest.TestCase):
                 "US2000_N",
                 "XAUUSD_op",
                 "USOUSD_op",
-                "US30_N",
-                "US100_N",
-                "DXY",
+                "DOTUSD_OTC",
+                "LTCUSD_OTC",
+                "SOLUSD_OTC",
+                "ETHUSD_OTC",
+                "TRON_OTC",
+                "HK33_N",
+                "XPTUSD_OTC",
+                "COFFEE_OTC",
+                "EU50_N",
+                "FR40_N",
+                "GER30_N",
+                "UK100_N",
+                "AXY",
+                "BTCUSD_op",
             ],
             [lane.symbol for lane in demo.lanes],
         )
-        self.assertTrue(demo.lane("US30_N").collect_only)
-        self.assertTrue(demo.lane("US100_N").collect_only)
-        self.assertTrue(demo.lane("DXY").collect_only)
+        self.assertFalse(demo.lane("US2000_N").collect_only)
+        self.assertTrue(demo.lane("DOTUSD_OTC").collect_only)
+        self.assertTrue(demo.lane("EU50_N").collect_only)
+        self.assertFalse(any(sym in demo.symbols for sym in ("US30_N", "US100_N", "DXY")))
+        self.assertEqual(3, demo.execution.max_open_trades)
+        self.assertEqual(4, demo.configured_max_open_trades)
         self.assertEqual("demo", demo.mode)
         self.assertEqual("demo", demo.account_name)
         self.assertEqual("demo", demo.account_kind)
@@ -68,7 +82,6 @@ class AccountResolutionTest(unittest.TestCase):
         self.assertEqual(108121381, demo.execution.demo_balance_id)
         self.assertEqual(1.0, demo.execution.stake)
         self.assertEqual("fixed", demo.execution.stake_mode)
-        self.assertEqual(4, demo.execution.max_open_trades)
         self.assertEqual(1, demo.execution.max_open_trades_per_asset)
         self.assertTrue(demo.execution.demo_only)
         self.assertTrue(
@@ -102,7 +115,8 @@ class AccountResolutionTest(unittest.TestCase):
         self.assertEqual(1178610277, tournament2.execution.live_balance_id)
         self.assertEqual(3.0, tournament2.execution.stake)
         self.assertEqual("martingale", tournament2.execution.stake_mode)
-        self.assertEqual(4, tournament2.execution.max_open_trades)
+        self.assertEqual(3, tournament2.execution.max_open_trades)
+        self.assertEqual(3, tournament2.configured_max_open_trades)
         self.assertFalse(tournament2.execution.dynamic_stake.enabled)
         self.assertTrue(tournament2.execution.martingale.enabled)
         self.assertEqual("account", tournament2.execution.martingale.scope)

@@ -2,14 +2,14 @@
 
 Status: Current
 
-> Five accounts, one document. `runner.py demo|live|tournament1|tournament2|tournament3` trades the selected pinned account; all accounts currently use the `manual` signal set. `--paper` settles locally with the account's risk; `--signal-only` journals signals/risk without orders; `--test` swaps to the local untracked `settings.test.json` sandbox.
+> Five accounts, one document, one persistent bridge daemon per account/port, and a 17-lane catalog. `runner.py demo|live|tournament1|tournament2|tournament3` trades the selected pinned account using a lane selection (max 10 lanes): `--lane-set NAME_OR_PATH`, `--lanes A,B,C`, or repeatable `--lane A --lane B`. All accounts currently use the `manual` signal set. `--paper` settles locally with the account's risk; `--signal-only` journals signals/risk without orders; `--test` swaps to the local untracked `settings.test.json` sandbox.
 
 ---
 
 ## Core Rules
 
 1. **Documentation is authority.** Read `AGENTS.md` before changing or operating the system.
-2. **The account is the environment.** `settings.json` schema 5 declares seven global lanes (four trading/manual lanes plus three collect-only lanes), named signal sets, and the `live`, `tournament1`, `tournament2`, `tournament3`, and `demo` accounts. There is no `--settings` flag and no live confirmation flag; a live account command sends real orders.
+2. **The account is the environment.** `settings.json` schema 5 declares the global catalog of 17 lanes (3 trading with pinned manual profiles + 14 `collect_only` lanes), named signal sets, static lane sets under `config/lane_sets/`, and the `live`, `tournament1`, `tournament2`, `tournament3`, and `demo` accounts. There is no `--settings` flag and no live confirmation flag; a live account command sends real orders.
 3. **Live is pinned.** Every account pins its balance id; a wrong type is refused. There is no loss cap; every live settlement is recorded in the account's day ledger (`data/trade/<account>-ledger/`). Never widen the pin.
 4. **Check the status label.** Only follow docs marked `Status: Current`.
 5. **Use the virtual environment.** Never run bare `python`.
@@ -25,12 +25,10 @@ Status: Current
 | `demo` (PRACTICE ACCOUNT) | demo | `8777` | `manual` | fixed $1 | 4 (1 per asset) | `data/trade/demo-orders.jsonl`, `data/trade/demo-ledger/` |
 | `live` (REAL ACCOUNT) | live | `8766` | `manual` | fixed $1 | 1 (1 per asset) | `data/trade/live-orders.jsonl`, `data/trade/live-ledger/` |
 | `tournament1` (old live1 / New Year Global Tournament) | live | `8767` | `manual` | fixed $1 | 2 (1 per asset) | `data/trade/tournament1-orders.jsonl`, `data/trade/tournament1-ledger/` |
-| `tournament2` (TOURNAMENT IQ LAUNCH) | live | `8768` | `manual` | account-level martingale $3/$7/$15/$33 (max 4, reset bust) | 4 (1 per asset) | `data/trade/tournament2-orders.jsonl`, `data/trade/tournament2-ledger/` |
+| `tournament2` (TOURNAMENT IQ LAUNCH) | live | `8768` | `manual` | account-level martingale $3/$7/$15/$33 (max 4, reset bust) | 3 configured (clamped to selected trading lanes, 1 per asset) | `data/trade/tournament2-orders.jsonl`, `data/trade/tournament2-ledger/` |
 | `tournament3` (TOURNAMENT WEEKEND TREAT) | live | `8769` | `manual` | fixed $1 | 4 (1 per asset) | `data/trade/tournament3-orders.jsonl`, `data/trade/tournament3-ledger/` |
 
-All accounts trade the same three trading lanes: `US2000_N`, `XAUUSD_op`, `USOUSD_op` (schedules UTC+03:00, 60s pre-close buffer). Three additional **collect-only** lanes, `US30_N` (active_id `1472`, broker `US30:N`), `US100_N` (active_id `1471`, broker `USNDAQ100:N`), and `DXY` (active_id `2325`, broker `DXY`), use the same schedule and write live ticks to `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`) but require no profile and place no orders. DXY is collected but remains untraded because no feasible manual profile exists. Each configured asset needs its own open chart in the matching Chrome profile. Ticks, candidates, and decision journals are shared by asset; order journals and day ledgers are per account.
-
-All accounts use the `manual` signal set with pinned `XAUUSD_op`, `US2000_N`, and `USOUSD_op` aggressive profiles (`config/manual/{asset}/aggressive.json`). Manual mode is hard-gated by the profile probability bands and requires `playbook.enabled` with `shadow` or `enforce` (currently `shadow`). Dynamic stake requires an enabled playbook and amplifies only on matcher-pass `allow` conditions in bands above `edge_low_*`; cautious conditions stay at base stake.
+All accounts use the same global catalog of 17 lanes: 10 non-OTC (`EU50_N`, `FR40_N`, `GER30_N`, `UK100_N`, `HK33_N`, `US2000_N`, `XAUUSD_op`, `USOUSD_op`, `AXY`, `BTCUSD_op`) and 7 OTC (`DOTUSD_OTC`, `LTCUSD_OTC`, `SOLUSD_OTC`, `ETHUSD_OTC`, `TRON_OTC`, `XPTUSD_OTC`, `COFFEE_OTC`). Only `US2000_N`, `XAUUSD_op`, and `USOUSD_op` are trading lanes with pinned aggressive manual profiles; the 14 new lanes are `collect_only: true` (no profile, no orders). `US30_N`, `US100_N`, and `DXY` were dropped from active lanes; archived data/configs remain. Static lane sets `config/lane_sets/non_otc.json` (10 lanes, 3 trading) and `otc.json` (7 lanes, all collect-only) select lanes referencing catalog symbols; every runner takes at most 10 lanes. The bridge daemon (`bridge_daemon.py`) is auto-started per account/port by the first runner or tool and stays alive until explicit `python -m tools bridge stop [account]`. It owns the extension WebSocket, fans frames to runners by `active_id`, routes commands to one owning tab, collects every configured catalog asset it sees streaming into `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`) with per-asset leases, and hosts the account coordinator (shared orders/max-open/martingale state/ledger/journal). Each configured asset needs its own open chart in the matching Chrome profile; multiple tabs/runners can share one daemon port. Ticks, candidates, and decision journals are shared by asset; order journals and day ledgers are per account.
 
 ---
 
@@ -56,7 +54,18 @@ All accounts use the `manual` signal set with pinned `XAUUSD_op`, `US2000_N`, an
 .\.venv\Scripts\python.exe runner.py check demo --test
 .\.venv\Scripts\python.exe runner.py demo --test
 
-# Bare runner lists known accounts and exits non-zero
+# 17-lane catalog: select <=10 lanes per runner (two runners can share tournament2 on 8768)
+.\.venv\Scripts\python.exe runner.py tournament2 --lane-set non_otc
+.\.venv\Scripts\python.exe runner.py tournament2 --lane-set otc
+.\.venv\Scripts\python.exe runner.py check tournament2 --lanes US2000_N,XAUUSD_op,USOUSD_op
+.\.venv\Scripts\python.exe runner.py check tournament2 --lane US2000_N --lane XAUUSD_op
+
+# Daemon lifecycle (auto-started by runner/tools; only explicit stop exits it)
+.\.venv\Scripts\python.exe -m tools bridge status
+.\.venv\Scripts\python.exe -m tools bridge start tournament2
+.\.venv\Scripts\python.exe -m tools bridge stop tournament2
+
+# Bare runner lists known accounts and exits non-zero; bare run with 17-lane catalog fails
 .\.venv\Scripts\python.exe runner.py
 ```
 
@@ -64,11 +73,11 @@ All accounts use the `manual` signal set with pinned `XAUUSD_op`, `US2000_N`, an
 
 ### Runner lifecycle, ports, and graceful stop
 
-- Only one runner can own an account's bridge port. A second start fails immediately with a clear port-in-use error; it no longer waits 60 seconds and reports a misleading extension connection failure.
-- Active runners register under `data/trade/active-runners/<port>.json` with `account`, `pid`, `port`, `run_id`, `mode`, `status`, and heartbeat age; the entry is removed on graceful exit.
-- `tools runner status` lists registered runners; `tools runner stop <account>` writes `data/trade/<account>.stop`, which the runner heartbeat consumes and performs normal graceful shutdown (settle open trades, write final status/report, close the bridge port). `tools runner stop --all` writes the global `data/trade/STOP` marker.
-- `KILL` blocks new orders; `STOP`/`<account>.stop` stop the runner process cleanly. The extension popup also has a **Stop runner** button and displays the active runner identity (`pid`, `port`, `run_id`, account, signal set, stake mode, heartbeat age).
-- Collection is shared across accounts through a single-writer lease at `data/trade/collector.lock`. Only the lease leader appends to `data/ticks`; other active runners remain collection standby and take over automatically if the leader releases or its heartbeat goes stale (>20s). The popup **Data collection** card shows leader/standby state and each collector lane's status, ticks, written rows, and last-tick age.
+- The account/port daemon owns the extension WebSocket; one or more runners and tools connect as daemon clients (`IQ_RUNNER` protocol) and do not bind the port. A second runner on the same account/port and a different lane set is supported and shares the account coordinator.
+- Active runners register per run under `data/trade/active-runners/<port>/<run>.json` with `account`, `pid`, `port`, `run_id`, `lane_set`, `lanes`, `mode`, `status`, and heartbeat age; the entry is removed on graceful exit. `tools runner status` lists every run and lane set.
+- `tools runner stop <account>` writes `data/trade/<account>.stop`, which every runner for that account heartbeat consumes and performs normal graceful shutdown (settle open trades, write final status/report). The marker stays until the next run start so one exiting runner cannot erase it for others. `tools runner stop --all` writes global `data/trade/STOP`. Extension `IQ_CONTROL stop` from the popup broadcasts to all connected runners on the daemon port and writes the account stop marker.
+- `KILL` blocks new orders; `STOP`/`<account>.stop` stop runner processes cleanly; the daemon itself stays alive until `tools bridge stop`. The extension popup shows the runner identity, a multi-run list (`runner_runs` with lane sets/halt state), and aggregated daemon collection/halt state; **Stop account runners** sends `IQ_CONTROL stop`.
+- Canonical tick collection lives in the daemon for all configured catalog assets it sees streaming (even lanes no runner selected), with per-asset leases under `data/trade/asset-collectors/` across account daemons. Runner-side tick stores are read-only in daemon mode. The popup **Data collection** card shows daemon collection totals and per-asset status, ticks, written rows, and last-tick age.
 
 ```powershell
 .\.venv\Scripts\python.exe -m tools runner status

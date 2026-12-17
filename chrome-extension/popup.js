@@ -325,16 +325,50 @@ function renderRunnerCard(state, status, runnerAge) {
     "stopRunnerStatus",
     paused ? "runner stopping or stopped"
       : bridge.connected === false ? "bridge disconnected - stop may be unavailable"
-      : "graceful stop waits for open trades to settle"
+      : "graceful stop stops every runner on this account and waits for open trades to settle"
   );
+  renderRunnerRuns(status);
+}
+
+function renderRunnerRuns(status) {
+  const container = byId("runnerRunsList");
+  if (!container) return;
+  const runs = status && Array.isArray(status.runner_runs) ? status.runner_runs : [];
+  if (runs.length <= 1) {
+    const laneSet = status && (status.lane_set_name || status.lane_set);
+    container.textContent = laneSet
+      ? `Lane set: ${laneSet} (${(status.lanes_selected || []).length} lanes)`
+      : "Single runner.";
+    return;
+  }
+  container.replaceChildren();
+  const head = document.createElement("div");
+  head.className = "small dim";
+  head.textContent = `${runs.length} runners on this account (${status.port || "-"})${status.halted ? " - HALTED" : ""}`;
+  container.append(head);
+  for (const run of runs) {
+    const row = document.createElement("div");
+    row.className = "kv";
+    const left = document.createElement("span");
+    left.textContent = `${run.account_name || "-"} / ${run.lane_set || "inline"} (${(run.lanes || []).length} lanes)`;
+    const right = document.createElement("span");
+    right.textContent = `${run.status || "-"}${run.halted ? " / HALTED" : ""} pid ${run.pid || "-"}`;
+    row.append(left, right);
+    container.append(row);
+  }
 }
 
 function renderCollection(status) {
   const pill = byId("collectionPill");
   const leaderEl = byId("collectionLeader");
   const list = byId("collectorsList");
-  const collectors = status && Array.isArray(status.collectors) ? status.collectors : [];
-  const collection = status && status.collection ? status.collection : {};
+  const daemonCollection = status && status.daemon_collection ? status.daemon_collection : null;
+  const activeCollection = daemonCollection || (status && status.collection ? status.collection : {});
+  const collectors = daemonCollection && Array.isArray(daemonCollection.collectors)
+    ? daemonCollection.collectors
+    : status && Array.isArray(status.collectors) ? status.collectors : [];
+  const collection = activeCollection;
+  const daemonMode = Boolean(status && status.daemon);
   if (!status) {
     if (pill) {
       pill.textContent = "NO RUNNER";
@@ -350,9 +384,14 @@ function renderCollection(status) {
     pill.className = `mini-pill ${leader ? "good" : "warn"}`;
   }
   if (leaderEl) {
-    leaderEl.textContent = leader
-      ? `This runner is the tick-store writer (${collection.account || "-"} / port ${collection.port || "-"}).`
-      : `Another runner owns tick-store collection${collection.owner && collection.owner.account ? ` (${collection.owner.account} / port ${collection.owner.port})` : ""}; this runner is standby.`;
+    if (daemonMode) {
+      const written = collection.written !== undefined ? collection.written : "-";
+      leaderEl.textContent = `Daemon collects all configured catalog assets on port ${collection.port || status.port || "-"} (written=${written}${collection.ticks !== undefined ? ` / ticks=${collection.ticks}` : ""}).`;
+    } else {
+      leaderEl.textContent = leader
+        ? `This runner is the tick-store writer (${collection.account || "-"} / port ${collection.port || "-"}).`
+        : `Another runner owns tick-store collection${collection.owner && collection.owner.account ? ` (${collection.owner.account} / port ${collection.owner.port})` : ""}; this runner is standby.`;
+    }
   }
   if (!list) return;
   list.replaceChildren();

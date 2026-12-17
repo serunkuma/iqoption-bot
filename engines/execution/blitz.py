@@ -95,6 +95,9 @@ class BlitzExecutionEngine:
             min_payout if min_payout is not None else settings.execution.min_payout
         )
         self._guard = self.portfolio.guard
+        self.coordinator = getattr(client, "coordinator", None)
+        self._coordinator_token: Optional[str] = None
+        self._coordinator_tasks: set[asyncio.Task] = set()
         self._active: Optional[TradeRecord] = None
         self._completed: Deque[Settlement] = deque()
         self._settle_task: Optional[asyncio.Task] = None
@@ -110,6 +113,7 @@ class BlitzExecutionEngine:
 
     async def start(self) -> None:
         await self.client.sync_time()
+        await self.refresh_coordinator()
         self._balance = await self.client.balance(
             demo=self.demo, balance_id=self.balance_id
         )
@@ -266,6 +270,26 @@ class BlitzExecutionEngine:
         self._active = trade
         self.state.active_trade = trade.to_row()
         self.portfolio.claim(self.settings.asset.symbol, trade)
+        if self.coordinator is not None:
+            try:
+                adopted = await self.coordinator.register_open(
+                    run_id=self.run_id,
+                    symbol=self.settings.asset.symbol,
+                    asset=self.settings.asset.symbol,
+                    trade_id=trade.trade_id,
+                    option_id=trade.broker_option_id,
+                    direction=trade.direction,
+                    stake=trade.stake,
+                    entry_price=trade.entry_price,
+                    entry_time=trade.entry_time,
+                    expiry_time=trade.expiry_time,
+                    payout=trade.payout,
+                    mode=trade.mode,
+                )
+            except Exception:
+                adopted = None
+            if isinstance(adopted, Mapping) and adopted.get("token"):
+                self._coordinator_token = str(adopted["token"])
         self._write(trade, event="adopted")
         self._event(
             "position_adopted",
@@ -310,6 +334,130 @@ class BlitzExecutionEngine:
             except Exception:
                 LOGGER.exception("payout logger failed")
 
+    # -- shared account coordinator ---------------------------------------
+
+    def _apply_shared_state(self, state: Optional[Mapping[str, Any]]) -> None:
+        if not isinstance(state, Mapping):
+            return
+        self.risk_engine.apply_shared_state(state)
+        if state.get("kill_switch") or state.get("account_halted"):
+            reason = str(
+                state.get("halt_reason")
+                or ("kill_switch" if state.get("kill_switch") else "account_halted")
+            )
+            self._halt(reason, notify=False)
+        elif state.get("lane_halted"):
+            reason = str(state.get("halt_reason") or "lane_halted")
+            self.state.trading_halted = True
+            self.state.halt_reason = reason
+        elif bool(state.get("halted")) and state.get("halt_scope") == "lane":
+            reason = str(state.get("halt_reason") or "lane_halted")
+            self.state.trading_halted = True
+            self.state.halt_reason = reason
+
+    async def refresh_coordinator(self) -> None:
+        if self.coordinator is None:
+            return
+        try:
+            state = await self.coordinator.risk_state(self.settings.asset.symbol)
+        except Exception:
+            LOGGER.exception("coordinator state refresh failed")
+            return
+        if state:
+            self._apply_shared_state(state)
+
+    async def _coordinator_halt_async(self, reason: str) -> None:
+        if self.coordinator is None:
+            return
+        try:
+            result = await self.coordinator.halt(
+                str(reason), scope="account", symbol=self.settings.asset.symbol
+            )
+            if isinstance(result, Mapping) and isinstance(result.get("state"), Mapping):
+                self._apply_shared_state(result["state"])
+        except Exception:
+            LOGGER.exception("coordinator halt failed")
+
+    def _spawn_coordinator_task(self, coro: Any) -> None:
+        try:
+            task = asyncio.get_running_loop().create_task(coro)
+        except RuntimeError:
+            coro.close()
+            return
+        self._coordinator_tasks.add(task)
+        task.add_done_callback(self._coordinator_tasks.discard)
+
+    async def _cancel_coordinator(self, token: Optional[str]) -> None:
+        if self.coordinator is None or not token:
+            return
+        try:
+            await self.coordinator.cancel_order(str(token))
+        except Exception:
+            LOGGER.exception("coordinator cancel failed")
+
+    async def _admit_coordinator(
+        self,
+        *,
+        direction: str,
+        stake: float,
+        level: int,
+        mode: str,
+    ) -> Optional[str]:
+        if self.coordinator is None:
+            return ""
+        try:
+            result = await self.coordinator.admit_order(
+                run_id=self.run_id,
+                symbol=self.settings.asset.symbol,
+                asset=self.settings.asset.symbol,
+                stake=float(stake),
+                direction=direction,
+                mode=str(mode),
+                demo=bool(self.demo),
+                trade_id="",
+            )
+        except Exception:
+            LOGGER.exception("coordinator admission failed")
+            result = None
+        if not isinstance(result, Mapping):
+            self._event("order_skipped", reason="coordinator_unavailable")
+            return None
+        state = result.get("state") or result.get("risk")
+        self._apply_shared_state(state if isinstance(state, Mapping) else None)
+        if not result.get("allowed"):
+            self._event(
+                "order_skipped",
+                reason=str(result.get("reason") or "coordinator_denied"),
+                risk_decision=result,
+            )
+            return None
+        token = str(result.get("token") or "")
+        if not token:
+            self._event("order_skipped", reason="coordinator_missing_token")
+            return None
+        return token
+
+    async def _finish_coordinator(
+        self,
+        token: Optional[str],
+        *,
+        confirmed: bool,
+        fields: Mapping[str, Any],
+    ) -> None:
+        if self.coordinator is None or not token:
+            return
+        try:
+            if confirmed:
+                result = await self.coordinator.confirm_order(str(token), **dict(fields))
+            else:
+                result = await self.coordinator.cancel_order(str(token))
+        except Exception:
+            LOGGER.exception("coordinator order update failed")
+            return
+        state = (result or {}).get("state") if isinstance(result, Mapping) else None
+        if isinstance(state, Mapping):
+            self._apply_shared_state(state)
+
     # -- signal / settlement ----------------------------------------------
 
     async def on_signal(
@@ -323,6 +471,7 @@ class BlitzExecutionEngine:
         if self._active is not None:
             self._event("order_skipped", reason="open_trade")
             return None
+        await self.refresh_coordinator()
         allowed = self.portfolio.can_open(self.settings.asset.symbol)
         if not allowed.allowed:
             self._event(
@@ -417,6 +566,14 @@ class BlitzExecutionEngine:
         if direction not in ("CALL", "PUT"):
             self._event("order_skipped", reason="invalid_direction")
             return None
+        admission_token = await self._admit_coordinator(
+            direction=direction,
+            stake=stake,
+            level=level,
+            mode=risk_decision.stake_mode,
+        )
+        if admission_token is None:
+            return None
         self._event(
             "order_intent",
             direction=direction,
@@ -441,16 +598,21 @@ class BlitzExecutionEngine:
                 min_payout=int(self.min_payout),
             )
         except (PayoutBelowFloor, Rejected, CapExceeded, KillSwitch) as exc:
+            await self._cancel_coordinator(admission_token)
             self._event("order_rejected", reason=type(exc).__name__, detail=str(exc))
             if isinstance(exc, KillSwitch):
                 self._halt("kill_switch")
+                await self._coordinator_halt_async("kill_switch")
             return None
         except (Timeout, NotConnected) as exc:
             # The order may or may not be live. Never resend; stop the lane.
+            reason = type(exc).__name__.lower()
             self._event("order_unconfirmed", reason=type(exc).__name__, detail=str(exc))
-            self._halt(type(exc).__name__.lower())
+            self._halt(reason)
+            await self._coordinator_halt_async(reason)
             return None
         except IQOptionError as exc:
+            await self._cancel_coordinator(admission_token)
             self._event("order_rejected", reason=type(exc).__name__, detail=str(exc))
             return None
 
@@ -483,8 +645,27 @@ class BlitzExecutionEngine:
             ),
         )
         self._active = trade
+        self._coordinator_token = admission_token or None
         self.state.active_trade = trade.to_row()
         self.portfolio.claim(self.settings.asset.symbol, trade)
+        await self._finish_coordinator(
+            self._coordinator_token,
+            confirmed=True,
+            fields={
+                "run_id": self.run_id,
+                "symbol": self.settings.asset.symbol,
+                "asset": self.settings.asset.symbol,
+                "trade_id": trade.trade_id,
+                "option_id": trade.broker_option_id,
+                "direction": trade.direction,
+                "stake": trade.stake,
+                "entry_price": trade.entry_price,
+                "entry_time": trade.entry_time,
+                "expiry_time": trade.expiry_time,
+                "payout": trade.payout,
+                "mode": trade.mode,
+            },
+        )
         self._write(trade, event="open")
         self._event(
             "order_confirmed",
@@ -501,7 +682,7 @@ class BlitzExecutionEngine:
     async def _settle(self, trade: TradeRecord, *, timeout: Optional[float] = None) -> None:
         option_id = trade.broker_option_id
         if option_id is None:
-            self._finish_unresolved(trade, "missing_option_id")
+            await self._finish_unresolved(trade, "missing_option_id")
             return
         if timeout is None:
             if trade.broker_expiry is not None and trade.broker_created is not None:
@@ -519,12 +700,14 @@ class BlitzExecutionEngine:
             LOGGER.exception("broker settlement failed")
             self._event("settlement_error", option_id=option_id, detail=str(exc))
             self._halt("settlement_error")
-            self._finish_unresolved(trade, "settlement_error")
+            await self._coordinator_halt_async("settlement_error")
+            await self._finish_unresolved(trade, "settlement_error")
             return
         if settlement is None:
             self._event("settlement_timeout", option_id=option_id)
             self._halt("settlement_timeout")
-            self._finish_unresolved(trade, "broker_settlement_timeout")
+            await self._coordinator_halt_async("settlement_timeout")
+            await self._finish_unresolved(trade, "broker_settlement_timeout")
             return
 
         result = str(settlement.result).lower()
@@ -553,43 +736,94 @@ class BlitzExecutionEngine:
             profit=trade.profit,
             exit_price=trade.exit_price,
         )
-        self._guard.on_settlement(trade.profit or 0.0, at=now)
-        if outcome in ("win", "loss", "draw"):
-            policy_outcome = self.stake_policy.on_settlement(outcome)
-            if policy_outcome == "bust_halt":
-                scope = str(getattr(self.stake_policy, "halt_scope", "lane"))
-                reason = str(
-                    getattr(self.stake_policy, "halt_reason", None)
-                    or ("martingale_bust" if scope == "account" else "martingale_bust_halted")
-                )
-                self._event(
-                    "martingale_bust",
-                    option_id=option_id,
-                    action="halt_account" if scope == "account" else "halt_lane",
-                    scope=scope,
-                    reason=reason,
-                    level=int(getattr(self.stake_policy, "max_level", 1)),
-                )
-                if scope == "account":
-                    self._halt(reason)
-                else:
-                    self.state.trading_halted = True
-                    self.state.halt_reason = reason
-            self._sync_state()
-        if not self.demo and self._live_ledger is not None:
+        coordinator_handled = False
+        coordinator_token = self._coordinator_token
+        if self.coordinator is not None and coordinator_token:
             try:
-                self._live_ledger.record(
+                outcome_report = await self.coordinator.settle_order(
+                    str(coordinator_token),
+                    symbol=self.settings.asset.symbol,
+                    asset=trade.asset,
+                    option_id=option_id,
                     trade_id=trade.trade_id,
-                    outcome=trade.outcome or "unknown",
+                    outcome=outcome,
                     profit=float(trade.profit or 0.0),
                     stake=float(trade.stake),
                     at=now,
-                    asset=trade.asset,
+                    mode=trade.mode,
                 )
             except Exception:
-                LOGGER.exception("live day ledger failed")
+                LOGGER.exception("coordinator settlement update failed")
+                outcome_report = None
+            if isinstance(outcome_report, Mapping):
+                coordinator_handled = True
+                state = outcome_report.get("state") or outcome_report.get("risk")
+                if isinstance(state, Mapping):
+                    self._apply_shared_state(state)
+                policy_label = str(outcome_report.get("policy_outcome") or "")
+                if policy_label == "bust_halt":
+                    scope = str(outcome_report.get("halt_scope") or "lane")
+                    reason = str(
+                        getattr(self.stake_policy, "halt_reason", None)
+                        or ("martingale_bust" if scope == "account" else "martingale_bust_halted")
+                    )
+                    self._event(
+                        "martingale_bust",
+                        option_id=option_id,
+                        action="halt_account" if scope == "account" else "halt_lane",
+                        scope=scope,
+                        reason=reason,
+                        level=int(getattr(self.stake_policy, "max_level", 1)),
+                    )
+                elif outcome_report.get("account_halted"):
+                    self._apply_shared_state(
+                        {
+                            "account_halted": True,
+                            "halt_reason": outcome_report.get("account_halt_reason")
+                            or "halted",
+                        }
+                    )
+        if not coordinator_handled:
+            self._guard.on_settlement(trade.profit or 0.0, at=now)
+            if outcome in ("win", "loss", "draw"):
+                policy_outcome = self.stake_policy.on_settlement(outcome)
+                if policy_outcome == "bust_halt":
+                    scope = str(getattr(self.stake_policy, "halt_scope", "lane"))
+                    reason = str(
+                        getattr(self.stake_policy, "halt_reason", None)
+                        or ("martingale_bust" if scope == "account" else "martingale_bust_halted")
+                    )
+                    self._event(
+                        "martingale_bust",
+                        option_id=option_id,
+                        action="halt_account" if scope == "account" else "halt_lane",
+                        scope=scope,
+                        reason=reason,
+                        level=int(getattr(self.stake_policy, "max_level", 1)),
+                    )
+                    if scope == "account":
+                        self._halt(reason)
+                    else:
+                        self.state.trading_halted = True
+                        self.state.halt_reason = reason
+                self._sync_state()
+            if not self.demo and self._live_ledger is not None:
+                try:
+                    self._live_ledger.record(
+                        trade_id=trade.trade_id,
+                        outcome=trade.outcome or "unknown",
+                        profit=float(trade.profit or 0.0),
+                        stake=float(trade.stake),
+                        at=now,
+                        asset=trade.asset,
+                    )
+                except Exception:
+                    LOGGER.exception("live day ledger failed")
+        else:
+            self._sync_state()
         await self._refresh_balance()
         self._active = None
+        self._coordinator_token = None
         self.portfolio.release(self.settings.asset.symbol)
         self.state.active_trade = None
         self._sync_state()
@@ -597,9 +831,24 @@ class BlitzExecutionEngine:
             Settlement(settled=True, trade=trade, reason="broker")
         )
 
-    def _finish_unresolved(self, trade: TradeRecord, reason: str) -> None:
+    async def _finish_unresolved(self, trade: TradeRecord, reason: str) -> None:
         if trade.status == "unresolved_broker":
             return
+        token = self._coordinator_token
+        self._coordinator_token = None
+        if self.coordinator is not None and token:
+            try:
+                await self.coordinator.unresolved_order(
+                    str(token),
+                    symbol=self.settings.asset.symbol,
+                    asset=trade.asset,
+                    option_id=trade.broker_option_id,
+                    trade_id=trade.trade_id,
+                    reason=str(reason),
+                    halt=False,
+                )
+            except Exception:
+                LOGGER.exception("coordinator unresolved update failed")
         trade.status = "unresolved_broker"
         trade.settlement_source = "unresolved_broker"
         trade.settlement_time = time.time()
@@ -682,12 +931,12 @@ class BlitzExecutionEngine:
                     option_id=trade.broker_option_id,
                 )
                 self._settle_task.cancel()
-                self._finish_unresolved(trade, "shutdown_timeout")
+                await self._finish_unresolved(trade, "shutdown_timeout")
             except asyncio.CancelledError:
                 raise
             except Exception:
                 LOGGER.exception("settlement wait failed during shutdown")
-                self._finish_unresolved(trade, "shutdown_settlement_error")
+                await self._finish_unresolved(trade, "shutdown_settlement_error")
         elif self._settle_task is not None and self._settle_task.done():
             try:
                 self._settle_task.result()
@@ -699,7 +948,7 @@ class BlitzExecutionEngine:
         if self._completed:
             return self._completed.popleft()
         if self._active is not None:
-            self._finish_unresolved(self._active, "shutdown_unresolved")
+            await self._finish_unresolved(self._active, "shutdown_unresolved")
             return self._completed.popleft() if self._completed else None
         return None
 
@@ -774,11 +1023,13 @@ class BlitzExecutionEngine:
             self.state.trading_halted = True
             self.state.halt_reason = reason
 
-    def _halt(self, reason: str) -> None:
+    def _halt(self, reason: str, *, notify: bool = True) -> None:
         self._guard.halt(reason)
         self.state.trading_halted = True
         self.state.halt_reason = reason
         self._event("halt", reason=reason)
+        if notify and self.coordinator is not None:
+            self._spawn_coordinator_task(self._coordinator_halt_async(reason))
 
     async def _refresh_balance(self) -> None:
         try:

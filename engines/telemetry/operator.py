@@ -593,6 +593,16 @@ def build_operator_status(
         "account_name": payload.get("account_name"),
         "account_kind": payload.get("account_kind"),
         "signal_set": payload.get("signal_set"),
+        "lane_set_name": payload.get("lane_set_name") or payload.get("lane_set"),
+        "lane_set_path": payload.get("lane_set_path"),
+        "lane_set_sha256": payload.get("lane_set_sha256"),
+        "lane_selection_source": payload.get("lane_selection_source"),
+        "lanes_selected": list(
+            payload.get("lanes_selected") or []
+        ),
+        "configured_max_open_trades": payload.get("configured_max_open_trades"),
+        "halted": bool(payload.get("halted")),
+        "halt_reason": payload.get("halt_reason"),
         "signal_mode": payload.get("signal_mode"),
         "stake_mode": payload.get("stake_mode"),
         "started_at": payload.get("started_at"),

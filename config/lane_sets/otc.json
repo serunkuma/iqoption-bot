@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "name": "otc",
+  "description": "OTC 7-asset portfolio",
+  "lanes": [
+    "DOTUSD_OTC",
+    "LTCUSD_OTC",
+    "SOLUSD_OTC",
+    "ETHUSD_OTC",
+    "TRON_OTC",
+    "XPTUSD_OTC",
+    "COFFEE_OTC"
+  ]
+}

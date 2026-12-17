@@ -198,6 +198,47 @@ class RiskEngine:
         if callable(reset):
             reset()
 
+    def apply_shared_state(self, state: Optional[Mapping[str, Any]]) -> None:
+        """Adopt ladder state owned by the daemon account coordinator."""
+
+        if not isinstance(state, Mapping):
+            return
+        policy = self._stake_policy
+        # Only the persistent martingale policy keeps mutable ladder fields;
+        # fixed and dynamic policies stay at their static base level.
+        if not hasattr(policy, "state_key"):
+            return
+        if "level" in state:
+            try:
+                level = int(state.get("level") or 1)
+            except (TypeError, ValueError):
+                level = 1
+            if 1 <= level <= int(getattr(policy, "max_level", level) or level):
+                policy.level = level
+        if "consecutive_losses" in state:
+            try:
+                policy.consecutive_losses = max(0, int(state.get("consecutive_losses") or 0))
+            except (TypeError, ValueError):
+                pass
+        if "busts" in state:
+            try:
+                policy.busts = max(0, int(state.get("busts") or 0))
+            except (TypeError, ValueError):
+                pass
+        if "last_outcome" in state:
+            policy.last_outcome = state.get("last_outcome")
+        if "recovered_streaks" in state:
+            try:
+                policy.recovered_streaks = max(0, int(state.get("recovered_streaks") or 0))
+            except (TypeError, ValueError):
+                pass
+        if "halted" in state:
+            policy.halted = bool(state.get("halted"))
+        if "halt_reason" in state:
+            policy.halt_reason = state.get("halt_reason")
+        if state.get("halt_scope") in ("lane", "account"):
+            policy.halt_scope = str(state.get("halt_scope"))
+
     def snapshot(self) -> Dict[str, Any]:
         payload = dict(self._stake_policy.snapshot())
         payload["stake_mode"] = self.stake_mode

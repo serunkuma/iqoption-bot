@@ -63,6 +63,7 @@ from .orders import OrderLimits, check_limits
 from .session import merge_balances, select_balance
 from .ticks import DEFAULT_QUEUE, AssetResolver, TickFeed, TickSubscription
 from .transport import POLL_SECONDS, ExtensionBridge
+from .runner_client import CoordinatorProxy, RunnerBridgeClient
 
 LOGGER = logging.getLogger("iqoption_api.client")
 
@@ -91,18 +92,39 @@ class IQClient:
         limits: OrderLimits | None = None,
         frame_log: Path | str | None = None,
         assets: AssetResolver | None = None,
+        daemon: bool = False,
+        run_id: Optional[str] = None,
+        subscriptions: Optional[set[int] | list[int] | tuple[int, ...]] = None,
+        all_frames: Optional[bool] = None,
+        account: Optional[str] = None,
     ) -> None:
         self._frame_log_path = Path(frame_log) if frame_log else None
         if self._frame_log_path is not None:
             self._frame_log_path.parent.mkdir(parents=True, exist_ok=True)
-        self.bridge = ExtensionBridge(
-            host=host,
-            port=port,
-            sink=self._write_frame if frame_log else None,
-        )
+        self._daemon_mode = bool(daemon)
+        if self._daemon_mode:
+            subs = set(int(item) for item in (subscriptions or ()))
+            frames_all = True if all_frames is None and not subs else bool(all_frames)
+            self.bridge = RunnerBridgeClient(
+                host=host,
+                port=port,
+                run_id=str(run_id or "runner"),
+                subscriptions=subs,
+                all_frames=frames_all,
+                frame_log=self._frame_log_path,
+                frame_sink=self._write_frame if frame_log else None,
+            )
+            self.bridge.account = str(account or "")
+        else:
+            self.bridge = ExtensionBridge(
+                host=host,
+                port=port,
+                sink=self._write_frame if frame_log else None,
+            )
         self.assets = assets
         self.ticks = TickFeed(self.bridge, names=self._known_names())
         self.journal = OrderJournal(journal_path) if journal_path else None
+        self.coordinator: Optional[CoordinatorProxy] = None
         self.limits = limits or OrderLimits()
         self._offset_ms = 0
         self._request_id = REQUEST_ID_BASE
@@ -130,6 +152,16 @@ class IQClient:
     # -- lifecycle ---------------------------------------------------------
 
     async def connect(self, timeout: float = CONNECT_TIMEOUT) -> None:
+        if self._daemon_mode:
+            await self.bridge.connect(timeout=timeout)
+            self._server = None
+            self.coordinator = (
+                CoordinatorProxy(self.bridge)
+                if getattr(self.bridge, "coordinator_available", False)
+                else None
+            )
+            self.ticks.start()
+            return
         self._server = asyncio.create_task(self.bridge.serve())
         loop = asyncio.get_running_loop()
         deadline = loop.time() + float(timeout)
@@ -184,6 +216,9 @@ class IQClient:
 
     async def close(self) -> None:
         self.ticks.stop()
+        if self._daemon_mode:
+            await self.bridge.close()
+            return
         if self._server is not None:
             if not self._server.done():
                 self._server.cancel()
@@ -197,6 +232,27 @@ class IQClient:
 
     async def __aexit__(self, *_exc: object) -> None:
         await self.close()
+
+    @property
+    def daemon_mode(self) -> bool:
+        return bool(self._daemon_mode)
+
+    @property
+    def daemon_hosted(self) -> bool:
+        return bool(self._daemon_mode)
+
+    async def _journal_record(self, event: str, payload: Mapping[str, Any]) -> None:
+        """Serialize the order journal through the daemon coordinator if present."""
+
+        if self._daemon_mode and self.coordinator is not None:
+            try:
+                recorded = await self.coordinator.journal(event, payload)
+                if recorded:
+                    return
+            except Exception:
+                LOGGER.exception("coordinator journal failed; falling back locally")
+        if self.journal is not None:
+            self.journal.record(event, payload)
 
     # -- clock -------------------------------------------------------------
 
@@ -540,8 +596,7 @@ class IQClient:
                 "expired": expired,
                 "balance_id": balance.id,
             }
-            if self.journal is not None:
-                self.journal.record("intent", intent)
+            await self._journal_record("intent", intent)
 
             cursor = self.bridge.cursor()
             # Exactly one tab receives the order: the one whose chart is
@@ -570,11 +625,10 @@ class IQClient:
                 # The reply was missed, but the order may still be live. Ask the
                 # broker what it thinks before telling the caller anything.
                 live = await self._open_on(active_id, balance.id)
-                if self.journal is not None:
-                    self.journal.record(
-                        "unconfirmed",
-                        {**intent, "rejection": rejection, "open_positions": live},
-                    )
+                await self._journal_record(
+                    "unconfirmed",
+                    {**intent, "rejection": rejection, "open_positions": live},
+                )
                 if live:
                     raise Timeout(
                         "no confirmation frame, but the broker reports "
@@ -591,29 +645,27 @@ class IQClient:
             if order is not None:
                 self._trades += 1
                 order = replace(order, request_id=request_id)
-                if self.journal is not None:
-                    self.journal.record(
-                        "confirmed",
-                        {
-                            "request_id": request_id,
-                            "option_id": order.option_id,
-                            "active_id": order.active_id,
-                            "direction": order.direction,
-                            "stake": order.stake,
-                            "open_price": order.open_price,
-                            "expiry": order.expiry,
-                            "payout": attempt_payout,
-                        },
-                    )
+                await self._journal_record(
+                    "confirmed",
+                    {
+                        "request_id": request_id,
+                        "option_id": order.option_id,
+                        "active_id": order.active_id,
+                        "direction": order.direction,
+                        "stake": order.stake,
+                        "open_price": order.open_price,
+                        "expiry": order.expiry,
+                        "payout": attempt_payout,
+                    },
+                )
                 return order
 
             reason = protocol.parse_option_error(data)
             actual = protocol.parse_actual_commission(data)
-            if self.journal is not None:
-                self.journal.record(
-                    "rejected",
-                    {**intent, "reason": reason, "actual_commission": actual},
-                )
+            await self._journal_record(
+                "rejected",
+                {**intent, "reason": reason, "actual_commission": actual},
+            )
 
             if attempt == 1 and actual is not None:
                 corrected = 100 - actual[1]
@@ -734,17 +786,16 @@ class IQClient:
             )
         except (TypeError, ValueError):
             return None
-        if self.journal is not None:
-            self.journal.record(
-                "settlement",
-                {
-                    "option_id": settlement.option_id,
-                    "result": settlement.result,
-                    "profit": settlement.profit,
-                    "net": settlement.net,
-                    "expiration_value": settlement.expiration_value,
-                },
-            )
+        await self._journal_record(
+            "settlement",
+            {
+                "option_id": settlement.option_id,
+                "result": settlement.result,
+                "profit": settlement.profit,
+                "net": settlement.net,
+                "expiration_value": settlement.expiration_value,
+            },
+        )
         return settlement
 
 

@@ -22,6 +22,7 @@ class PaperExecutionEngine:
         trade_journal: Optional[Any] = None,
         portfolio: Optional[Portfolio] = None,
         stake_policy: Optional[Any] = None,
+        coordinator: Optional[Any] = None,
     ) -> None:
         if settings.execution.payout is None:
             raise ValueError("Paper execution requires execution.payout")
@@ -37,6 +38,8 @@ class PaperExecutionEngine:
         self.stake_policy = self.risk_engine
         self._active: Optional[TradeRecord] = None
         self._sequence = 0
+        self.coordinator = coordinator
+        self._coordinator_token: Optional[str] = None
         self.state.active_trade = None
         self._sync_state()
 
@@ -56,6 +59,62 @@ class PaperExecutionEngine:
     async def start(self) -> None:
         return None
 
+    def _apply_shared_state(self, state: Optional[Any]) -> None:
+        if not isinstance(state, dict) and not hasattr(state, "get"):
+            return
+        self.risk_engine.apply_shared_state(state)
+        if state.get("kill_switch") or state.get("account_halted"):
+            reason = str(
+                state.get("halt_reason")
+                or ("kill_switch" if state.get("kill_switch") else "account_halted")
+            )
+            self.portfolio.guard.halt(reason)
+            self.state.trading_halted = True
+            self.state.halt_reason = reason
+        elif state.get("lane_halted") or (
+            bool(state.get("halted")) and state.get("halt_scope") == "lane"
+        ):
+            reason = str(state.get("halt_reason") or "lane_halted")
+            self.state.trading_halted = True
+            self.state.halt_reason = reason
+
+    async def refresh_coordinator(self) -> None:
+        if self.coordinator is None:
+            return
+        try:
+            state = await self.coordinator.risk_state(self.settings.asset.symbol)
+        except Exception:
+            state = None
+        if state:
+            self._apply_shared_state(state)
+
+    async def _admit_coordinator(
+        self, *, direction: str, stake: float, level: int, mode: str
+    ) -> Optional[str]:
+        if self.coordinator is None:
+            return ""
+        try:
+            result = await self.coordinator.admit_order(
+                run_id=self.run_id,
+                symbol=self.settings.asset.symbol,
+                asset=self.settings.asset.symbol,
+                stake=float(stake),
+                direction=direction,
+                mode=str(mode),
+                demo=False,
+                trade_id="",
+            )
+        except Exception:
+            result = None
+        if not isinstance(result, dict):
+            return None
+        state = result.get("state") or result.get("risk")
+        if hasattr(state, "get"):
+            self._apply_shared_state(state)
+        if not result.get("allowed"):
+            return None
+        return str(result.get("token") or "")
+
     async def on_signal(
         self,
         signal: Signal,
@@ -66,6 +125,7 @@ class PaperExecutionEngine:
     ) -> Optional[TradeRecord]:
         if self._active is not None:
             return None
+        await self.refresh_coordinator()
         if self.portfolio.guard.halted or self.state.trading_halted:
             return None
         allowed = self.portfolio.can_open(self.settings.asset.symbol)
@@ -99,6 +159,14 @@ class PaperExecutionEngine:
             return None
         stake = float(risk_decision.stake)
         level = int(risk_decision.level)
+        admission_token = await self._admit_coordinator(
+            direction=direction,
+            stake=stake,
+            level=level,
+            mode=risk_decision.stake_mode,
+        )
+        if admission_token is None:
+            return None
         self._sequence += 1
         trade = TradeRecord(
             # The lane is part of the id: five lanes share one run, so a
@@ -149,9 +217,29 @@ class PaperExecutionEngine:
             },
         )
         self._active = trade
+        self._coordinator_token = admission_token or None
         self.portfolio.claim(self.settings.asset.symbol, trade)
         self.state.active_trade = trade.to_row()
         self._sync_state()
+        if self.coordinator is not None and self._coordinator_token:
+            try:
+                result = await self.coordinator.confirm_order(
+                    self._coordinator_token,
+                    run_id=self.run_id,
+                    symbol=self.settings.asset.symbol,
+                    asset=self.settings.asset.symbol,
+                    trade_id=trade.trade_id,
+                    direction=trade.direction,
+                    stake=trade.stake,
+                    entry_price=trade.entry_price,
+                    entry_time=trade.entry_time,
+                    expiry_time=trade.expiry_time,
+                    mode="paper",
+                )
+            except Exception:
+                result = None
+            if isinstance(result, dict) and hasattr(result.get("state"), "get"):
+                self._apply_shared_state(result.get("state"))
         self._write(trade, event="open")
         return trade
 
@@ -185,8 +273,31 @@ class PaperExecutionEngine:
         trade.settlement_source = "paper_tick_late" if late else "paper_tick"
         trade.status = "late_estimate" if late else "settled"
         self._write(trade, event="settlement")
-        self.risk_engine.on_settlement(outcome)
+        coordinator_handled = False
+        if self.coordinator is not None and self._coordinator_token:
+            try:
+                report = await self.coordinator.settle_order(
+                    self._coordinator_token,
+                    symbol=self.settings.asset.symbol,
+                    asset=trade.asset,
+                    trade_id=trade.trade_id,
+                    outcome=outcome,
+                    profit=float(profit),
+                    stake=float(trade.stake),
+                    at=float(tick_time),
+                    mode="paper",
+                )
+            except Exception:
+                report = None
+            if isinstance(report, dict):
+                coordinator_handled = True
+                state = report.get("state") or report.get("risk")
+                if hasattr(state, "get"):
+                    self._apply_shared_state(state)
+        if not coordinator_handled:
+            self.risk_engine.on_settlement(outcome)
         self._sync_state()
+        self._coordinator_token = None
         self._clear()
         return Settlement(settled=True, trade=trade, reason=trade.settlement_source)
 
@@ -196,6 +307,20 @@ class PaperExecutionEngine:
         trade = self._active
         if trade is None:
             return None
+        token = self._coordinator_token
+        self._coordinator_token = None
+        if self.coordinator is not None and token:
+            try:
+                await self.coordinator.unresolved_order(
+                    token,
+                    symbol=self.settings.asset.symbol,
+                    asset=trade.asset,
+                    trade_id=trade.trade_id,
+                    reason="unresolved",
+                    halt=False,
+                )
+            except Exception:
+                pass
         trade.status = "unresolved"
         trade.settlement_source = "unresolved"
         trade.settlement_time = float(tick_time) if tick_time is not None else None

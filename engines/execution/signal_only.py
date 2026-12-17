@@ -20,6 +20,7 @@ class SignalOnlyExecution:
         trade_journal: Optional[Any] = None,
         portfolio: Optional[Any] = None,
         stake_policy: Optional[Any] = None,
+        coordinator: Optional[Any] = None,
     ) -> None:
         self.settings = settings
         self.state = state
@@ -33,6 +34,7 @@ class SignalOnlyExecution:
         )
         self.stake_policy = self.risk_engine
         self._active: Optional[Any] = None
+        self.coordinator = coordinator
         self.signal_count = 0
         self.last_risk_decision: Optional[dict[str, Any]] = None
         self._pending: list[dict[str, Any]] = []
@@ -59,6 +61,35 @@ class SignalOnlyExecution:
     async def start(self) -> None:
         return None
 
+    def _apply_shared_state(self, state: Optional[Any]) -> None:
+        if not isinstance(state, dict) and not hasattr(state, "get"):
+            return
+        self.risk_engine.apply_shared_state(state)
+        if state.get("kill_switch") or state.get("account_halted"):
+            reason = str(
+                state.get("halt_reason")
+                or ("kill_switch" if state.get("kill_switch") else "account_halted")
+            )
+            self.portfolio.guard.halt(reason)
+            self.state.trading_halted = True
+            self.state.halt_reason = reason
+        elif state.get("lane_halted") or (
+            bool(state.get("halted")) and state.get("halt_scope") == "lane"
+        ):
+            reason = str(state.get("halt_reason") or "lane_halted")
+            self.state.trading_halted = True
+            self.state.halt_reason = reason
+
+    async def refresh_coordinator(self) -> None:
+        if self.coordinator is None:
+            return
+        try:
+            state = await self.coordinator.risk_state(self.settings.asset.symbol)
+        except Exception:
+            state = None
+        if state:
+            self._apply_shared_state(state)
+
     async def on_signal(
         self,
         signal: Signal,
@@ -67,6 +98,7 @@ class SignalOnlyExecution:
         *,
         risk_decision: Optional[Any] = None,
     ) -> Optional[Any]:
+        await self.refresh_coordinator()
         if risk_decision is None:
             risk_decision = self.risk_engine.evaluate(
                 signal,
@@ -140,7 +172,21 @@ class SignalOnlyExecution:
                 "stake": float(item["stake"]),
                 "expiry": float(item["expiry"]),
             }
-            self.risk_engine.on_settlement(outcome)
+            if self.coordinator is not None:
+                try:
+                    report = await self.coordinator.settle_hypothetical(
+                        self.settings.asset.symbol, outcome
+                    )
+                except Exception:
+                    report = None
+                if isinstance(report, dict):
+                    state = report.get("state") or report.get("risk")
+                    if hasattr(state, "get"):
+                        self._apply_shared_state(state)
+                else:
+                    self.risk_engine.on_settlement(outcome)
+            else:
+                self.risk_engine.on_settlement(outcome)
         self._pending = remaining
         if last is not None:
             self.last_hypothetical_settlement = last

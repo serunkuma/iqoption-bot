@@ -149,6 +149,15 @@ def run_metadata(
         "account": getattr(settings, "account_name", ""),
         "account_kind": getattr(settings, "account_kind", ""),
         "signal_set": getattr(settings, "signal_set_name", ""),
+        "lane_set_name": getattr(settings, "lane_set_name", None),
+        "lane_set_path": (
+            str(settings.lane_set_path)
+            if getattr(settings, "lane_set_path", None) is not None
+            else None
+        ),
+        "lane_set_sha256": getattr(settings, "lane_set_sha256", None),
+        "lane_selection_source": getattr(settings, "lane_selection_source", "catalog"),
+        "lanes_selected": list(settings.symbols),
         "status": "starting",
         "started_at": iso_now(),
         "code_commit": code_commit(settings.repo_root),
@@ -170,6 +179,14 @@ def run_metadata(
             "payout": settings.execution.payout,
             "min_payout": settings.execution.min_payout,
             "max_open_trades": settings.execution.max_open_trades,
+            "configured_max_open_trades": int(
+                getattr(
+                    settings,
+                    "configured_max_open_trades",
+                    settings.execution.max_open_trades,
+                )
+                or 0
+            ),
             "max_open_trades_per_asset": getattr(
                 settings.execution, "max_open_trades_per_asset", 1
             ),

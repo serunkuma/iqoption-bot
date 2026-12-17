@@ -25,13 +25,128 @@ import hashlib
 import json
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, Mapping, Optional, Tuple
+from typing import Any, Mapping, Optional, Sequence, Tuple
 
 from engines.market.schedule import TradingSchedule
 
 
 class SettingsError(ValueError):
     """Raised when settings are missing or unsafe for the selected mode."""
+
+
+MAX_RUN_LANES = 10
+LANE_SETS_DIR = "config/lane_sets"
+
+
+@dataclass(frozen=True)
+class LaneSelection:
+    """Resolved lane subset for one runner invocation."""
+
+    names: Tuple[str, ...]
+    lane_set_name: Optional[str] = None
+    lane_set_path: Optional[Path] = None
+    lane_set_sha256: Optional[str] = None
+    source: str = "catalog"
+
+
+def load_lane_set(spec: str | Path, root: Path) -> LaneSelection:
+    """Load one tracked lane-set JSON file by name or path."""
+    text = str(spec).strip()
+    if not text:
+        raise SettingsError("lane set name/path must be non-empty")
+    candidate = Path(text)
+    if candidate.suffix.lower() == ".json" or any(sep in text for sep in ("/", "\\")):
+        path = candidate if candidate.is_absolute() else root / candidate
+    else:
+        path = root / LANE_SETS_DIR / f"{text}.json"
+    try:
+        raw_bytes = path.read_bytes()
+    except OSError as exc:
+        raise SettingsError(f"Cannot read lane set {path}: {exc}") from exc
+    try:
+        payload = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SettingsError(f"lane set {path} is not valid JSON: {exc}") from exc
+    if not isinstance(payload, Mapping):
+        raise SettingsError(f"lane set {path} must be a JSON object")
+    allowed = {"schema_version", "name", "description", "lanes"}
+    unknown = set(payload) - allowed
+    if unknown:
+        raise SettingsError(f"unknown lane set keys in {path}: {sorted(unknown)}")
+    if payload.get("schema_version") != 1:
+        raise SettingsError(f"lane set {path} schema_version must be 1")
+    name = str(payload.get("name") or path.stem).strip()
+    if not name:
+        raise SettingsError(f"lane set {path} name must be non-empty")
+    lanes_raw = payload.get("lanes")
+    if (
+        not isinstance(lanes_raw, (list, tuple))
+        or not lanes_raw
+        or any(not isinstance(item, str) or not item.strip() for item in lanes_raw)
+    ):
+        raise SettingsError(f"lane set {path} lanes must be a non-empty list of symbols")
+    names = tuple(item.strip() for item in lanes_raw)
+    if len(set(names)) != len(names):
+        raise SettingsError(f"lane set {path} contains duplicate symbols")
+    if len(names) > MAX_RUN_LANES:
+        raise SettingsError(
+            f"lane set {path} selects {len(names)} lanes; maximum is {MAX_RUN_LANES}"
+        )
+    return LaneSelection(
+        names=names,
+        lane_set_name=name,
+        lane_set_path=path,
+        lane_set_sha256=hashlib.sha256(raw_bytes).hexdigest(),
+        source="lane_set",
+    )
+
+
+def resolve_lane_selection(
+    catalog: Sequence[LaneSettings],
+    *,
+    root: Path,
+    lane_set: Optional[str | Path] = None,
+    lane_names: Optional[Sequence[str]] = None,
+    enforce_max_lanes: bool = False,
+) -> LaneSelection:
+    """Resolve --lane-set / --lanes against the global catalog."""
+    if lane_set is not None and lane_names is not None:
+        raise SettingsError("--lane-set and --lanes/--lane are mutually exclusive")
+    catalog_symbols = tuple(lane.symbol for lane in catalog)
+    known = set(catalog_symbols)
+    if lane_set is not None:
+        selection = load_lane_set(lane_set, root)
+    elif lane_names is not None:
+        names: list[str] = []
+        for raw in lane_names:
+            text = str(raw).strip()
+            if not text:
+                raise SettingsError("lane symbol must be non-empty")
+            names.append(text)
+        if not names:
+            raise SettingsError("--lanes/--lane must select at least one lane")
+        if len(set(names)) != len(names):
+            raise SettingsError("--lanes/--lane contains duplicate symbols")
+        selection = LaneSelection(names=tuple(names), source="inline")
+    else:
+        selection = LaneSelection(names=catalog_symbols, source="all")
+    if selection.source == "all":
+        if enforce_max_lanes and len(catalog_symbols) > MAX_RUN_LANES:
+            raise SettingsError(
+                f"settings exposes {len(catalog_symbols)} lanes; choose --lane-set NAME "
+                "or --lanes A,B,C (maximum 10 lanes per run)"
+            )
+    elif len(selection.names) > MAX_RUN_LANES:
+        raise SettingsError(
+            f"lane selection has {len(selection.names)} lanes; maximum is {MAX_RUN_LANES}"
+        )
+    unknown = [symbol for symbol in selection.names if symbol not in known]
+    if unknown:
+        raise SettingsError(
+            f"unknown lane symbol(s) in selection: {', '.join(unknown)}; "
+            f"known: {', '.join(catalog_symbols)}"
+        )
+    return selection
 
 
 @dataclass(frozen=True)
@@ -393,6 +508,13 @@ class Settings:
     accounts: Mapping[str, AccountSettings] = field(default_factory=dict)
     #: Files hashed into settings.settings_hash() besides the source document.
     calibration_files: Tuple[Path, ...] = ()
+    #: Lane selection provenance for this run (resolved from --lane-set/--lanes).
+    lane_set_name: Optional[str] = None
+    lane_set_path: Optional[Path] = None
+    lane_set_sha256: Optional[str] = None
+    lane_selection_source: str = "catalog"
+    #: Account max_open_trades as declared (before clamping to selected lanes).
+    configured_max_open_trades: int = 0
 
     def resolve(self, value: str | Path) -> Path:
         path = Path(value)
@@ -1220,6 +1342,9 @@ def load_settings(
     repo_root: Optional[Path] = None,
     paper: bool = False,
     signal_only: bool = False,
+    lane_set: Optional[str | Path] = None,
+    lane_names: Optional[Sequence[str]] = None,
+    enforce_lane_selection: bool = False,
 ) -> Settings:
     root = Path(repo_root) if repo_root is not None else Path.cwd()
     root = root.resolve()
@@ -1262,9 +1387,20 @@ def load_settings(
     lanes = [
         _lane_settings(_mapping(entry, "lanes[]"), root) for entry in lanes_raw
     ]
+    catalog_lanes = tuple(lanes)
+    lane_selection = resolve_lane_selection(
+        catalog_lanes,
+        root=root,
+        lane_set=lane_set,
+        lane_names=lane_names,
+        enforce_max_lanes=enforce_lane_selection,
+    )
+    # Preserve selection order exactly (including if catalog order differs).
+    by_symbol = {lane.symbol: lane for lane in catalog_lanes}
+    selected_catalog = [by_symbol[name] for name in lane_selection.names]
     lane_symbols = tuple(
         lane.symbol
-        for lane in lanes
+        for lane in selected_catalog
         if not bool(getattr(lane, "collect_only", False))
     )
 
@@ -1400,7 +1536,7 @@ def load_settings(
             signal=_resolved_signal_settings(selected_set, lane.asset, root),
             collect_only=bool(getattr(lane, "collect_only", False)),
         )
-        for lane in lanes
+        for lane in selected_catalog
     )
     primary = resolved_lanes[0]
 
@@ -1472,6 +1608,8 @@ def load_settings(
             raise SettingsError(f"{label} must be a boolean")
 
     calibration_files: list[Path] = []
+    if lane_selection.lane_set_path is not None:
+        calibration_files.append(lane_selection.lane_set_path)
     for lane in resolved_lanes:
         signal = lane.signal
         if signal.trained_manifest is not None:
@@ -1481,6 +1619,14 @@ def load_settings(
         if signal.calibration_path is not None:
             calibration_files.append(signal.calibration_path)
     effective_kill = selected.kill_switch_path or global_kill_switch
+    trading_selected = sum(
+        1 for lane in resolved_lanes if not bool(getattr(lane, "collect_only", False))
+    )
+    effective_max_open = (
+        min(int(selected.max_open_trades), int(trading_selected))
+        if trading_selected
+        else 0
+    )
     return Settings(
         schema_version=int(schema_version),
         mode=mode,
@@ -1491,7 +1637,7 @@ def load_settings(
         execution=ExecutionSettings(
             stake=float(selected.stake),
             payout=payout,
-            max_open_trades=selected.max_open_trades,
+            max_open_trades=effective_max_open,
             settlement_grace_seconds=grace,
             cooldown_seconds=cooldown,
             settlement_timeout_seconds=settlement_timeout,
@@ -1539,6 +1685,11 @@ def load_settings(
         signal_sets=signal_sets,
         accounts=accounts,
         calibration_files=tuple(calibration_files),
+        lane_set_name=lane_selection.lane_set_name,
+        lane_set_path=lane_selection.lane_set_path,
+        lane_set_sha256=lane_selection.lane_set_sha256,
+        lane_selection_source=lane_selection.source,
+        configured_max_open_trades=int(selected.max_open_trades),
     )
 
 

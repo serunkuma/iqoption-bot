@@ -6,11 +6,13 @@ import argparse
 import asyncio
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from engines.market.assets import AssetRegistry, default_registry_path
+from engines.runtime.daemon_service import ensure_daemon
 from engines.runtime.session import broker_journal_path
 from iqoption_api import IQClient, IQOptionError, OrderLimits
 from iqoption_api import inspect as frame_inspect
@@ -181,13 +183,31 @@ async def _run(args, action):
         stamp = time.strftime("%Y%m%dT%H%M%S")
         frame_log = settings.storage.data_root / "trade" / f"frames-{stamp}.jsonl"
         print(f"frames   : {frame_log}")
+    host = args.host or settings.bridge.host
+    port = args.port or settings.bridge.port
+    daemon_settings = settings
+    if host != settings.bridge.host or int(port) != int(settings.bridge.port):
+        from dataclasses import replace
+
+        daemon_settings = replace(
+            settings,
+            bridge=replace(settings.bridge, host=host, port=int(port)),
+        )
     client = IQClient(
-        host=args.host or settings.bridge.host,
-        port=args.port or settings.bridge.port,
+        host=host,
+        port=port,
         journal_path=_journal_path(settings),
         limits=limits,
         frame_log=frame_log,
+        daemon=True,
+        run_id=f"tool-trade-{os.getpid()}",
+        all_frames=True,
+        account=settings.account_name,
     )
+    try:
+        ensure_daemon(daemon_settings, settings_path=settings.source_path)
+    except (SettingsError, RuntimeError, OSError) as exc:
+        raise SettingsError(str(exc)) from exc
     try:
         await client.connect()
         await client.sync_time()

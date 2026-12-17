@@ -27,13 +27,26 @@ def active_dir(settings: Any) -> Path:
     return root / "trade" / "active-runners"
 
 
-def active_path(settings: Any, port: int) -> Path:
+def active_port_dir(settings: Any, port: int) -> Path:
+    return active_dir(settings) / str(int(port))
+
+
+def active_path(settings: Any, port: int, run_id: Optional[str] = None) -> Path:
+    """One registry file per run; legacy flat ``<port>.json`` is read-only."""
+    if run_id:
+        safe = "".join(
+            char if char.isalnum() or char in "-_." else "_"
+            for char in str(run_id)
+        )
+        return active_port_dir(settings, port) / f"{safe}.json"
     return active_dir(settings) / f"{int(port)}.json"
 
 
 def _atomic_write(path: Path, payload: Mapping[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp = path.with_name(
+        f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp"
+    )
     tmp.write_text(
         json.dumps(dict(payload), indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
@@ -62,6 +75,14 @@ def register_active_runner(
     stake_mode: str = "",
     status: str = "starting",
     started_at: Optional[float] = None,
+    lane_set: Optional[str] = None,
+    lane_set_path: Optional[Any] = None,
+    lane_set_sha256: Optional[str] = None,
+    lane_selection_source: str = "catalog",
+    lanes: Optional[list[str]] = None,
+    trading_lanes: Optional[list[str]] = None,
+    collect_only_lanes: Optional[list[str]] = None,
+    configured_max_open_trades: Optional[int] = None,
 ) -> Path:
     if not _has_storage(settings):
         return active_path(settings, port)
@@ -79,16 +100,54 @@ def register_active_runner(
         "status": str(status),
         "started_at": float(started_at if started_at is not None else now),
         "updated_at": now,
+        "lane_set": str(lane_set) if lane_set else None,
+        "lane_set_path": str(lane_set_path) if lane_set_path else None,
+        "lane_set_sha256": lane_set_sha256,
+        "lane_selection_source": str(lane_selection_source or "catalog"),
+        "lanes": [str(item) for item in (lanes or [])],
+        "trading_lanes": [str(item) for item in (trading_lanes or [])],
+        "collect_only_lanes": [str(item) for item in (collect_only_lanes or [])],
+        "configured_max_open_trades": (
+            int(configured_max_open_trades)
+            if configured_max_open_trades is not None
+            else None
+        ),
     }
-    path = active_path(settings, port)
+    path = active_path(settings, port, run_id)
     _atomic_write(path, payload)
     return path
+
+
+def _find_registry_path(settings: Any, port: int, run_id: str) -> Optional[Path]:
+    candidate = active_path(settings, port, run_id)
+    if candidate.is_file():
+        return candidate
+    legacy = active_path(settings, port)
+    if legacy.is_file():
+        try:
+            payload = json.loads(legacy.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            payload = {}
+        if str(payload.get("run_id") or "") == str(run_id):
+            return legacy
+    port_dir = active_port_dir(settings, port)
+    if port_dir.is_dir():
+        for path in port_dir.glob("*.json"):
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if str(payload.get("run_id") or "") == str(run_id):
+                return path
+    return None
 
 
 def update_active_runner(settings: Any, *, port: int, run_id: str, **fields: Any) -> None:
     if not _has_storage(settings):
         return
-    path = active_path(settings, port)
+    path = _find_registry_path(settings, port, run_id)
+    if path is None:
+        return
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -97,24 +156,41 @@ def update_active_runner(settings: Any, *, port: int, run_id: str, **fields: Any
         return
     payload.update({key: value for key, value in fields.items() if value is not None})
     payload["updated_at"] = time.time()
-    _atomic_write(path, payload)
+    target = active_path(settings, port, run_id)
+    _atomic_write(target, payload)
+    if path != target:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def unregister_active_runner(settings: Any, *, port: int, run_id: Optional[str] = None) -> None:
     if not _has_storage(settings):
         return
-    path = active_path(settings, port)
+    paths: list[Path] = []
     if run_id is not None:
+        found = _find_registry_path(settings, port, run_id)
+        if found is not None:
+            paths.append(found)
+    else:
+        legacy = active_path(settings, port)
+        if legacy.is_file():
+            paths.append(legacy)
+        port_dir = active_port_dir(settings, port)
+        if port_dir.is_dir():
+            paths.extend(port_dir.glob("*.json"))
+    for path in paths:
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return
-        if str(payload.get("run_id") or "") != str(run_id):
-            return
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
+            path.unlink()
+        except FileNotFoundError:
+            pass
+    port_dir = active_port_dir(settings, port)
+    if port_dir.is_dir():
+        try:
+            port_dir.rmdir()
+        except OSError:
+            pass
 
 
 def list_active_runners(
@@ -130,7 +206,9 @@ def list_active_runners(
     if not root.is_dir():
         return []
     found: List[Dict[str, Any]] = []
-    for path in sorted(root.glob("*.json")):
+    candidates = sorted(root.glob("*.json"))
+    candidates.extend(sorted(root.glob("*/*.json")))
+    for path in candidates:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -145,7 +223,13 @@ def list_active_runners(
         payload["age_seconds"] = age
         payload["stale"] = bool(age is None or age > float(stale_after))
         found.append(payload)
-    found.sort(key=lambda row: (int(row.get("port") or 0), str(row.get("account") or "")))
+    found.sort(
+        key=lambda row: (
+            int(row.get("port") or 0),
+            str(row.get("account") or ""),
+            str(row.get("run_id") or ""),
+        )
+    )
     return found
 
 

@@ -34,18 +34,31 @@ def _status(args) -> int:
     if not runners:
         print("no active runners")
         return 0
-    print(f"{'ACCOUNT':<14} {'PORT':<6} {'PID':<8} {'STATUS':<10} {'AGE':>6}  RUN_ID")
+    print(
+        f"{'ACCOUNT':<14} {'PORT':<6} {'PID':<8} {'STATUS':<10} "
+        f"{'AGE':>6}  {'LANE_SET':<12} LANES  RUN_ID"
+    )
     for row in runners:
         age = row.get("age_seconds")
         age_text = f"{float(age):.0f}s" if isinstance(age, (int, float)) else "-"
         status = str(row.get("status") or "-")
         if row.get("stale"):
             status = f"{status}*"
+        lanes = row.get("lanes") or []
+        lane_set = str(
+            row.get("lane_set")
+            or (
+                f"inline:{len(lanes)}"
+                if row.get("lane_selection_source") == "inline"
+                else "catalog"
+            )
+        )
         print(
             f"{str(row.get('account') or '-'):<14} "
             f"{int(row.get('port') or 0):<6} "
             f"{int(row.get('pid') or 0):<8} "
-            f"{status:<10} {age_text:>6}  {row.get('run_id') or '-'}"
+            f"{status:<10} {age_text:>6}  {lane_set:<12} "
+            f"{len(lanes):<5} {row.get('run_id') or '-'}"
         )
     if any(row.get("stale") for row in runners):
         print("* stale heartbeat (>30s)")
@@ -80,26 +93,39 @@ def _stop(args) -> int:
             file=sys.stderr,
         )
         return 1
-    row = active[0]
     path = request_stop(settings, args.account)
     payload = {
         "account": args.account,
         "marker": str(path),
-        "pid": row.get("pid"),
-        "port": row.get("port"),
-        "run_id": row.get("run_id"),
-        "stale": bool(row.get("stale")),
+        "runners": [
+            {
+                "pid": row.get("pid"),
+                "port": row.get("port"),
+                "run_id": row.get("run_id"),
+                "lane_set": row.get("lane_set"),
+                "lanes": list(row.get("lanes") or []),
+                "stale": bool(row.get("stale")),
+            }
+            for row in active
+        ],
+        "count": len(active),
+        "pid": active[0].get("pid"),
+        "port": active[0].get("port"),
+        "run_id": active[0].get("run_id"),
+        "stale": bool(active[0].get("stale")),
     }
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True))
     else:
-        print(
-            f"stop requested for {args.account} "
-            f"(pid={row.get('pid')} port={row.get('port')} run={row.get('run_id')}); "
-            f"marker={path}"
+        summary = ", ".join(
+            f"pid={row.get('pid')} run={row.get('run_id')}" for row in active
         )
-        if row.get("stale"):
-            print("warning: registry heartbeat is stale; the process may already be gone")
+        print(
+            f"stop requested for {args.account} ({len(active)} runner(s): "
+            f"{summary}); marker={path}"
+        )
+        if any(row.get("stale") for row in active):
+            print("warning: a registry heartbeat is stale; the process may already be gone")
     return 0
 
 

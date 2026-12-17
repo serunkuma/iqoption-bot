@@ -27,6 +27,7 @@ __all__ = [
     "COMMAND_SOURCE",
     "CaptureServer",
     "CaptureWriter",
+    "DaemonCaptureServer",
     "DEFAULT_CAPTURE_HOST",
     "DEFAULT_CAPTURE_PORT",
     "new_session_id",
@@ -122,3 +123,71 @@ class CaptureServer(ExtensionBridge):
     def __init__(self, host: str, port: int, writer: CaptureWriter) -> None:
         super().__init__(host=host, port=port, sink=writer.write_frame)
         self.writer = writer
+
+
+class DaemonCaptureServer:
+    """History capture client over the account's shared bridge daemon.
+
+    Production harvests never bind the account port directly: the daemon owns
+    the extension socket and this client subscribes to every frame.
+    """
+
+    def __init__(
+        self,
+        settings: Any,
+        host: str,
+        port: int,
+        writer: CaptureWriter,
+        *,
+        run_id: Optional[str] = None,
+    ) -> None:
+        from iqoption_api.runner_client import RunnerBridgeClient
+
+        self.settings = settings
+        self.host = str(host)
+        self.port = int(port)
+        self.writer = writer
+        self._client = RunnerBridgeClient(
+            host=self.host,
+            port=self.port,
+            run_id=str(run_id or f"history-{writer.session_id}"),
+            all_frames=True,
+            frame_sink=writer.write_frame,
+        )
+        self._client.account = str(getattr(settings, "account_name", "") or "")
+        self._serve_task: Optional[Any] = None
+
+    @property
+    def acks(self) -> int:
+        return int(self._client.acks)
+
+    async def send_one(self, message: dict, *, active_id: Optional[int] = None) -> int:
+        return await self._client.send_one(message, active_id=active_id)
+
+    async def send_all(self, message: dict) -> int:
+        return await self._client.send_all(message)
+
+    async def serve(self) -> None:
+        from dataclasses import replace
+        from engines.runtime.daemon_service import ensure_daemon
+
+        daemon_settings = self.settings
+        if (
+            self.host != daemon_settings.bridge.host
+            or int(self.port) != int(daemon_settings.bridge.port)
+        ):
+            daemon_settings = replace(
+                daemon_settings,
+                bridge=replace(
+                    daemon_settings.bridge,
+                    host=self.host,
+                    port=int(self.port),
+                ),
+            )
+        ensure_daemon(daemon_settings, settings_path=self.settings.source_path)
+        self._client.all_frames = True
+        await self._client.connect(timeout=15.0)
+        try:
+            await __import__("asyncio").Event().wait()
+        finally:
+            await self._client.close()

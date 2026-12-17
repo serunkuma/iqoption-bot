@@ -43,12 +43,14 @@ class TickStore:
         asset: str,
         *,
         lease: Optional[Any] = None,
+        write_enabled: bool = True,
     ) -> None:
         if not asset:
             raise ValueError("TickStore asset is required")
         self.root = Path(root)
         self.asset = str(asset)
         self.lease = lease
+        self.write_enabled = bool(write_enabled)
         self.directory = self.root / _safe_asset(self.asset)
         self._day: Optional[str] = None
         self._handle: Optional[TextIO] = None
@@ -60,6 +62,9 @@ class TickStore:
     def record(self, tick: TickData) -> bool:
         """Append one normalized tick. Returns True when a row was written."""
 
+        if not self.write_enabled:
+            self.skipped += 1
+            return False
         if self.lease is not None and not bool(
             getattr(self.lease, "is_leader", False)
         ):

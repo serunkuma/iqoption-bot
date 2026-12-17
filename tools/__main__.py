@@ -18,6 +18,7 @@ import sys
 from typing import Sequence
 
 COMMANDS: dict[str, str] = {
+    "bridge": "tools.bridge.cli",
     "eval_trade": "tools.eval_trade.cli",
     "history_data": "tools.history_data.cli",
     "manual": "tools.manual.cli",
@@ -30,6 +31,7 @@ COMMANDS: dict[str, str] = {
 }
 
 DESCRIPTIONS: dict[str, str] = {
+    "bridge": "Start, inspect, and stop per-account bridge daemons",
     "eval_trade": "Reconstruct a recorded trade or candidate from asset + time",
     "history_data": "Capture and inspect tick data under data/history",
     "manual": "Walk candidates and context cards manually (read-only)",
