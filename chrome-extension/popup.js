@@ -359,31 +359,18 @@ function renderRunnerRuns(status) {
   }
 }
 
-function renderCollection(status, daemon = null) {
+function renderCollection(status) {
   const pill = byId("collectionPill");
   const leaderEl = byId("collectionLeader");
   const list = byId("collectorsList");
-  const now = Date.now();
-  const daemonAge = daemon ? now - Number(daemon.received_at || 0) : Number.POSITIVE_INFINITY;
-  const daemonFresh = Boolean(
-    daemon && Number.isFinite(daemonAge) && daemonAge <= DAEMON_OFFLINE_AFTER_MS
-  );
-  const runnerFresh = Boolean(status && status.status !== "stopped");
-  const daemonCollection = daemonFresh
-    ? daemon.collection || (daemon.daemon && daemon.daemon.collection) || null
-    : null;
-  const fallbackCollection = status && status.daemon_collection
-    ? status.daemon_collection
-    : status && status.collection ? status.collection : null;
-  const activeCollection = daemonCollection || fallbackCollection || {};
+  const daemonCollection = status && status.daemon_collection ? status.daemon_collection : null;
+  const activeCollection = daemonCollection || (status && status.collection ? status.collection : {});
   const collectors = daemonCollection && Array.isArray(daemonCollection.collectors)
     ? daemonCollection.collectors
-    : daemonCollection && Array.isArray(daemonCollection.assets)
-      ? daemonCollection.assets
-      : status && Array.isArray(status.collectors) ? status.collectors : [];
+    : status && Array.isArray(status.collectors) ? status.collectors : [];
   const collection = activeCollection;
-  const daemonMode = Boolean(daemonCollection || (status && status.daemon));
-  if (!status && !daemonCollection) {
+  const daemonMode = Boolean(status && status.daemon);
+  if (!status) {
     if (pill) {
       pill.textContent = "NO RUNNER";
       pill.className = "mini-pill";
@@ -392,7 +379,7 @@ function renderCollection(status, daemon = null) {
     if (list) list.textContent = "No collector lanes active.";
     return;
   }
-  const leader = daemonCollection ? Boolean(collection.leader || collection.written > 0 || collection.ticks > 0) : Boolean(collection.leader);
+  const leader = Boolean(collection.leader);
   if (pill) {
     pill.textContent = leader ? "COLLECTING" : "STANDBY";
     pill.className = `mini-pill ${leader ? "good" : "warn"}`;
@@ -400,8 +387,7 @@ function renderCollection(status, daemon = null) {
   if (leaderEl) {
     if (daemonMode) {
       const written = collection.written !== undefined ? collection.written : "-";
-      const idleNote = !runnerFresh ? " - runner idle, collection continues" : "";
-      leaderEl.textContent = `Daemon collects all configured catalog assets on port ${collection.port || (daemon && daemon.daemon && daemon.daemon.port) || (status && status.port) || "-"} (written=${written}${collection.ticks !== undefined ? ` / ticks=${collection.ticks}` : ""})${idleNote}.`;
+      leaderEl.textContent = `Daemon collects all configured catalog assets on port ${collection.port || status.port || "-"} (written=${written}${collection.ticks !== undefined ? ` / ticks=${collection.ticks}` : ""}).`;
     } else {
       leaderEl.textContent = leader
         ? `This runner is the tick-store writer (${collection.account || "-"} / port ${collection.port || "-"}).`
@@ -413,7 +399,7 @@ function renderCollection(status, daemon = null) {
   if (!collectors.length) {
     const empty = document.createElement("div");
     empty.className = "small dim";
-    empty.textContent = "No collector lanes configured.";
+    empty.textContent = "No collect-only lanes configured.";
     list.append(empty);
     return;
   }
@@ -901,6 +887,20 @@ function renderEvents(status) {
   }
 }
 
+function daemonCollectionStatus(daemon, now) {
+  if (!daemon) return null;
+  const age = now - Number(daemon.received_at || 0);
+  if (!Number.isFinite(age) || age > DAEMON_OFFLINE_AFTER_MS) return null;
+  const collection = daemon.collection || (daemon.daemon && daemon.daemon.collection) || null;
+  if (!collection) return null;
+  return {
+    daemon: true,
+    status: "daemon",
+    port: collection.port || (daemon.daemon && daemon.daemon.port) || null,
+    daemon_collection: collection,
+  };
+}
+
 function render(state) {
   const now = Date.now();
   const runner = state && state.runner ? state.runner : null;
@@ -910,7 +910,10 @@ function render(state) {
   renderHeader(state, runner);
   renderRunnerCard(state, runnerStatus, runnerAge);
   const collectionFresh = runnerStatus && Number.isFinite(runnerAge) && runnerAge <= OFFLINE_AFTER_MS;
-  renderCollection(collectionFresh ? runnerStatus : null, daemon);
+  const collectionStatus = collectionFresh
+    ? runnerStatus
+    : daemonCollectionStatus(daemon, now);
+  renderCollection(collectionStatus);
   const offline = renderOffline(state, runnerStatus, runnerAge);
   if (offline) {
     setText("recoveryFeedState", "offline");

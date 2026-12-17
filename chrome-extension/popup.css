@@ -50,6 +50,11 @@ body.detached .icon-button {
   display: none;
 }
 
+/* The bridge port editor must stay usable in the detached dashboard window. */
+body.detached #saveBridgePort.icon-button {
+  display: inline-block;
+}
+
 .icon-button {
   border: 1px solid rgba(96, 165, 250, 0.35);
   background: rgba(96, 165, 250, 0.12);
