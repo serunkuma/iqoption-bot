@@ -169,6 +169,12 @@ def _time_oof_directional(
     if len(block) < 4:
         return {}
     result: Dict[int, float] = {}
+    # Expanding-window chronological OOF: fold 1 validates 50-80% using rows
+    # before 50% (minus purge), fold 2 validates 80-100% using rows before 80%.
+    # The first 50% is never in OOF because it has no earlier training data;
+    # directional metrics and filter training therefore use only the last 50%
+    # of usable rows (``filter_rows`` ≈ ``usable_rows / 2`` in metadata). Treat
+    # those metrics as last-half time-OOF evidence, not full-dataset OOS.
     splits = (0.50, 0.80)
     for position, fraction in enumerate(splits):
         val_start = int(len(block) * fraction)

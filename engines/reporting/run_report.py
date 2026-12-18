@@ -566,6 +566,10 @@ def build_report(
             day_bucket["losses"] += 1
         day_bucket["net"] += float(trade.get("profit") or 0.0)
 
+    # ``trades_total`` counts every opened trade, including unresolved ones;
+    # ``resolved``/``unresolved`` split the closes. Only resolved outcomes feed
+    # wins/losses/draws and win_rate; an unresolved trade contributes zero to
+    # net until a settlement is recorded.
     report.trades_total = len(trades)
     report.hourly = dict(sorted(hourly.items()))
     report.daily = dict(sorted(daily.items()))

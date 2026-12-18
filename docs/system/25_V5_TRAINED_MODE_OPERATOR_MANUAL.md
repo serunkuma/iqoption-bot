@@ -179,7 +179,27 @@ Everything below is local and gitignored unless noted.
 | Package metadata | package directory `metadata.json` + `.joblib` files | Feature names/medians, calibration, threshold, model hashes, training provenance |
 | Account order journal | `data/trade/{account}-orders.jsonl` | Broker/paper order intents, confirmations, settlements |
 | Account day ledger | `data/trade/{account}-ledger/` | Persistent UTC-day PnL/records |
+| Unresolved order registry | `data/trade/unresolved-orders.json` | Confirmed orders without settlement evidence (never infer their outcome) |
+| Audit/reconciliation artifacts | `data/analysis/audit_20261218/`, `data/analysis/label_repair/` | Historical label repair and data-audit remediation reports; backups under `data/backups/` |
 | Sandbox fixtures | `tests/fixtures/v5_fixture_dataset.jsonl`, `v5_fixture_models/`, `v5_fixture_manifests/` | Synthetic wiring fixtures only |
+
+### Counter and execution-event semantics
+
+- `report.summary.trades_total` counts every opened trade, including trades
+  that remain unresolved. `resolved` + `unresolved` split those opens;
+  `wins`/`losses`/`draws` count resolved outcomes only; an unresolved trade
+  contributes zero to `net` until a settlement row exists.
+- Run `counters.settlements` is a completion counter: current code separates
+  resolved completions (`settlements`) from unresolved completions
+  (`unresolved`), but historical snapshots may count an unresolved completion
+  in `settlements` (e.g. counter `24` = 23 settled + 1 unresolved). Always
+  compute PnL/outcome stats from `trades.jsonl`, `report.json`, and the broker
+  journal rather than the raw counter.
+- A decision journal `action=take` means the signal was selected, not
+  guaranteed to fill. Inspect `events.jsonl`: unexecuted signals carry
+  `order_skipped` (e.g. `halted:settlement_timeout`) or `order_rejected`
+  (e.g. `CapExceeded`) events, and only `trade_open`/confirmed entries are
+  actual positions.
 
 For v5, the decision journal location is controlled by `storage.decision_root`
 and the run mode (`paper`, `demo`, `live`). Replay redirects its run root,

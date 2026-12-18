@@ -1,6 +1,9 @@
-"""Rebuild historical multi-lane labels from the canonical tick store.
+"""Rebuild historical run labels from the canonical tick store.
 
-Only labels are rewritten. Candidate and decision rows keep their original IDs
+Applies to single- and multi-lane runs with tick coverage. If the resolver has
+no tick coverage (for example fixture replay runs) and stored labels are
+resolved, the run is skipped as ``no_tick_coverage`` and left untouched.
+Only labels are rewritten; candidate and decision rows keep their original IDs
 and entry data so links to trades, reports and decisions remain intact.
 """
 
@@ -217,24 +220,25 @@ class TickResolver:
                 [self._load_run_ticks(asset, str(run_id))] if run_id else [],
             ),
         ):
-            times: List[float] = []
-            prices: List[float] = []
+            # ``_load_day`` and ``_load_run_ticks`` already cache time-sorted
+            # segments; search each segment with bisect instead of re-sorting
+            # the combined stream for every label lookup.
+            best: Optional[Tuple[float, float]] = None
             for segment in segments:
                 if segment is None:
                     continue
-                times.extend(segment[0])
-                prices.extend(segment[1])
-            if not times:
-                continue
-            order = sorted(range(len(times)), key=lambda i: times[i])
-            sorted_times = [times[i] for i in order]
-            sorted_prices = [prices[i] for i in order]
-            index = bisect.bisect_left(sorted_times, deadline)
-            if index >= len(sorted_times):
-                continue
-            stamp = sorted_times[index]
-            if stamp - deadline <= self.max_delay:
-                return sorted_prices[index], stamp, source
+                times, prices = segment
+                index = bisect.bisect_left(times, deadline)
+                if index >= len(times):
+                    continue
+                stamp = times[index]
+                if stamp - deadline > self.max_delay:
+                    continue
+                candidate = (stamp, prices[index])
+                if best is None or candidate[0] < best[0]:
+                    best = candidate
+            if best is not None:
+                return best[1], best[0], source
         return None, None, "missing"
 
 
@@ -250,6 +254,18 @@ def _list_labels(paths: Sequence[Path]) -> List[Dict[str, Any]]:
         for row in iter_jsonl(path):
             rows.append(row)
     return rows
+
+
+def _has_resolved_labels(rows: Iterable[Mapping[str, Any]]) -> bool:
+    for row in rows:
+        if row.get("missing") or row.get("price") is None:
+            continue
+        try:
+            if float(row.get("price")) > 0:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
 
 
 def _row_assets(rows: Iterable[Mapping[str, Any]]) -> List[str]:
@@ -610,8 +626,6 @@ def _repair_run_ledger(
         row_filename="candidates.jsonl",
         run_meta=run_meta,
     )
-    if len(assets) <= 1:
-        return {"kind": "ledger", "run_id": run_id, "mode": mode, "skipped": "single_lane"}
     if meta.get("label_repair", {}).get("status") == "applied" and not force:
         return {
             "kind": "ledger",
@@ -655,6 +669,9 @@ def _repair_run_ledger(
         "applied": False,
         "staged": staged_mode,
     }
+    if stats["resolved"] == 0 and _has_resolved_labels(existing_labels):
+        result["skipped"] = "no_tick_coverage"
+        return result
     if not apply:
         return result
     repair_meta = {
@@ -742,8 +759,6 @@ def _repair_run_decisions(
         row_filename="decisions.jsonl",
         run_meta=run_meta,
     )
-    if len(assets) <= 1:
-        return {"kind": "decisions", "run_id": run_id, "mode": mode, "skipped": "single_lane"}
     if meta.get("label_repair", {}).get("status") == "applied" and not force:
         return {
             "kind": "decisions",
@@ -791,6 +806,9 @@ def _repair_run_decisions(
         "applied": False,
         "staged": staged_mode,
     }
+    if stats["resolved"] == 0 and _has_resolved_labels(existing_labels):
+        result["skipped"] = "no_tick_coverage"
+        return result
     if not apply:
         return result
     repair_meta = {
@@ -926,8 +944,6 @@ def repair_all(
                         force=force,
                         max_delay=max_tick_delay_seconds,
                     )
-                if result.get("skipped") == "single_lane":
-                    continue
                 results.append(result)
     summary = {
         "schema_version": REPAIR_SCHEMA_VERSION,

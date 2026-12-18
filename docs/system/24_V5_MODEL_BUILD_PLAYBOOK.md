@@ -87,6 +87,12 @@ state below.
     logistic model with calibration and threshold selection; metadata pins the
     ordered feature subset, medians, artifacts, calibration, threshold,
     provenance, and playbook hashes.
+    - **OOF coverage caveat:** chronological expanding-window OOF uses splits
+      `0.50` and `0.80`, so only the last 50% of usable rows receive OOF
+      predictions; the first 50% is never evaluated. Directional metrics and
+      filter training use that last-half OOF subset, so
+      `filter_rows ≈ usable_rows / 2` in metadata. Treat these metrics as
+      last-half time-OOF evidence, not full-dataset out-of-sample evidence.
   - `engines/signal/event_driven/v5_package.py` loads schema 8 packages;
     runtime dispatch keeps `mode: trained` and leaves v4 schema 5/6/7 and
     `mode: manual` unchanged.

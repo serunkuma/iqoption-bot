@@ -1177,6 +1177,12 @@ def _record_settlement(
     if settlement is None or settlement.trade is None:
         return
     settled = bool(getattr(settlement, "settled", True))
+    # Counter semantics: current code counts resolved completions in
+    # ``settlements`` and unresolved completions in ``unresolved``; report
+    # ``trades_total`` counts all opens including unresolved. Historical run
+    # snapshots (e.g. 20261218T030646) may show an unresolved completion in
+    # ``settlements`` (24 = 23 settled + 1 unresolved); always trust
+    # ``resolved``/``unresolved`` and trade rows for outcome math.
     if settled:
         counters["settlements"] = counters.get("settlements", 0) + 1
         if session_stats is not None:

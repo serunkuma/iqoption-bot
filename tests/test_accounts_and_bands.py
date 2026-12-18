@@ -71,6 +71,9 @@ class AccountResolutionTest(unittest.TestCase):
         self.assertTrue(demo.lane("DOTUSD_OTC").collect_only)
         self.assertTrue(demo.lane("EU50_N").collect_only)
         self.assertFalse(any(sym in demo.symbols for sym in ("US30_N", "US100_N", "DXY")))
+        for lane in demo.lanes:
+            self.assertGreater(float(lane.asset.min_tick_size), 0.0)
+            self.assertGreater(float(lane.asset.pip_size), 0.0)
         self.assertEqual(3, demo.execution.max_open_trades)
         self.assertEqual(4, demo.configured_max_open_trades)
         self.assertEqual("demo", demo.mode)

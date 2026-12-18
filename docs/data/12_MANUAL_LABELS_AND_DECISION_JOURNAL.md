@@ -17,7 +17,7 @@ Status: Current
 | `data/decisions/{source}/{run_id}/decisions.jsonl` | session consolidation | Single chronological merged session journal written at graceful shutdown |
 | `data/decisions/{source}/{run_id}/labels.jsonl` | session consolidation | Merged forward 60s labels sorted chronologically |
 | `data/decisions/replay/{run_id}/lanes/{asset}/decisions.jsonl` | `tools manual replay --write` | Replay decisions per lane; consolidated to `data/decisions/replay/{run_id}/decisions.jsonl` |
-| `tools/labels/repair.py` | `python -m tools labels repair` | Rebuild historical multi-lane labels from `data/ticks/{asset}` (dry-run default; `--apply` writes backups) |
+| `tools/labels/repair.py` | `python -m tools labels repair` | Rebuild historical run labels (single- and multi-lane) from `data/ticks/{asset}` with run-tick fallback; skips fixture runs with no tick coverage (`no_tick_coverage`); dry-run default, `--apply` writes backups and report metadata |
 | `data/event_datasets/manual/{run_id}/manual_decisions.jsonl` | `tools manual dataset` | Joined learning dataset (decision + candidate context card + label) |
 
 Both journals are append-only and JSONL. Closing a run writes missing labels
@@ -26,9 +26,16 @@ and writes under `lanes/{asset}/`; a tick from one asset can never resolve
 another asset's labels. On graceful shutdown the lane files are merged into
 single root-level chronological files, matching the broker's single order
 journal layout. Readers prefer root merged files and fall back to `lanes/` for
-uncleanly stopped runs; legacy flat files remain readable. Historical
-multi-lane labels can be repaired from the canonical tick store with
-`python -m tools labels repair --apply`.
+uncleanly stopped runs; legacy flat files remain readable. Historical labels
+for single- and multi-lane runs can be rebuilt from the canonical tick store
+(with `run_ticks_journal` fallback when stored ticks do not cover a deadline)
+using `python -m tools labels repair --apply`. Runs with no tick coverage whose
+stored labels are already resolved (fixture replays) are skipped as
+`no_tick_coverage` and left untouched; rebuilt rows carry `asset`, `repaired`,
+`label_source`, and missing rows use `missing=true`. Applied repair metadata is
+stored under each run's `journal.json`/`ledger.json` as `label_repair`, with
+backups under `data/backups/label_repair/<timestamp>/` and the summary under
+`data/analysis/label_repair/`.
 
 ---
 

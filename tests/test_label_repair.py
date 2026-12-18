@@ -320,6 +320,116 @@ class LabelRepairTest(unittest.TestCase):
         forced = self._repair(apply=True, force=True)
         self.assertEqual(2, forced["totals"]["runs_applied"])
 
+    def test_single_lane_labels_are_rebuilt_from_own_tick_store(self) -> None:
+        run_id = "run-single"
+        ledger_dir = self.ledger_root / "demo" / run_id
+        ledger_dir.mkdir(parents=True)
+        (ledger_dir / "ledger.json").write_text(
+            json.dumps(
+                {
+                    "ledger_schema_version": 2,
+                    "source": "demo",
+                    "run_id": run_id,
+                    "assets": ["AAA"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        _write_jsonl(
+            ledger_dir / "candidates.jsonl",
+            [
+                {
+                    "candidate_id": "c-single",
+                    "asset": "AAA",
+                    "timestamp": self.base,
+                    "entry_price": 100.0,
+                    "pip_size": 0.1,
+                    "direction_code": 1,
+                    "direction": "CALL",
+                }
+            ],
+        )
+        _write_jsonl(
+            ledger_dir / "labels.jsonl",
+            [
+                {
+                    "candidate_id": "c-single",
+                    "asset": "AAA",
+                    "expiry": 60,
+                    "price": 2000.0,
+                    "win": True,
+                    "missing": False,
+                }
+            ],
+        )
+        summary = self._repair(apply=True)
+        result = next(
+            item
+            for item in summary["runs"]
+            if item["kind"] == "ledger" and item["run_id"] == run_id
+        )
+        self.assertTrue(result["applied"])
+        labels = _read_jsonl(ledger_dir / "labels.jsonl")
+        self.assertEqual(101.0, labels[0]["price"])
+        self.assertTrue(labels[0]["win"])
+        self.assertEqual("tick_store", labels[0]["label_source"])
+
+    def test_repair_preserves_fixture_replay_labels_without_tick_coverage(self) -> None:
+        run_id = "run-replay"
+        ledger_dir = self.ledger_root / "paper" / run_id
+        ledger_dir.mkdir(parents=True)
+        old_ts = _ts(2026, 12, 1, 0, 0, 0)
+        (ledger_dir / "ledger.json").write_text(
+            json.dumps(
+                {
+                    "ledger_schema_version": 2,
+                    "source": "paper",
+                    "run_id": run_id,
+                    "assets": ["AAA"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        _write_jsonl(
+            ledger_dir / "candidates.jsonl",
+            [
+                {
+                    "candidate_id": "c-replay",
+                    "asset": "AAA",
+                    "timestamp": old_ts,
+                    "entry_price": 100.0,
+                    "pip_size": 0.1,
+                    "direction_code": 1,
+                    "direction": "CALL",
+                }
+            ],
+        )
+        original = [
+            {
+                "candidate_id": "c-replay",
+                "asset": "AAA",
+                "expiry": 60,
+                "price": 100.5,
+                "delta_price": 0.5,
+                "win": True,
+                "missing": False,
+            }
+        ]
+        _write_jsonl(ledger_dir / "labels.jsonl", original)
+        before = (ledger_dir / "labels.jsonl").read_bytes()
+        summary = self._repair(apply=True)
+        result = next(
+            item
+            for item in summary["runs"]
+            if item["kind"] == "ledger" and item["run_id"] == run_id
+        )
+        self.assertEqual("no_tick_coverage", result.get("skipped"))
+        self.assertEqual(before, (ledger_dir / "labels.jsonl").read_bytes())
+        self.assertNotIn(
+            "label_repair",
+            json.loads((ledger_dir / "ledger.json").read_text(encoding="utf-8")),
+        )
+
     def test_repair_consolidates_staged_lane_run(self) -> None:
         run_id = "run-staged"
         for symbol, price, outcome in (

@@ -237,7 +237,9 @@
           ]
         }
       },
-      "collect_only": true
+      "collect_only": true,
+      "min_tick_size": 1e-05,
+      "pip_size": 0.001
     },
     {
       "symbol": "LTCUSD_OTC",
@@ -319,7 +321,9 @@
           ]
         }
       },
-      "collect_only": true
+      "collect_only": true,
+      "min_tick_size": 1e-05,
+      "pip_size": 0.001
     },
     {
       "symbol": "SOLUSD_OTC",
@@ -373,7 +377,9 @@
           ]
         }
       },
-      "collect_only": true
+      "collect_only": true,
+      "min_tick_size": 1e-05,
+      "pip_size": 0.001
     },
     {
       "symbol": "ETHUSD_OTC",
@@ -455,7 +461,9 @@
           ]
         }
       },
-      "collect_only": true
+      "collect_only": true,
+      "min_tick_size": 0.001,
+      "pip_size": 0.1
     },
     {
       "symbol": "TRON_OTC",
@@ -509,7 +517,9 @@
           ]
         }
       },
-      "collect_only": true
+      "collect_only": true,
+      "min_tick_size": 1e-05,
+      "pip_size": 0.001
     },
     {
       "symbol": "HK33_N",
@@ -573,7 +583,9 @@
           "sun": []
         }
       },
-      "collect_only": true
+      "collect_only": true,
+      "min_tick_size": 0.01,
+      "pip_size": 1.0
     },
     {
       "symbol": "XPTUSD_OTC",
@@ -655,7 +667,9 @@
           ]
         }
       },
-      "collect_only": true
+      "collect_only": true,
+      "min_tick_size": 0.001,
+      "pip_size": 0.1
     },
     {
       "symbol": "COFFEE_OTC",
@@ -737,7 +751,9 @@
           ]
         }
       },
-      "collect_only": true
+      "collect_only": true,
+      "min_tick_size": 1e-05,
+      "pip_size": 0.001
     },
     {
       "symbol": "EU50_N",
@@ -781,7 +797,9 @@
           "sun": []
         }
       },
-      "collect_only": true
+      "collect_only": true,
+      "min_tick_size": 0.01,
+      "pip_size": 1.0
     },
     {
       "symbol": "FR40_N",
@@ -825,7 +843,9 @@
           "sun": []
         }
       },
-      "collect_only": true
+      "collect_only": true,
+      "min_tick_size": 0.01,
+      "pip_size": 1.0
     },
     {
       "symbol": "GER30_N",
@@ -869,7 +889,9 @@
           "sun": []
         }
       },
-      "collect_only": true
+      "collect_only": true,
+      "min_tick_size": 0.01,
+      "pip_size": 1.0
     },
     {
       "symbol": "UK100_N",
@@ -913,7 +935,9 @@
           "sun": []
         }
       },
-      "collect_only": true
+      "collect_only": true,
+      "min_tick_size": 0.01,
+      "pip_size": 1.0
     },
     {
       "symbol": "AXY",
@@ -974,7 +998,9 @@
           "sun": []
         }
       },
-      "collect_only": true
+      "collect_only": true,
+      "min_tick_size": 1e-05,
+      "pip_size": 0.001
     },
     {
       "symbol": "BTCUSD_op",
@@ -1018,7 +1044,9 @@
           "sun": []
         }
       },
-      "collect_only": true
+      "collect_only": true,
+      "min_tick_size": 0.0005,
+      "pip_size": 1.0
     }
   ],
   "signal_sets": {

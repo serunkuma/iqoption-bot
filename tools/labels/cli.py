@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m tools labels [repair]",
-        description="Rebuild historical multi-lane labels from data/ticks/{asset}",
+        description="Rebuild historical run labels from data/ticks/{asset}",
     )
     parser.add_argument(
         "action",
