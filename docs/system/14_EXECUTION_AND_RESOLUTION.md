@@ -43,8 +43,8 @@ The runner builds the adapter from the account kind and runtime modifier (`--pap
 | Mode | Adapter | Settlement source |
 |---|---|---|
 | `paper` | `PaperExecutionEngine` | first local tick at/after expiry |
-| `demo` | `BlitzExecutionEngine` | broker `position-changed` (`win` / `loose`) |
-| `live` | `BlitzExecutionEngine` (real balance) | broker `position-changed` |
+| `demo` | `BlitzExecutionEngine` | broker `position-changed` (`win` / `loose`), reconciled from closed `history-positions` on a miss |
+| `live` | `BlitzExecutionEngine` (real balance) | broker `position-changed`, reconciled from closed `history-positions` on a miss |
 
 Both write the same `TradeRecord` shape to `trades.jsonl`; `mode` distinguishes
 them. No paper outcome is ever promoted to a broker outcome.
@@ -124,12 +124,24 @@ A background task waits for `position-changed` by option id. The mapping is:
 | `draw` / `equal` / `tie` | `draw` | broker net |
 | anything else | `unknown` | broker net, never a win |
 
-`expiration_value` is recorded as the exit price. A missing settlement within the
-contract plus `execution.settlement_timeout_seconds` writes `unresolved_broker`
-and halts; no outcome is invented.
+`expiration_value` is recorded as the exit price. A pushed settlement frame can
+be lost if the page socket or network stalls across expiry. After expiry plus a
+15-second grace with no push, the engine queries the broker's closed
+`history-positions` by option id (`IQClient.reconcile_settlement()`); a matched
+closed row settles the trade normally with `settlement_source
+= "broker_reconcile"` and does not halt. The history query is retried at the
+final timeout. Only if both the push and reconciliation miss is the trade written
+`unresolved_broker` and the account halted; no outcome is invented.
+
+`_halt()` is idempotent: repeated heartbeat propagation of the same account halt
+does not re-emit `[HALT]`. Unresolved completions are counted separately from
+settlements in status counters.
 
 The tick loop keeps running while the settlement task waits; `on_tick` drains
-completed settlements so the runner stays tick-driven.
+completed settlements so the runner stays tick-driven. The runner heartbeat also
+emits `feed_gap` / `feed_resumed` events when every open lane's tick age crosses
+the short gap threshold, and the bridge logs page-socket state changes or a
+page socket that stays OPEN without inbound messages.
 
 ### Shutdown
 

@@ -117,6 +117,9 @@ class ExtensionBridge:
     _client_seq: int = 0
     #: Latest control request from the extension (for example ``stop``).
     control_requested: Optional[str] = None
+    #: Last logged page-socket state and stale warning per extension client.
+    _page_socket_previous: dict = field(default_factory=dict, repr=False)
+    _page_stale_warned: dict = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         if self.sink is not None and self.sink not in self.sinks:
@@ -155,6 +158,8 @@ class ExtensionBridge:
                 self.client_ids.pop(websocket, None)
                 self.client_last_frame.pop(client_id, None)
                 self.client_status.pop(client_id, None)
+                self._page_socket_previous.pop(client_id, None)
+                self._page_stale_warned.pop(client_id, None)
                 for active_id, clients in list(self.active_clients.items()):
                     clients.pop(client_id, None)
                     if not clients:
@@ -231,9 +236,39 @@ class ExtensionBridge:
             return
         if source == STATUS_SOURCE:
             if client_id is not None:
+                socket_state = str(envelope.get("socket", "unknown"))
+                age_ms = envelope.get("last_message_age_ms")
+                previous_socket = self._page_socket_previous.get(client_id)
+                if previous_socket is not None and previous_socket != socket_state:
+                    LOGGER.info(
+                        "page socket client=%s %s -> %s (last_message_age_ms=%s visibility=%s)",
+                        client_id,
+                        previous_socket,
+                        socket_state,
+                        age_ms,
+                        envelope.get("visibility", "unknown"),
+                    )
+                self._page_socket_previous[client_id] = socket_state
+                stale = (
+                    socket_state == "OPEN"
+                    and isinstance(age_ms, (int, float))
+                    and not isinstance(age_ms, bool)
+                    and float(age_ms) >= 15_000.0
+                )
+                if stale and not self._page_stale_warned.get(client_id):
+                    self._page_stale_warned[client_id] = True
+                    LOGGER.warning(
+                        "page socket client=%s OPEN but no inbound message for %.1fs "
+                        "(visibility=%s)",
+                        client_id,
+                        float(age_ms) / 1000.0,
+                        envelope.get("visibility", "unknown"),
+                    )
+                elif not stale:
+                    self._page_stale_warned.pop(client_id, None)
                 self.client_status[client_id] = {
-                    "socket": str(envelope.get("socket", "unknown")),
-                    "last_message_age_ms": envelope.get("last_message_age_ms"),
+                    "socket": socket_state,
+                    "last_message_age_ms": age_ms,
                     "visibility": str(envelope.get("visibility", "unknown")),
                     "received_at": time.time(),
                 }

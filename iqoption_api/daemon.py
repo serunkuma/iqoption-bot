@@ -206,6 +206,8 @@ class BridgeDaemon(ExtensionBridge):
         self.client_ids.pop(websocket, None)
         self.client_last_frame.pop(client_id, None)
         self.client_status.pop(client_id, None)
+        self._page_socket_previous.pop(client_id, None)
+        self._page_stale_warned.pop(client_id, None)
         for active_id, clients in list(self.active_clients.items()):
             clients.pop(client_id, None)
             if not clients:

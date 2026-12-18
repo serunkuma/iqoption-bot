@@ -162,9 +162,27 @@ page never sends `balance-changed`.
 |---|---|
 | `internal-billing.get-balances` v1.0 | `balances` (list, with `type: 4` for demo) |
 | `portfolio.get-positions` v4.0 | `positions` (list) |
+| `portfolio.get-history-positions` v2.0 | `history-positions` (closed positions list) |
 
-Both are matched by our own `request_id`. Pushed `balance-changed` /
+All are matched by our own `request_id`. Pushed `balance-changed` /
 `positions-state` remain as a fallback if the request is refused.
+
+### Closed-history reconciliation
+
+`portfolio.get-history-positions` is sent with `user_id`, `user_balance_id`,
+`instrument_types: ["blitz-option"]`, and a `start`/`end` unix-second window.
+Each returned `history-positions` row has `external_id` (the option id),
+`status: "closed"`, `close_reason`, `close_profit`, `invest`, `close_quote`,
+and a nested `raw_event.binary_options_option_changed1` carrying the same
+`option_id`, `result`, `profit_amount`, `amount`, and `expiration_value` as a
+`position-changed` settlement event.
+
+`IQClient.reconcile_settlement()` queries the trade's creation window, matches
+by option id, ignores non-closed rows/non-terminal results, and journals the
+settlement with `source: "broker_reconcile"`. The tracked shape fixture is
+`tests/fixtures/history_positions_blitz.json`
+(sha256 `a2fff7a245db6d093f80e7e3ac1eeb6ca77429d5fa0b172a1b94304de0611d91`,
+identifiers sanitized).
 
 ---
 

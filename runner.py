@@ -81,6 +81,7 @@ LOGGER = logging.getLogger("iqoption_bot")
 
 #: Feed health. A silent feed is never fatal: the runner waits, and when the
 #: market is open and flat it asks the extension to reload the owning page.
+FEED_GAP_WARN_SECONDS = 15.0
 FEED_WARN_SECONDS = 90.0
 FEED_RELOAD_SECONDS = 120.0
 FEED_RELOAD_COOLDOWN_SECONDS = 300.0
@@ -667,6 +668,7 @@ def _heartbeat_payload(
         "signals": totals.get("signals", 0),
         "trades": totals.get("trades", 0),
         "settlements": totals.get("settlements", 0),
+        "unresolved": totals.get("unresolved", 0),
         "stale_ticks": sum(lane.runtime.stale_tick_count for lane in lanes),
         "active_trade": any(
             bool(getattr(lane.execution, "active_trade", None)) for lane in lanes
@@ -705,6 +707,7 @@ def _heartbeat_payload(
             "signals": lane.counters.get("signals", 0),
             "trades": lane.counters.get("trades", 0),
             "settlements": lane.counters.get("settlements", 0),
+            "unresolved": lane.counters.get("unresolved", 0),
             "stale_ticks": lane.runtime.stale_tick_count,
             "active_trade": bool(getattr(lane.execution, "active_trade", None)),
             "tick_age_seconds": (
@@ -958,6 +961,7 @@ async def _heartbeat_loop(
     warned: set[str] = set()
     started = time.time()
     ready_state: dict[str, bool] = {}
+    feed_gap_started_at: Optional[float] = None
     first = True
     while True:
         if not first:
@@ -1005,6 +1009,7 @@ async def _heartbeat_loop(
                         session_stats=stats,
                     )
         _check_reload_acks(lanes, client, now=now, status=status)
+        open_lane_ages: list[tuple[str, float]] = []
         for lane in lanes:
             schedule = _lane_schedule(lane)
             if schedule is not None and not schedule.is_open(now):
@@ -1030,6 +1035,7 @@ async def _heartbeat_loop(
                 if since_open is not None:
                     age = min(age, since_open)
             age = max(0.0, age)
+            open_lane_ages.append((lane.plan.symbol, age))
             open_trade = bool(getattr(lane.execution, "active_trade", None))
             if age >= FEED_WARN_SECONDS:
                 lane.feed_waiting = True
@@ -1065,6 +1071,22 @@ async def _heartbeat_loop(
                     else:
                         status.event("warmup_started", asset=symbol)
                 ready_state[symbol] = ready
+        if open_lane_ages:
+            oldest_gap = min(age for _symbol, age in open_lane_ages)
+            if feed_gap_started_at is None and oldest_gap >= FEED_GAP_WARN_SECONDS:
+                feed_gap_started_at = now - oldest_gap
+                status.event(
+                    "feed_gap",
+                    seconds=round(oldest_gap, 1),
+                    lanes=len(open_lane_ages),
+                )
+            elif feed_gap_started_at is not None and oldest_gap < 5.0:
+                status.event(
+                    "feed_resumed",
+                    gap_seconds=round(max(0.0, now - feed_gap_started_at), 1),
+                    lanes=len(open_lane_ages),
+                )
+                feed_gap_started_at = None
         for lane in lanes:
             refresh = getattr(lane.execution, "refresh_coordinator", None)
             if callable(refresh):
@@ -1133,9 +1155,13 @@ def _record_settlement(
 ) -> None:
     if settlement is None or settlement.trade is None:
         return
-    counters["settlements"] = counters.get("settlements", 0) + 1
-    if session_stats is not None:
-        session_stats.record_settlement(settlement.trade)
+    settled = bool(getattr(settlement, "settled", True))
+    if settled:
+        counters["settlements"] = counters.get("settlements", 0) + 1
+        if session_stats is not None:
+            session_stats.record_settlement(settlement.trade)
+    else:
+        counters["unresolved"] = counters.get("unresolved", 0) + 1
     # The demo engine journals its own settlement with the broker ids;
     # paper settlement is journalled here.
     if settlement.trade.mode != "demo":

@@ -47,6 +47,12 @@ LOGGER = logging.getLogger("iqoption_bot.execution")
 
 MIN_BLITZ_EXPIRATION = 30
 
+#: After expiry, wait this long for the pushed ``position-changed`` frame before
+#: asking the broker's closed-position history.  This recovers a settlement
+#: whose push was lost during a short page/network feed gap without waiting the
+#: full ``settlement_timeout_seconds``.
+SETTLEMENT_RECONCILE_GRACE_SECONDS = 15.0
+
 
 class PositionUnmanaged(IQOptionError):
     """A live position exists but its broker option id could not be resolved."""
@@ -101,6 +107,7 @@ class BlitzExecutionEngine:
         self._coordinator_tasks: set[asyncio.Task] = set()
         self._active: Optional[TradeRecord] = None
         self._completed: Deque[Settlement] = deque()
+        self._halt_event_reason: Optional[str] = None
         self._settle_task: Optional[asyncio.Task] = None
         self._payout_task: Optional[asyncio.Task] = None
         self._payout_percent: Optional[int] = None
@@ -262,6 +269,11 @@ class BlitzExecutionEngine:
             broker_expiry=int(now + duration),
             payout_percent=self._payout_percent,
             martingale_level=adopted_level,
+            raw=(
+                {"user_id": int(position.user_id)}
+                if getattr(position, "user_id", None) is not None
+                else {}
+            ),
             signal_context={
                 "adopted": True,
                 "position_id": position.id,
@@ -775,9 +787,15 @@ class BlitzExecutionEngine:
             else:
                 contract = max(1.0, float(trade.expiry_time) - float(trade.entry_time))
             timeout = contract + float(self.execution.settlement_timeout_seconds)
+        else:
+            contract = max(1.0, float(trade.expiry_time) - float(trade.entry_time))
+        reconciled = False
         try:
-            settlement = await self.client.wait_settlement(
-                option_id, timeout=float(timeout)
+            settlement, reconciled = await self._await_settlement(
+                trade,
+                int(option_id),
+                contract=contract,
+                timeout=float(timeout),
             )
         except asyncio.CancelledError:
             raise
@@ -811,7 +829,7 @@ class BlitzExecutionEngine:
         trade.outcome = outcome
         trade.profit = float(settlement.net)
         trade.status = "settled" if outcome != "unknown" else "settled_unknown"
-        trade.settlement_source = "broker"
+        trade.settlement_source = "broker_reconcile" if reconciled else "broker"
         trade.raw = dict(settlement.raw)
         self._write(trade, event="settlement")
         self._event(
@@ -820,7 +838,18 @@ class BlitzExecutionEngine:
             outcome=outcome,
             profit=trade.profit,
             exit_price=trade.exit_price,
+            source=trade.settlement_source,
+            reconciled=bool(reconciled),
         )
+        if reconciled:
+            self._event(
+                "settlement_reconciled",
+                option_id=option_id,
+                outcome=outcome,
+                profit=trade.profit,
+                exit_price=trade.exit_price,
+                source=trade.settlement_source,
+            )
         coordinator_handled = False
         coordinator_token = self._coordinator_token
         if self.coordinator is not None and coordinator_token:
@@ -924,6 +953,106 @@ class BlitzExecutionEngine:
         self._completed.append(
             Settlement(settled=True, trade=trade, reason="broker")
         )
+
+    def _broker_now(self) -> float:
+        try:
+            return float(self.client.server_now())
+        except Exception:
+            return time.time()
+
+    async def _await_settlement(
+        self,
+        trade: TradeRecord,
+        option_id: int,
+        *,
+        contract: float,
+        timeout: float,
+    ) -> tuple[Optional[Any], bool]:
+        """Wait for the push, then reconcile history near expiry and at timeout."""
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max(0.0, float(timeout))
+        expiry = (
+            trade.broker_expiry
+            if trade.broker_expiry is not None
+            else trade.expiry_time
+        )
+        try:
+            expiry_at = float(expiry)
+        except (TypeError, ValueError):
+            expiry_at = self._broker_now()
+        max_grace = max(0.0, float(timeout) - float(contract))
+        grace = min(float(SETTLEMENT_RECONCILE_GRACE_SECONDS), max_grace)
+        first_wait = max(0.0, expiry_at + grace - self._broker_now())
+        first_wait = min(first_wait, max(0.0, deadline - loop.time()))
+        settlement = await self.client.wait_settlement(option_id, timeout=first_wait)
+        if settlement is not None:
+            return settlement, False
+
+        settlement = await self._reconcile_settlement(trade, option_id)
+        if settlement is not None:
+            return settlement, True
+
+        remaining = max(0.0, deadline - loop.time())
+        if remaining > 0.0:
+            settlement = await self.client.wait_settlement(
+                option_id, timeout=remaining
+            )
+            if settlement is not None:
+                return settlement, False
+
+        settlement = await self._reconcile_settlement(trade, option_id)
+        if settlement is not None:
+            return settlement, True
+        return None, False
+
+    async def _reconcile_settlement(
+        self, trade: TradeRecord, option_id: int
+    ) -> Optional[Any]:
+        reconcile = getattr(self.client, "reconcile_settlement", None)
+        if not callable(reconcile):
+            return None
+        balance_id = self.balance_id
+        if balance_id is None and self._balance is not None:
+            balance_id = getattr(self._balance, "id", None)
+        if balance_id is None:
+            self._event(
+                "settlement_reconcile_miss",
+                option_id=option_id,
+                reason="missing_balance_id",
+            )
+            return None
+        raw = trade.raw if isinstance(trade.raw, Mapping) else {}
+        raw_user = raw.get("user_id")
+        user_id = (
+            int(raw_user)
+            if isinstance(raw_user, int) and not isinstance(raw_user, bool)
+            else None
+        )
+        created = trade.broker_created
+        self._event("settlement_reconcile_attempt", option_id=option_id)
+        try:
+            settlement = await reconcile(
+                int(option_id),
+                balance_id=int(balance_id),
+                user_id=user_id,
+                created=int(created) if created is not None else None,
+                timeout=3.0,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGGER.exception("broker settlement reconciliation failed")
+            self._event(
+                "settlement_reconcile_error",
+                option_id=option_id,
+                detail=str(exc),
+            )
+            return None
+        if settlement is None:
+            self._event("settlement_reconcile_miss", option_id=option_id)
+            return None
+        return settlement
 
     async def _finish_unresolved(self, trade: TradeRecord, reason: str) -> None:
         if trade.status == "unresolved_broker":
@@ -1118,10 +1247,13 @@ class BlitzExecutionEngine:
             self.state.halt_reason = reason
 
     def _halt(self, reason: str, *, notify: bool = True) -> None:
+        reason = str(reason)
         self._guard.halt(reason)
         self.state.trading_halted = True
         self.state.halt_reason = reason
-        self._event("halt", reason=reason)
+        if self._halt_event_reason != reason:
+            self._halt_event_reason = reason
+            self._event("halt", reason=reason)
         if notify and self.coordinator is not None:
             self._spawn_coordinator_task(self._coordinator_halt_async(reason))
 

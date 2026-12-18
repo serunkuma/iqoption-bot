@@ -107,6 +107,7 @@ class Position:
     expires_in: Optional[int]
     option_id: Optional[int] = None
     instrument_type: str = ""
+    user_id: Optional[int] = None
 
     def describe(self) -> str:
         remaining = f"{self.expires_in}s" if self.expires_in is not None else "?"

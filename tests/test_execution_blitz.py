@@ -34,12 +34,14 @@ class FakeBrokerClient:
         settlement: Settlement | None = None,
         buy_error: Exception | None = None,
         settlement_delay: float = 0.0,
+        reconciled_settlement: Settlement | None = None,
         balance_type: int = 4,
     ) -> None:
         self.payout_value = payout
         self._positions = list(positions or [])
         self._order = order
         self._settlement = settlement
+        self._reconciled_settlement = reconciled_settlement
         self._buy_error = buy_error
         self._settlement_delay = settlement_delay
         self.balance_value = Balance(
@@ -47,6 +49,7 @@ class FakeBrokerClient:
         )
         self.buy_calls: list[dict] = []
         self.balance_calls: list[tuple[bool, int | None]] = []
+        self.reconcile_calls: list[dict] = []
         self.closed = False
 
     async def sync_time(self) -> int:
@@ -79,6 +82,30 @@ class FakeBrokerClient:
             await asyncio.sleep(self._settlement_delay)
         return self._settlement
 
+    async def reconcile_settlement(
+        self,
+        option_id: int,
+        *,
+        balance_id: int | None = None,
+        user_id: int | None = None,
+        created: int | None = None,
+        timeout: float = 3.0,
+    ):
+        self.reconcile_calls.append(
+            {
+                "option_id": int(option_id),
+                "balance_id": balance_id,
+                "user_id": user_id,
+                "created": created,
+                "timeout": timeout,
+            }
+        )
+        if self._reconciled_settlement is None:
+            return None
+        if int(self._reconciled_settlement.option_id) != int(option_id):
+            return None
+        return self._reconciled_settlement
+
     async def close(self) -> None:
         self.closed = True
 
@@ -96,7 +123,7 @@ def make_order(*, option_id: int = 501, expiry_in: float = 60.0) -> Order:
         expiration_size=60,
         payout_percent=86,
         request_id=900123,
-        raw={"id": option_id},
+        raw={"id": option_id, "user_id": 1000001},
     )
 
 
@@ -211,6 +238,75 @@ class BlitzExecutionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(retry, self.events)
         self.assertEqual(2, len(client.buy_calls))
         await engine._settle_task
+
+    async def test_missed_settlement_is_recovered_from_broker_history(self) -> None:
+        client = FakeBrokerClient(
+            order=make_order(option_id=501),
+            settlement=None,
+            reconciled_settlement=make_settlement(option_id=501, result="win"),
+        )
+        engine = self._engine(client)
+        await engine.start()
+        trade = await engine.on_signal(
+            make_signal(signal_expires_at=10_000.0), 100.0, 100.0
+        )
+        self.assertIsNotNone(trade)
+        await engine._settle_task
+        settlement = await engine.on_tick(160.0, 101.0)
+        self.assertIsNotNone(settlement)
+        assert settlement is not None
+        self.assertTrue(settlement.settled)
+        self.assertEqual("win", settlement.trade.outcome)
+        self.assertEqual("broker_reconcile", settlement.trade.settlement_source)
+        self.assertAlmostEqual(0.86, settlement.trade.profit)
+        self.assertFalse(engine.guard.halted)
+        self.assertFalse(self.state.trading_halted)
+        self.assertIsNone(engine.active_trade)
+        self.assertTrue(client.reconcile_calls)
+        self.assertEqual(108121381, client.reconcile_calls[0]["balance_id"])
+        self.assertEqual(1000001, client.reconcile_calls[0]["user_id"])
+        kinds = [kind for kind, _ in self.events]
+        self.assertIn("settlement_reconciled", kinds)
+        settlement_event = next(
+            fields for kind, fields in self.events if kind == "settlement"
+        )
+        self.assertEqual("broker_reconcile", settlement_event["source"])
+        self.assertTrue(settlement_event["reconciled"])
+
+    async def test_reconcile_miss_still_halts_once(self) -> None:
+        client = FakeBrokerClient(order=make_order(option_id=502), settlement=None)
+        engine = self._engine(client)
+        await engine.start()
+        trade = await engine.on_signal(
+            make_signal(signal_expires_at=10_000.0), 100.0, 100.0
+        )
+        self.assertIsNotNone(trade)
+        await engine._settle_task
+        settlement = await engine.on_tick(160.0, 101.0)
+        self.assertIsNotNone(settlement)
+        assert settlement is not None
+        self.assertFalse(settlement.settled)
+        self.assertEqual("unresolved_broker", settlement.trade.status)
+        self.assertTrue(engine.guard.halted)
+        self.assertEqual("settlement_timeout", engine.guard.halt_reason)
+        self.assertTrue(self.state.trading_halted)
+        self.assertEqual(2, len(client.reconcile_calls))
+        halt_events = [fields for kind, fields in self.events if kind == "halt"]
+        self.assertEqual(1, len(halt_events))
+
+        # Heartbeat propagation of the same account halt must not re-log HALT.
+        engine._apply_shared_state(
+            {"account_halted": True, "halt_reason": "settlement_timeout"}
+        )
+        engine._apply_shared_state(
+            {"account_halted": True, "halt_reason": "settlement_timeout"}
+        )
+        halt_events = [fields for kind, fields in self.events if kind == "halt"]
+        self.assertEqual(1, len(halt_events))
+        self.assertIn(
+            "settlement_reconcile_miss",
+            [kind for kind, _ in self.events],
+        )
 
     async def test_start_refuses_low_payout(self) -> None:
         client = FakeBrokerClient(payout=80, order=make_order())

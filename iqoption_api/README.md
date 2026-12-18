@@ -203,6 +203,34 @@ Asked for, never awaited — an idle page pushes nothing.
 |---|---|
 | `internal-billing.get-balances` v1.0, `types_ids: [1,4,2]` | `balances` list |
 | `portfolio.get-positions` v4.0 | `positions` list |
+| `portfolio.get-history-positions` v2.0 (`user_id`, `user_balance_id`, `instrument_types: ["blitz-option"]`, `start`, `end`) | `history-positions` (`positions` list) |
+
+### Settlement reconciliation from closed history
+
+A pushed `position-changed` frame can be lost during a short page-socket or
+network gap, especially when expiry falls inside the gap. The closed-history
+reply carries the same broker option identity and terminal result so the engine
+can recover without inventing an outcome:
+
+```json
+{"name":"history-positions",
+ "msg":{"positions":[{"external_id":14552024209,
+   "instrument_type":"blitz-option","status":"closed",
+   "close_reason":"win","close_profit":5.55,"invest":3,
+   "close_quote":289.104955,
+   "raw_event":{"binary_options_option_changed1":{
+     "option_id":14552024209,"result":"win","amount":3,
+     "profit_amount":5.55,"expiration_value":289.104955}}}],
+   "limit":300}}
+```
+
+`protocol.parse_history_settlement()` matches by option id and accepts only a
+`status: "closed"` row with a recognised terminal result. `IQClient.reconcile_settlement()`
+queries the trade's `created` window with `instrument_types: ["blitz-option"]`
+and journals a `settlement` row with `source: "broker_reconcile"`. Shape fixture:
+`tests/fixtures/history_positions_blitz.json`
+(`sha256: a2fff7a245db6d093f80e7e3ac1eeb6ca77429d5fa0b172a1b94304de0611d91`,
+identifiers sanitized).
 
 ### Prices
 
@@ -230,6 +258,7 @@ The broker fills at its own price, so the reply's `value` is what matters.
 | Kill switch | `data/trade/KILL` blocks every send |
 | Payout floor | `buy(min_payout=…)` refuses a quoted or corrected rate below it before sending |
 | Lost reply | asks for open positions before failing, and names any it finds |
+| Lost settlement push | reconciles closed Blitz history by option id before timing out; failure still halts |
 
 A confirmed `Order` carries `request_id`, `option_id`, `created`, `expiry`,
 `open_price`, and `payout_percent`. A `Position` carries `option_id` when the

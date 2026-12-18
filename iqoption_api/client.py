@@ -12,7 +12,7 @@ import logging
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Sequence
 
 from . import protocol
 from .errors import (
@@ -128,6 +128,7 @@ class IQClient:
         self.limits = limits or OrderLimits()
         self._offset_ms = 0
         self._request_id = REQUEST_ID_BASE
+        self._user_id: Optional[int] = None
         self._trades = 0
         self.last_reload_request_id: Optional[int] = None
         self._server: Optional[asyncio.Task] = None
@@ -414,6 +415,108 @@ class IQClient:
             return []
         return parse_positions_strict(data, "positions-state")
 
+    async def history_positions(
+        self,
+        *,
+        balance_id: int,
+        user_id: Optional[int] = None,
+        instrument_types: Sequence[str] = ("blitz-option",),
+        start: int,
+        end: Optional[int] = None,
+        timeout: float = 3.0,
+    ) -> list[dict[str, Any]]:
+        """Ask the broker for closed history positions in a time window."""
+
+        uid = int(user_id) if user_id is not None else self._user_id
+        if uid is None:
+            LOGGER.warning(
+                "history-positions request skipped: broker user_id is unknown"
+            )
+            return []
+        now = self.server_now()
+        start_s = int(start)
+        end_s = int(end) if end is not None else int(now)
+        if end_s < start_s:
+            end_s = start_s
+        request_id = self._next_request_id()
+        cursor = self.bridge.cursor()
+        sent = await self.bridge.send_frame(
+            protocol.build_get_history_positions(
+                request_id=request_id,
+                user_id=uid,
+                balance_id=int(balance_id),
+                instrument_types=tuple(str(item) for item in instrument_types)
+                or ("blitz-option",),
+                start=start_s,
+                end=end_s,
+                local_time=int(time.time() * 1000) % 1_000_000,
+            )
+        )
+        if not sent:
+            return []
+        data = await self.bridge.wait_for(
+            lambda direction, frame: direction == "in"
+            and frame.get("name") == "history-positions"
+            and str(frame.get("request_id")) == str(request_id),
+            timeout=timeout,
+            since=cursor,
+        )
+        if data is None:
+            return []
+        return protocol.parse_history_positions(data)
+
+    async def reconcile_settlement(
+        self,
+        option_id: int,
+        *,
+        balance_id: int,
+        user_id: Optional[int] = None,
+        created: Optional[int] = None,
+        timeout: float = 3.0,
+    ) -> Optional[Settlement]:
+        """Recover a missed settlement from the broker's closed-position history.
+
+        A ``position-changed`` push can be lost during a page-socket or network
+        gap.  The history reply is authoritative and carries the same option id,
+        terminal result, profit and expiration value, so a trade is never failed
+        merely because one push frame was missed.
+        """
+
+        now = int(self.server_now())
+        if created is not None:
+            start = int(created) - 30
+            end = max(now + 5, int(created) + 300)
+        else:
+            start = now - 3600
+            end = now + 5
+        rows = await self.history_positions(
+            balance_id=balance_id,
+            user_id=user_id,
+            start=start,
+            end=end,
+            timeout=timeout,
+        )
+        for row in rows:
+            settlement = protocol.settlement_from_history_position(row, option_id)
+            if settlement is None:
+                continue
+            row_user = row.get("user_id")
+            if isinstance(row_user, int) and not isinstance(row_user, bool):
+                self._user_id = row_user
+            await self._journal_record(
+                "settlement",
+                {
+                    "option_id": settlement.option_id,
+                    "result": settlement.result,
+                    "profit": settlement.profit,
+                    "net": settlement.net,
+                    "expiration_value": settlement.expiration_value,
+                    "source": "broker_reconcile",
+                },
+            )
+            return settlement
+        return None
+
     # -- market ------------------------------------------------------------
 
     def last_price(self, active_id: int, *, max_age: Optional[float] = None) -> Optional[float]:
@@ -644,6 +747,9 @@ class IQClient:
             order = protocol.parse_option(data)
             if order is not None:
                 self._trades += 1
+                raw_user = order.raw.get("user_id")
+                if isinstance(raw_user, int) and not isinstance(raw_user, bool):
+                    self._user_id = raw_user
                 order = replace(order, request_id=request_id)
                 await self._journal_record(
                     "confirmed",

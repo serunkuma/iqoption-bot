@@ -15,6 +15,7 @@ from engines.storage.runs import RunStore
 from engines.telemetry.status import StatusReporter
 from engines.runtime.session import RunSession
 from runner import (
+    FEED_GAP_WARN_SECONDS,
     FEED_STOP_SECONDS,
     StopController,
     _heartbeat_loop,
@@ -215,6 +216,60 @@ class HeartbeatWatchdogTest(unittest.IsolatedAsyncioTestCase):
             await task
         self.assertEqual(1, lane.counters["settlements"])
         self.assertTrue(any(kind == "settlement" for kind, _ in status.events))
+
+    async def test_heartbeat_counts_unresolved_separately(self) -> None:
+        trade = SimpleNamespace(
+            trade_id="t1",
+            mode="demo",
+            outcome=None,
+            status="unresolved_broker",
+            profit=None,
+            settlement_source="unresolved_broker",
+            late_seconds=0.0,
+        )
+        settlement = SimpleNamespace(trade=trade, settled=False)
+        lane = fake_lane("US2000_N", 0.0, execution=FakeExecution(settlement))
+        settings = SimpleNamespace(
+            telemetry=SimpleNamespace(heartbeat_seconds=0.01),
+            mode="demo",
+            asset=SimpleNamespace(symbol="US2000_N", active_id=1473),
+            symbols=["US2000_N"],
+        )
+        status = FakeStatus()
+        task = asyncio.create_task(
+            _heartbeat_loop(settings, [lane], status, run_id="r")
+        )
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(1, lane.counters["unresolved"])
+        self.assertEqual(0, lane.counters.get("settlements", 0))
+
+    async def test_heartbeat_records_feed_gap_and_resume(self) -> None:
+        lane = fake_lane("US2000_N", FEED_GAP_WARN_SECONDS + 5.0)
+        settings = SimpleNamespace(
+            telemetry=SimpleNamespace(heartbeat_seconds=0.01),
+            mode="demo",
+            asset=SimpleNamespace(symbol="US2000_N", active_id=1473),
+            symbols=["US2000_N"],
+        )
+        status = FakeStatus()
+        task = asyncio.create_task(
+            _heartbeat_loop(settings, [lane], status, run_id="r")
+        )
+        try:
+            await asyncio.sleep(0.05)
+            self.assertTrue(any(kind == "feed_gap" for kind, _ in status.events))
+            lane.runtime.last_tick_wall_time = time.time()
+            await asyncio.sleep(0.05)
+            self.assertTrue(
+                any(kind == "feed_resumed" for kind, _ in status.events)
+            )
+        finally:
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
 
 
 if __name__ == "__main__":

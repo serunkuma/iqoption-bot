@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Optional
 
-from .models import Balance, Order, Position
+from .models import Balance, Order, Position, Settlement
 
 #: Blitz option type id, observed in the captured order.
 OPTION_TYPE_BLITZ = 12
@@ -306,6 +306,143 @@ def parse_position_changed(data: Mapping[str, Any]) -> Optional[dict[str, Any]]:
     return None
 
 
+def _history_option_event(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Flatten the nested option event inside one closed-history row."""
+
+    raw_event = row.get("raw_event")
+    if isinstance(raw_event, Mapping):
+        for value in raw_event.values():
+            if isinstance(value, Mapping) and (
+                "option_id" in value or "result" in value
+            ):
+                return dict(value)
+    return {}
+
+
+def _history_number(*values: Any, default: float = 0.0) -> float:
+    for value in values:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+        if isinstance(value, str):
+            try:
+                return float(value)
+            except ValueError:
+                continue
+    return float(default)
+
+
+def parse_history_positions(data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Closed/history rows from a ``history-positions`` reply."""
+
+    if data.get("name") != "history-positions":
+        return []
+    message = data.get("msg")
+    if not isinstance(message, Mapping):
+        return []
+    rows = message.get("positions")
+    if not isinstance(rows, list):
+        return []
+    return [dict(row) for row in rows if isinstance(row, Mapping)]
+
+
+def settlement_from_history_position(
+    row: Mapping[str, Any], option_id: int
+) -> Optional[Settlement]:
+    """Build a broker ``Settlement`` from one ``history-positions`` row.
+
+    Only a closed row carrying a recognised terminal result is accepted. The
+    row's nested ``raw_event`` is the same option-changed payload used by
+    ``position-changed``; when it is absent the top-level history fields are
+    used. The result is always matched by broker option id, never by interval.
+    """
+
+    event = _history_option_event(row)
+    raw_id = row.get("external_id")
+    if raw_id is None:
+        raw_id = row.get("option_id")
+    if raw_id is None:
+        raw_id = event.get("option_id")
+    try:
+        row_option_id = int(raw_id)
+    except (TypeError, ValueError):
+        return None
+    if row_option_id != int(option_id):
+        return None
+
+    status = row.get("status")
+    if status is not None and str(status).strip().lower() != "closed":
+        return None
+
+    raw_result = row.get("close_reason")
+    if not isinstance(raw_result, str) or not raw_result.strip():
+        raw_result = event.get("result")
+    if not isinstance(raw_result, str):
+        return None
+    result = raw_result.strip().lower()
+    if result not in SETTLEMENT_RESULTS:
+        return None
+
+    profit = _history_number(
+        event.get("profit_amount"),
+        row.get("close_profit"),
+        row.get("close_profit_enrolled"),
+        default=0.0,
+    )
+    amount = _history_number(
+        event.get("amount"),
+        row.get("invest"),
+        row.get("invest_enrolled"),
+        default=0.0,
+    )
+    open_price = _history_number(
+        event.get("value"),
+        row.get("open_quote"),
+        default=0.0,
+    )
+    raw_expiration = event.get("expiration_value")
+    if raw_expiration is None:
+        raw_expiration = row.get("close_quote")
+    expiration_value: Optional[float]
+    if raw_expiration is None:
+        expiration_value = None
+    else:
+        try:
+            expiration_value = float(raw_expiration)
+        except (TypeError, ValueError):
+            expiration_value = None
+
+    raw = dict(event)
+    raw.setdefault("option_id", row_option_id)
+    raw.setdefault("result", result)
+    raw.setdefault("profit_amount", profit)
+    raw.setdefault("amount", amount)
+    raw.setdefault("value", open_price)
+    if expiration_value is not None:
+        raw.setdefault("expiration_value", expiration_value)
+    raw["history_position"] = dict(row)
+    return Settlement(
+        option_id=row_option_id,
+        result=result,
+        profit=profit,
+        amount=amount,
+        open_price=open_price,
+        expiration_value=expiration_value,
+        raw=raw,
+    )
+
+
+def parse_history_settlement(
+    data: Mapping[str, Any], option_id: int
+) -> Optional[Settlement]:
+    """Find the closed settlement for ``option_id`` in a history reply."""
+
+    for row in parse_history_positions(data):
+        settlement = settlement_from_history_position(row, option_id)
+        if settlement is not None:
+            return settlement
+    return None
+
+
 def build_get_balances(
     *,
     request_id: int,
@@ -358,6 +495,36 @@ def build_get_positions(
     }
 
 
+def build_get_history_positions(
+    *,
+    request_id: int,
+    user_id: int,
+    balance_id: int,
+    instrument_types: tuple[str, ...] = ("blitz-option",),
+    start: int,
+    end: int,
+    local_time: int = 0,
+) -> dict[str, Any]:
+    """Ask the broker for closed history positions (captured request)."""
+
+    return {
+        "name": "sendMessage",
+        "request_id": str(request_id),
+        "local_time": int(local_time),
+        "msg": {
+            "name": "portfolio.get-history-positions",
+            "version": "2.0",
+            "body": {
+                "user_id": int(user_id),
+                "user_balance_id": int(balance_id),
+                "instrument_types": list(instrument_types),
+                "start": int(start),
+                "end": int(end),
+            },
+        },
+    }
+
+
 def parse_balances_frame(data: Mapping[str, Any]) -> list[Balance]:
     """Balances from the ``balances`` list reply."""
 
@@ -405,6 +572,7 @@ def _position(raw: Mapping[str, Any], expires_in: Any = None) -> Optional[Positi
     option_value = raw.get("external_id")
     if option_value is None:
         option_value = pick("option_id")
+    user_value = pick("user_id")
     try:
         return Position(
             id=str(pick("id", "")),
@@ -419,6 +587,12 @@ def _position(raw: Mapping[str, Any], expires_in: Any = None) -> Optional[Positi
             expires_in=int(expires_in) if isinstance(expires_in, int) else None,
             option_id=int(option_value) if option_value is not None else None,
             instrument_type=str(pick("instrument_type", "")),
+            user_id=(
+                int(user_value)
+                if user_value is not None
+                and not isinstance(user_value, bool)
+                else None
+            ),
         )
     except (TypeError, ValueError):
         return None

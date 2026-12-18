@@ -43,6 +43,114 @@ class RequestBuildersTest(unittest.TestCase):
         self.assertEqual(108121381, message["body"]["user_balance_id"])
         self.assertEqual(["blitz-option"], message["body"]["instrument_types"])
 
+    def test_get_history_positions_matches_the_capture(self) -> None:
+        frame = protocol.build_get_history_positions(
+            request_id=900005,
+            user_id=1000001,
+            balance_id=108121381,
+            start=1797565600,
+            end=1797567000,
+        )
+        self.assertEqual("sendMessage", frame["name"])
+        self.assertEqual("900005", frame["request_id"])
+        message = frame["msg"]
+        self.assertEqual("portfolio.get-history-positions", message["name"])
+        self.assertEqual("2.0", message["version"])
+        body = message["body"]
+        self.assertEqual(1000001, body["user_id"])
+        self.assertEqual(108121381, body["user_balance_id"])
+        self.assertEqual(["blitz-option"], body["instrument_types"])
+        self.assertEqual(1797565600, body["start"])
+        self.assertEqual(1797567000, body["end"])
+
+    def test_history_positions_fixture_parses_closed_blitz_results(self) -> None:
+        frame = json.loads(
+            (
+                Path(__file__).resolve().parent
+                / "fixtures"
+                / "history_positions_blitz.json"
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(2, len(protocol.parse_history_positions(frame)))
+        won = protocol.parse_history_settlement(frame, 14552024209)
+        assert won is not None
+        self.assertEqual("win", won.result)
+        self.assertAlmostEqual(5.55, won.profit)
+        self.assertAlmostEqual(3.0, won.amount)
+        self.assertAlmostEqual(289.746525, won.open_price)
+        self.assertAlmostEqual(289.104955, won.expiration_value)
+        self.assertAlmostEqual(2.55, won.net)
+        lost = protocol.parse_history_settlement(frame, 14552018722)
+        assert lost is not None
+        self.assertEqual("loose", lost.result)
+        self.assertAlmostEqual(0.0, lost.profit)
+        self.assertAlmostEqual(3.0, lost.amount)
+        self.assertAlmostEqual(1222.6315, lost.expiration_value)
+        self.assertAlmostEqual(-3.0, lost.net)
+        self.assertIsNone(protocol.parse_history_settlement(frame, 14552018723))
+
+        open_row = dict(frame["msg"]["positions"][0])
+        open_row["status"] = "open"
+        self.assertIsNone(
+            protocol.settlement_from_history_position(open_row, 14552024209)
+        )
+
+    def test_reconcile_settlement_uses_history_reply(self) -> None:
+        async def run() -> None:
+            from iqoption_api.transport import CAPTURE_SOURCE, ExtensionBridge
+
+            fixture = json.loads(
+                (
+                    Path(__file__).resolve().parent
+                    / "fixtures"
+                    / "history_positions_blitz.json"
+                ).read_text(encoding="utf-8")
+            )
+            bridge = ExtensionBridge()
+            requests: list[dict] = []
+
+            async def fake_send_frame(frame, **kwargs):
+                requests.append(dict(frame))
+                reply = json.loads(json.dumps(fixture))
+                reply["request_id"] = frame["request_id"]
+                bridge._handle(
+                    json.dumps(
+                        {
+                            "source": CAPTURE_SOURCE,
+                            "direction": "in",
+                            "payload": json.dumps(reply),
+                        }
+                    )
+                )
+                return 1
+
+            bridge.send_frame = fake_send_frame
+            client = IQClient()
+            client.bridge = bridge
+            settlement = await client.reconcile_settlement(
+                14552018722,
+                balance_id=108121381,
+                user_id=1000001,
+                created=1797565653,
+                timeout=0.5,
+            )
+            self.assertIsNotNone(settlement)
+            assert settlement is not None
+            self.assertEqual("loose", settlement.result)
+            self.assertAlmostEqual(-3.0, settlement.net)
+            self.assertEqual(1, len(requests))
+            self.assertEqual(
+                "portfolio.get-history-positions",
+                requests[0]["msg"]["name"],
+            )
+            self.assertEqual(
+                ["blitz-option"],
+                requests[0]["msg"]["body"]["instrument_types"],
+            )
+            self.assertEqual(1000001, client._user_id)
+
+        asyncio.run(run())
+
     def test_get_trading_params_matches_the_capture(self) -> None:
         frame = protocol.build_get_trading_params(
             request_id=900004, instrument_type="blitz-option"
