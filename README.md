@@ -96,7 +96,7 @@ Orders go through the same extension bridge as the data tool. Tools take the acc
 .\.venv\Scripts\python.exe -m tools trade inspect demo
 ```
 
-Order journals and day ledgers are per account (`data/trade/{account}-orders.jsonl`, `data/trade/{account}-ledger/`); ticks, candidates, and decision journals are shared by asset. Martingale is per account (`tools martingale calc|set|show|reset`) with lane- or account-scoped persisted tracking; fixed stake is the default.
+Order journals and day ledgers are per account (`data/trade/{account}-orders.jsonl`, `data/trade/{account}-ledger/`); ticks are shared by asset; candidate ledgers and decision journals are per lane during the run and merged into single chronological session files at shutdown (historical multi-lane labels can be repaired with `python -m tools labels repair --apply`). Martingale is per account (`tools martingale calc|set|show|reset`) with lane- or account-scoped persisted tracking; fixed stake is the default.
 
 ## Offline Tools (No Account)
 

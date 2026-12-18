@@ -81,7 +81,7 @@ Coexistence contracts:
 - **Journal linkage:** runtime decision rows and labels carry the ledger
   `candidate_id`; journal rows carry `probability_band` (not the old 5-point
   bucket). Replay writes through the same `DecisionJournal` schema under
-  `data/decisions/replay/{run_id}` and analytics merge replay and auto rows.
+  `data/decisions/replay/{run_id}` per lane and analytics merge replay and auto rows.
 - **Validation/backtest realism:** playbook validation and matcher evaluation
   collapse same-timestamp duplicates, skip opposite-direction conflicts, and
   apply the 60-second per-asset cooldown before computing placed-trade stats.
@@ -106,7 +106,8 @@ Coexistence contracts:
 - The operator enters `take`, `skip`, or `watch` with optional reason codes and
   manual score/probability.
 - The outcome is revealed only after the decision is recorded.
-- `--write` appends replay decisions to
+- `--write` writes per-lane replay journals under
+  `data/decisions/replay/{run_id}/lanes/{asset}/` and consolidates them to
   `data/decisions/replay/{run_id}/decisions.jsonl`.
 
 ### Static per-asset pinned profiles
@@ -184,15 +185,26 @@ competition outcome.
 `engines/storage/decisions.py` owns the append-only journal:
 
 ```text
+data/decisions/{source}/{run_id}/lanes/{asset}/journal.json
+data/decisions/{source}/{run_id}/lanes/{asset}/decisions.jsonl
+data/decisions/{source}/{run_id}/lanes/{asset}/labels.jsonl
+# merged single chronological session files at graceful shutdown:
 data/decisions/{source}/{run_id}/journal.json
 data/decisions/{source}/{run_id}/decisions.jsonl
 data/decisions/{source}/{run_id}/labels.jsonl
 ```
 
 `source` is the run's mode (`paper`, `demo`, or `live`); replay decisions use
-`source=replay` under `data/decisions/replay/{run_id}`.
+per-lane working files under `data/decisions/replay/{run_id}/lanes/{asset}/`
+and the merged single files under `data/decisions/replay/{run_id}/`.
+`engines/storage/lane_layout.py` owns this layout; every lane gets its own
+`DecisionJournal`/`CandidateLedger`. The merged root files are sorted by time
+and match the broker's single chronological journal style. Working lane files
+remain under `lanes/` for crash recovery/audit; readers use root files first
+and fall back to `lanes/`. Legacy flat rows can be repaired from the tick store
+with `python -m tools labels repair --apply`.
 
-Each decision row schema `1.0.0` includes:
+Each decision row schema `1.1.0` includes:
 
 - decision/candidate/run identity, timestamp, asset, entry price, event/reading,
   direction, trigger level

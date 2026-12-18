@@ -23,6 +23,11 @@ from engines.runtime.provenance import (
 )
 from engines.storage.candidates import build_candidate_ledger
 from engines.storage.decisions import DecisionJournal
+from engines.storage.lane_layout import (
+    consolidate_candidate_ledger,
+    consolidate_decision_journal,
+    run_directory,
+)
 from engines.storage.journals import RunJournals
 from engines.storage.runs import RunStore
 from engines.telemetry.logging import attach_run_log, detach_run_log
@@ -262,6 +267,8 @@ class RunSession:
     payload: Dict[str, Any]
     ledger: Any
     decisions: Any = None
+    lane_ledgers: Dict[str, Any] = field(default_factory=dict)
+    lane_decisions: Dict[str, Any] = field(default_factory=dict)
     counters: Counter = field(default_factory=Counter)
     log_handler: Any = None
     _closed: bool = False
@@ -283,27 +290,44 @@ class RunSession:
         log_handler = attach_run_log(run_store.run_dir)
         journals = RunJournals(run_store.run_dir, include_ticks=include_ticks)
         status = StatusReporter(run_store, LOGGER, events=journals.events)
-        ledger = (
-            build_candidate_ledger(
-                settings,
-                run_id=run_id,
-                settings_hash=settings.settings_hash(),
-                feature_schema_version=lane.feature_schema_version,
-                assets=settings.symbols,
-            )
-            if with_ledger
-            else None
-        )
-        decisions = (
-            DecisionJournal(
-                source=settings.mode,
-                run_id=run_id,
-                root=settings.storage.decision_root,
-                assets=settings.symbols,
-            )
-            if with_ledger
-            else None
-        )
+        lane_ledgers: Dict[str, Any] = {}
+        lane_decisions: Dict[str, Any] = {}
+        if with_ledger:
+            if plans:
+                lane_specs = [
+                    (
+                        plan.symbol,
+                        getattr(plan.lane, "feature_schema_version", ""),
+                    )
+                    for plan in plans
+                ]
+            else:
+                lane_specs = [
+                    (
+                        settings.asset.symbol,
+                        getattr(lane, "feature_schema_version", ""),
+                    )
+                ]
+            settings_hash = settings.settings_hash()
+            for symbol, feature_schema in lane_specs:
+                lane_ledgers[symbol] = build_candidate_ledger(
+                    settings,
+                    run_id=run_id,
+                    settings_hash=settings_hash,
+                    feature_schema_version=feature_schema,
+                    assets=[symbol],
+                    lane=symbol,
+                )
+                lane_decisions[symbol] = DecisionJournal(
+                    source=settings.mode,
+                    run_id=run_id,
+                    root=settings.storage.decision_root,
+                    assets=[symbol],
+                    lane=symbol,
+                )
+        primary_symbol = settings.asset.symbol
+        ledger = lane_ledgers.get(primary_symbol)
+        decisions = lane_decisions.get(primary_symbol)
         payload = run_metadata(
             settings,
             run_id=run_id,
@@ -313,6 +337,16 @@ class RunSession:
         )
         if decisions is not None:
             payload["decision_journal"] = str(decisions.directory)
+        if lane_ledgers:
+            payload["lane_storage_layout"] = "per_lane_v1"
+            payload["ledgers"] = {
+                symbol: str(item.directory)
+                for symbol, item in lane_ledgers.items()
+            }
+            payload["decision_journals"] = {
+                symbol: str(item.directory)
+                for symbol, item in lane_decisions.items()
+            }
         return cls(
             settings=settings,
             lane=lane,
@@ -324,8 +358,26 @@ class RunSession:
             payload=payload,
             ledger=ledger,
             decisions=decisions,
+            lane_ledgers=lane_ledgers,
+            lane_decisions=lane_decisions,
             log_handler=log_handler,
         )
+
+    def ledger_for(self, symbol: str) -> Any:
+        try:
+            return self.lane_ledgers[str(symbol)]
+        except KeyError as exc:
+            raise KeyError(f"no candidate ledger for lane {symbol!r}") from exc
+
+    def decision_journal_for(self, symbol: str) -> Any:
+        try:
+            return self.lane_decisions[str(symbol)]
+        except KeyError as exc:
+            raise KeyError(f"no decision journal for lane {symbol!r}") from exc
+
+    # Backward-compatible alias.
+    def decisions_for(self, symbol: str) -> Any:
+        return self.decision_journal_for(symbol)
 
     def record_execution(self, execution: Any) -> None:
         block = self.payload.setdefault("execution", {})
@@ -355,11 +407,57 @@ class RunSession:
             return status_value
         self._closed = True
         self.journals.close()
-        if self.decisions is not None:
+        seen_decisions: set[int] = set()
+        for journal in [self.decisions, *self.lane_decisions.values()]:
+            if journal is None or id(journal) in seen_decisions:
+                continue
+            seen_decisions.add(id(journal))
             try:
-                self.decisions.close()
+                journal.close()
             except Exception:
                 LOGGER.exception("Decision journal close failed")
+        seen_ledgers: set[int] = set()
+        for ledger in [self.ledger, *self.lane_ledgers.values()]:
+            if ledger is None or id(ledger) in seen_ledgers:
+                continue
+            seen_ledgers.add(id(ledger))
+            try:
+                ledger.close()
+            except Exception:
+                LOGGER.exception("Candidate ledger close failed")
+        consolidation: Dict[str, Any] = {}
+        if self.lane_ledgers:
+            ledger_run_dir = run_directory(
+                self.settings.storage.ledger_root,
+                self.settings.mode,
+                self.run_id,
+            )
+            decision_run_dir = run_directory(
+                self.settings.storage.decision_root,
+                self.settings.mode,
+                self.run_id,
+            )
+            try:
+                consolidation["ledger"] = consolidate_candidate_ledger(
+                    ledger_run_dir
+                )
+            except Exception as exc:
+                LOGGER.exception("Candidate ledger consolidation failed")
+                consolidation["ledger"] = {
+                    "merged": False,
+                    "error": str(exc),
+                }
+            try:
+                consolidation["decisions"] = consolidate_decision_journal(
+                    decision_run_dir
+                )
+            except Exception as exc:
+                LOGGER.exception("Decision journal consolidation failed")
+                consolidation["decisions"] = {
+                    "merged": False,
+                    "error": str(exc),
+                }
+            self.payload["journal_consolidation"] = consolidation
         finished_at = iso_now()
         runtime_seconds = 0.0
         try:

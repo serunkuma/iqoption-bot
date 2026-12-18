@@ -15,8 +15,9 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, TextIO
 
 from engines.events.reason_codes import normalize_reason_codes, reason_codes_from_text
+from engines.storage.lane_layout import lane_work_directory
 
-DECISION_JOURNAL_SCHEMA_VERSION = "1.0.0"
+DECISION_JOURNAL_SCHEMA_VERSION = "1.1.0"
 DECISION_LABEL_SECONDS = 60
 DEFAULT_DECISION_REASONS = (
     "accept",
@@ -73,6 +74,7 @@ class _PendingDecision:
     timestamp: float
     entry_price: float
     direction_code: int
+    asset: str = ""
     candidate_id: Optional[str] = None
     expiry: int = DECISION_LABEL_SECONDS
     resolved: bool = False
@@ -91,17 +93,37 @@ class DecisionJournal:
         enabled: bool = True,
         max_tick_delay_seconds: float = 2.0,
         assets: Sequence[str] = (),
+        lane: Optional[str] = None,
     ) -> None:
         if not source:
             raise ValueError("Decision journal source is required")
         if not run_id:
             raise ValueError("Decision journal run_id is required")
+        asset_values = [str(item) for item in assets if str(item or "").strip()]
+        if lane is not None:
+            lane_value = str(lane).strip()
+            if not lane_value:
+                raise ValueError("Decision journal lane must be non-empty")
+            if asset_values and any(value != lane_value for value in asset_values):
+                raise ValueError(
+                    "DecisionJournal is single-lane; lane "
+                    f"{lane_value!r} conflicts with assets {sorted(set(asset_values))!r}"
+                )
+        else:
+            unique = sorted(set(asset_values))
+            if len(unique) != 1:
+                raise ValueError(
+                    "DecisionJournal requires exactly one lane/asset; "
+                    "use one journal per lane"
+                )
+            lane_value = unique[0]
         self.source = source
         self.run_id = run_id
         self.root = Path(root)
+        self.lane = lane_value
         self.enabled = bool(enabled)
         self.max_tick_delay_seconds = float(max_tick_delay_seconds)
-        self.directory = self.root / source / run_id
+        self.directory = lane_work_directory(self.root, source, run_id, self.lane)
         self._sequence = 0
         self._pending: Dict[str, _PendingDecision] = {}
         self._candidate_ids: Dict[str, Optional[str]] = {}
@@ -117,9 +139,11 @@ class DecisionJournal:
             )
             metadata = {
                 "decision_journal_schema_version": DECISION_JOURNAL_SCHEMA_VERSION,
+                "layout": "per_lane_v1",
                 "source": source,
                 "run_id": run_id,
-                "assets": sorted(set(assets)),
+                "lane": self.lane,
+                "assets": [self.lane],
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "reason_codes": list(DEFAULT_DECISION_REASONS),
             }
@@ -170,8 +194,14 @@ class DecisionJournal:
         """Append one decision row and schedule its forward label."""
         if not self.enabled or self._decisions is None:
             return None
+        if str(asset or "").strip() != self.lane:
+            raise ValueError(
+                f"DecisionJournal lane {self.lane!r} refused decision for asset {asset!r}"
+            )
         self._sequence += 1
-        decision_id = f"{self.source}-{self.run_id}-d{self._sequence:08d}"
+        decision_id = (
+            f"{self.source}-{self.run_id}-{self.lane}-d{self._sequence:08d}"
+        )
         codes = (
             normalize_reason_codes(
                 reason_codes, str(primary_reason or action or "unscored")
@@ -244,6 +274,7 @@ class DecisionJournal:
                 timestamp=float(timestamp),
                 entry_price=float(entry_price),
                 direction_code=direction_code,
+                asset=self.lane,
                 candidate_id=candidate_id,
             )
         return decision_id
@@ -267,6 +298,7 @@ class DecisionJournal:
         row = {
             "decision_id": decision_id,
             "candidate_id": self._candidate_ids.get(decision_id),
+            "asset": self.lane,
             "expiry_seconds": int(expiry_seconds),
             "label_timestamp": None if label_timestamp is None else float(label_timestamp),
             "label_expiry": None if label_expiry is None else float(label_expiry),
@@ -283,11 +315,21 @@ class DecisionJournal:
             pending.resolved = not missing
             pending.missing = bool(missing)
 
-    def on_tick(self, timestamp: float, price: float) -> None:
+    def on_tick(
+        self,
+        timestamp: float,
+        price: float,
+        *,
+        asset: Optional[str] = None,
+    ) -> None:
         if not self.enabled or self._labels is None or not self._pending:
+            return
+        if asset is not None and str(asset).strip() != self.lane:
             return
         for decision_id in list(self._pending):
             pending = self._pending[decision_id]
+            if pending.asset != self.lane:
+                continue
             if pending.resolved or pending.missing:
                 continue
             deadline = pending.timestamp + float(pending.expiry)
@@ -336,6 +378,7 @@ class DecisionJournal:
             "decision_id": decision_id,
             "candidate_id": pending.candidate_id
             or self._candidate_ids.get(decision_id),
+            "asset": self.lane,
             "expiry_seconds": pending.expiry,
             "label_timestamp": float(timestamp),
             "label_expiry": expiry,
@@ -354,6 +397,7 @@ class DecisionJournal:
         row = {
             "decision_id": decision_id,
             "candidate_id": self._candidate_ids.get(decision_id),
+            "asset": self.lane,
             "expiry_seconds": DECISION_LABEL_SECONDS,
             "label_expiry": expiry,
             "price": None,
@@ -363,6 +407,7 @@ class DecisionJournal:
             "missing": True,
         }
         self._labels.write(json.dumps(row, separators=(",", ":")) + "\n")
+        self._labels.flush()
         self._labels.flush()
 
 

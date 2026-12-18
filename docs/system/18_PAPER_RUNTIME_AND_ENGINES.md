@@ -170,7 +170,8 @@ See [Execution and Resolution](14_EXECUTION_AND_RESOLUTION.md).
 | `data/runs/{run_id}/run.log` | full file log |
 | `data/trade/orders.jsonl` | broker order journal (durable) |
 | `data/trade/martingale-state.json` | per mode/account ladder level, loss streak, bust count (`scope: lane` keys by asset; `scope: account` shares the `ACCOUNT` key) |
-| `data/event_ledger/{mode}/{run_id}/` | candidate ledger (`paper` or `demo`) |
+| `data/event_ledger/{mode}/{run_id}/lanes/{asset}/` | per-lane working candidate ledger (`paper` or `demo`) |
+| `data/event_ledger/{mode}/{run_id}/{candidates,labels}.jsonl` | merged chronological session files at shutdown |
 | `data/ticks/{asset}/{UTC-day}.csv` | canonical live tick corpus (`provenance=live`) |
 | `data/signal_models/{asset}/{version}/` | package directory |
 | `data/models/{asset}/{version}.json` | generated trained-package manifest |

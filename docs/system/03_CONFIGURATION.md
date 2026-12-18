@@ -186,6 +186,6 @@ Manual mode is hard-gated by its active 8-band table: `below_breakeven` or unkno
 - `telemetry.heartbeat_seconds`: heartbeat interval.
 - `reporting.enabled`, `markdown`, `html`: run report outputs.
 
-Routes: every live/paper/demo run appends normalized ticks to `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`); decision rows/labels go to `data/decisions/{source}/{run_id}/` with `probability_band` and 60s labels; order journals and day ledgers are per account as above.
+Routes: every live/paper/demo run appends normalized ticks to `data/ticks/{asset}/{UTC-day}.csv` (`provenance=live`); decision rows/labels go to `data/decisions/{source}/{run_id}/` with `probability_band` and 60s labels (per-lane working files under `lanes/{asset}/`; merged single chronological files at shutdown; labels repaired from `data/ticks/{asset}` with `tools labels repair`); order journals and day ledgers are per account as above.
 
 No secrets beyond owner-approved balance ids: credentials, tokens, and SSIDs never belong in `settings.json`, `asset_names.json`, docs, fixtures, or logs. `settings.test.json` is gitignored.

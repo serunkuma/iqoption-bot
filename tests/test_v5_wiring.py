@@ -263,7 +263,7 @@ class V5WiringTest(unittest.TestCase):
                 live_rows.append(row)
                 return f"cand-{len(live_rows)}"
 
-            def on_tick(self, *args):
+            def on_tick(self, *args, **kwargs):
                 pass
 
             def close(self):
@@ -274,7 +274,7 @@ class V5WiringTest(unittest.TestCase):
                 decisions.append(row)
                 return f"dec-{len(decisions)}"
 
-            def on_tick(self, *args):
+            def on_tick(self, *args, **kwargs):
                 pass
 
             def close(self):

@@ -24,6 +24,13 @@ from engines.signal.event_driven.context_card import (
     render_context_card_text,
 )
 from engines.storage.decisions import DecisionJournal
+from engines.storage.lane_layout import (
+    consolidate_decision_journal,
+    has_run_file,
+    lane_files,
+    read_files,
+    run_directory,
+)
 from settings import SettingsError, load_settings
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,8 +66,7 @@ def _discover_runs(settings: Any, mode: Optional[str]) -> List[dict]:
         for run_dir in base.iterdir():
             if not run_dir.is_dir():
                 continue
-            candidates_path = run_dir / "candidates.jsonl"
-            if not candidates_path.is_file():
+            if not has_run_file(run_dir, "candidates.jsonl"):
                 continue
             run_id = run_dir.name
             run_json = Path(settings.storage.run_root) / run_id / "run.json"
@@ -70,7 +76,10 @@ def _discover_runs(settings: Any, mode: Optional[str]) -> List[dict]:
                     meta = json.loads(run_json.read_text(encoding="utf-8"))
                 except (OSError, json.JSONDecodeError):
                     meta = {}
-            mtime = candidates_path.stat().st_mtime
+            files = read_files(run_dir, "candidates.jsonl")
+            if not files:
+                files = [path for _lane, path in lane_files(run_dir, "candidates.jsonl")]
+            mtime = max((path.stat().st_mtime for path in files), default=run_dir.stat().st_mtime)
             found.append(
                 {
                     "run_id": run_id,
@@ -100,12 +109,14 @@ def _resolve_run(settings: Any, run_arg: str, mode: Optional[str]) -> dict:
 
 def _load_run(settings: Any, run: dict) -> dict:
     run_dir = Path(run["dir"])
-    rows = _read_jsonl(run_dir / "candidates.jsonl")
-    labels = {
-        str(row.get("candidate_id")): row
-        for row in _read_jsonl(run_dir / "labels.jsonl")
-        if row.get("candidate_id")
-    }
+    rows: List[dict] = []
+    for path in read_files(run_dir, "candidates.jsonl"):
+        rows.extend(_read_jsonl(path))
+    labels: Dict[str, dict] = {}
+    for path in read_files(run_dir, "labels.jsonl"):
+        for row in _read_jsonl(path):
+            if row.get("candidate_id"):
+                labels[str(row.get("candidate_id"))] = row
     trades_path = Path(settings.storage.run_root) / run["run_id"] / "trades.jsonl"
     trades = _read_jsonl(trades_path)
     broker_by_key: Dict[tuple, dict] = {}
@@ -287,22 +298,25 @@ def _decision_paths(settings: Any, run: dict) -> tuple[Path, Path]:
 
 
 def _load_journal(settings: Any, run: dict) -> tuple[List[dict], Dict[str, dict]]:
-    decisions_path, labels_path = _decision_paths(settings, run)
-    decisions = _read_jsonl(decisions_path)
-    labels = {
-        str(row.get("decision_id")): row
-        for row in _read_jsonl(labels_path)
-        if row.get("decision_id")
-    }
+    decision_root = Path(settings.storage.decision_root)
+    base = run_directory(decision_root, str(run["mode"]), str(run["run_id"]))
+    decisions: List[dict] = []
+    for path in read_files(base, "decisions.jsonl"):
+        decisions.extend(_read_jsonl(path))
+    labels: Dict[str, dict] = {}
+    for path in read_files(base, "labels.jsonl"):
+        for row in _read_jsonl(path):
+            if row.get("decision_id"):
+                labels[str(row["decision_id"])] = row
     # Replay decisions live under data/decisions/replay/{run_id}; include them
     # in journal analytics so the learning loop sees both auto and replay rows.
-    replay_base = Path(settings.storage.decision_root) / "replay" / str(run["run_id"])
-    replay_decisions = _read_jsonl(replay_base / "decisions.jsonl")
-    if replay_decisions:
-        decisions.extend(replay_decisions)
-    for row in _read_jsonl(replay_base / "labels.jsonl"):
-        if row.get("decision_id"):
-            labels[str(row.get("decision_id"))] = row
+    replay_base = run_directory(decision_root, "replay", str(run["run_id"]))
+    for path in read_files(replay_base, "decisions.jsonl"):
+        decisions.extend(_read_jsonl(path))
+    for path in read_files(replay_base, "labels.jsonl"):
+        for row in _read_jsonl(path):
+            if row.get("decision_id"):
+                labels[str(row["decision_id"])] = row
     return decisions, labels
 
 
@@ -1021,16 +1035,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             date_value=args.date,
             limit=args.limit,
         )
-        replay_journal = (
-            DecisionJournal(
-                source="replay",
-                run_id=str(run["run_id"]),
-                root=Path(settings.storage.decision_root),
-                assets=settings.symbols,
-            )
-            if args.write
-            else None
+        replay_journals: Dict[str, DecisionJournal] = {}
+        replay_dir = run_directory(
+            Path(settings.storage.decision_root),
+            "replay",
+            str(run["run_id"]),
         )
+
+        def _replay_journal_for(asset: str) -> DecisionJournal:
+            if asset not in replay_journals:
+                replay_journals[asset] = DecisionJournal(
+                    source="replay",
+                    run_id=str(run["run_id"]),
+                    root=Path(settings.storage.decision_root),
+                    assets=[asset],
+                    lane=asset,
+                )
+            return replay_journals[asset]
         print(f"# Manual replay - run {run['run_id']} ({args.mode or run['mode']})")
         print("Commands: take|skip|watch [reason_code ...] [score=N] [prob=P]  (q to quit)")
         try:
@@ -1086,10 +1107,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 )
                 outcome = _outcome_for(row, data)
                 print(f"Revealed outcome: {outcome}")
-                if replay_journal is not None:
+                if args.write:
+                    row_asset = str(row.get("asset") or "")
+                    replay_journal = _replay_journal_for(row_asset)
                     decision_id = replay_journal.record(
                         timestamp=float(row.get("timestamp") or 0.0),
-                        asset=str(row.get("asset") or ""),
+                        asset=row_asset,
                         entry_price=float(row.get("entry_price") or 0.0),
                         candidate_id=row.get("candidate_id"),
                         event_id=row.get("event_id"),
@@ -1149,12 +1172,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                             missing=True,
                         )
         finally:
-            if replay_journal is not None:
-                replay_journal.close()
-        if replay_journal is not None:
+            for journal in replay_journals.values():
+                journal.close()
+        if replay_journals:
+            consolidate_decision_journal(replay_dir)
             print(
                 "\nReplay decisions written: "
-                f"{replay_journal.directory / 'decisions.jsonl'}"
+                f"{replay_dir / 'decisions.jsonl'}"
             )
         return 0
 

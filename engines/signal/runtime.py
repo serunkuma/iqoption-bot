@@ -200,9 +200,9 @@ class SignalRuntime:
         self.state.current_tick = tick
 
         if self._candidate_ledger is not None:
-            self._candidate_ledger.on_tick(tick_time, price)
+            self._candidate_ledger.on_tick(tick_time, price, asset=self.asset)
         if self._decision_journal is not None:
-            self._decision_journal.on_tick(tick_time, price)
+            self._decision_journal.on_tick(tick_time, price, asset=self.asset)
 
         self.trigger.update_from_context(tick, self.state)
         if not self.state.can_evaluate():

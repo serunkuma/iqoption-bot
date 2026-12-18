@@ -170,9 +170,9 @@ Everything below is local and gitignored unless noted.
 | Signals | `data/runs/{run_id}/signals.jsonl` | Every emitted `Signal` plus its full `context` snapshot (including `model_receipt` for v5) |
 | Trades | `data/runs/{run_id}/trades.jsonl` | Open/settlement rows, broker/paper fields, `signal_context` (model receipt, risk decision, playbook decision, candidate id) |
 | Run ticks | `data/runs/{run_id}/ticks.jsonl` | Ticks observed during that run (used for price reconstruction) |
-| Candidate ledger | `data/event_ledger/{mode}/{run_id}/candidates.jsonl` | Every evaluated candidate, including rejected ones: event/reading/direction, `v5_features`, `model_features`, `model_receipt`, `context_card`, `playbook_decision`, admission/reason, sequence, candidate id |
+| Candidate ledger | `data/event_ledger/{mode}/{run_id}/candidates.jsonl` (merged; working files under `lanes/{asset}/`) | Every evaluated candidate, including rejected ones: event/reading/direction, `v5_features`, `model_features`, `model_receipt`, `context_card`, `playbook_decision`, admission/reason, sequence, candidate id |
 | Candidate labels | `data/event_ledger/{mode}/{run_id}/labels.jsonl` | Forward 60s labels for every candidate (including rejected/ghost candidates) |
-| Decision journal | `data/decisions/{mode}/{run_id}/decisions.jsonl` | Every candidate decision (`take`/`skip`/`watch`), reason codes, probability band, score, playbook, model opinion/receipt, profile/policy, condition risk, rank/clear winner/conflict, context card |
+| Decision journal | `data/decisions/{mode}/{run_id}/decisions.jsonl` (merged; working files under `lanes/{asset}/`) | Every candidate decision (`take`/`skip`/`watch`), reason codes, probability band, score, playbook, model opinion/receipt, profile/policy, condition risk, rank/clear winner/conflict, context card |
 | Decision labels | `data/decisions/{mode}/{run_id}/labels.jsonl` | Forward 60s outcome labels per decision |
 | Canonical live ticks | `data/ticks/{asset}/{UTC-day}.csv` | Live tick corpus collected by the daemon (replay fallback) |
 | Package manifest | `data/models/{asset}/{version}.json` | Asset, version, scope, artifact path, feature schema, candidate policy, observation grid |

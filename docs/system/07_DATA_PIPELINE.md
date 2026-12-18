@@ -82,7 +82,8 @@ Every row carries provenance: `broker_seed` for bars, `candle_derived` for recon
 | `data/runs/{run_id}/signals.jsonl` | candidate signals | run |
 | `data/runs/{run_id}/trades.jsonl` | open/settle events | run |
 | `data/runs/{run_id}/ticks.jsonl` | per-tick journal | run |
-| `data/event_ledger/{mode}/{run_id}/` | candidate ledger (`paper` or `demo`) | run |
+| `data/event_ledger/{mode}/{run_id}/lanes/{asset}/` | per-lane working candidate ledger + labels | lane/run |
+| `data/event_ledger/{mode}/{run_id}/{candidates,labels}.jsonl` | merged chronological session ledger (graceful shutdown; legacy flat runs) | run |
 | `data/ticks/{asset}/{UTC-day}.csv` | canonical live ticks (`provenance=live`) | asset (runnable) |
 | `data/capture/{session}/frames.jsonl` | raw browser frames | session |
 | `data/history/assets/{asset}/candles-{size}s.csv` | broker bars | asset (runnable) |

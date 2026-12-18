@@ -5,7 +5,7 @@ are resolved tick by tick at the four event expiries, which makes every
 rejected candidate a settled ghost trade and lets the reports measure winners
 we refused.
 
-Files, under ``{root}/{source}/{run_id}/``:
+Files, under ``{root}/{source}/{run_id}/lanes/{lane}/``:
 
 - ``candidates.jsonl``: one row per candidate at decision time.
 - ``labels.jsonl``: one row per candidate and expiry once resolved.
@@ -26,7 +26,7 @@ from .context_card import CONTEXT_CARD_SCHEMA_VERSION
 from .feature_schema import FEATURE_NAMES, FEATURE_SCHEMA_VERSION
 from .labels import EXPIRY_SECONDS
 
-LEDGER_SCHEMA_VERSION = 2
+LEDGER_SCHEMA_VERSION = 3
 
 
 @dataclass
@@ -35,6 +35,7 @@ class _Pending:
     entry_price: float
     direction: Optional[int]
     pip_size: float
+    asset: str = ""
     resolved: Dict[int, bool] = field(default_factory=dict)
     missing: set = field(default_factory=set)
 
@@ -52,6 +53,7 @@ class CandidateLedger:
         max_tick_delay_seconds: float = 2.0,
         enabled: bool = True,
         assets: Sequence[str] = (),
+        lane: Optional[str] = None,
         feature_schema_version: str = FEATURE_SCHEMA_VERSION,
         context_card_schema_version: str = CONTEXT_CARD_SCHEMA_VERSION,
     ) -> None:
@@ -59,15 +61,38 @@ class CandidateLedger:
             raise ValueError("Ledger source is required")
         if not run_id:
             raise ValueError("Ledger run_id is required")
+        asset_values = [str(item) for item in assets if str(item or "").strip()]
+        if lane is not None:
+            lane_value = str(lane).strip()
+            if not lane_value:
+                raise ValueError("Ledger lane must be non-empty")
+            if asset_values and any(value != lane_value for value in asset_values):
+                raise ValueError(
+                    "CandidateLedger is single-lane; lane "
+                    f"{lane_value!r} conflicts with assets {sorted(set(asset_values))!r}"
+                )
+        else:
+            unique = sorted(set(asset_values))
+            if len(unique) != 1:
+                raise ValueError(
+                    "CandidateLedger requires exactly one lane/asset; "
+                    "use one ledger per lane"
+                )
+            lane_value = unique[0]
         self.source = source
         self.run_id = run_id
         self.root = Path(root)
+        self.lane = lane_value
         self.settings_hash = settings_hash
         self.max_tick_delay_seconds = float(max_tick_delay_seconds)
         self.enabled = bool(enabled)
         self.feature_schema_version = str(feature_schema_version)
         self.context_card_schema_version = str(context_card_schema_version)
-        self.directory = self.root / source / run_id
+        # One working directory per lane; kept local so engines.signal does
+        # not import engines.storage (architecture boundary).
+        self.directory = (
+            self.root / source / run_id / "lanes" / str(self.lane)
+        )
         self._sequence = 0
         self._pending: Dict[str, _Pending] = {}
         self._candidates: Optional[TextIO] = None
@@ -82,12 +107,14 @@ class CandidateLedger:
             )
             metadata = {
                 "ledger_schema_version": LEDGER_SCHEMA_VERSION,
+                "layout": "per_lane_v1",
                 "feature_schema_version": self.feature_schema_version,
                 "context_card_schema_version": self.context_card_schema_version,
                 "source": source,
                 "run_id": run_id,
+                "lane": self.lane,
                 "settings_hash": settings_hash,
-                "assets": sorted(set(assets)),
+                "assets": [self.lane],
                 "created_at": datetime.now(timezone.utc).isoformat(),
             }
             (self.directory / "ledger.json").write_text(
@@ -137,8 +164,14 @@ class CandidateLedger:
         """Append one candidate row and schedule its labels."""
         if not self.enabled or self._candidates is None:
             return None
+        if str(asset or "").strip() != self.lane:
+            raise ValueError(
+                f"CandidateLedger lane {self.lane!r} refused candidate for asset {asset!r}"
+            )
         self._sequence += 1
-        candidate_id = f"{self.source}-{self.run_id}-{self._sequence:08d}"
+        candidate_id = (
+            f"{self.source}-{self.run_id}-{self.lane}-{self._sequence:08d}"
+        )
         direction_code = (
             -1 if str(direction).upper() == "PUT" else 1
             if str(direction).upper() == "CALL"
@@ -221,15 +254,26 @@ class CandidateLedger:
                 entry_price=float(entry_price),
                 direction=direction_code,
                 pip_size=float(pip_size),
+                asset=self.lane,
             )
         return candidate_id
 
-    def on_tick(self, timestamp: float, price: float) -> None:
+    def on_tick(
+        self,
+        timestamp: float,
+        price: float,
+        *,
+        asset: Optional[str] = None,
+    ) -> None:
         """Resolve any labels whose expiry has been reached or passed."""
         if not self.enabled or self._labels is None or not self._pending:
             return
+        if asset is not None and str(asset).strip() != self.lane:
+            return
         for candidate_id in list(self._pending):
             pending = self._pending[candidate_id]
+            if pending.asset != self.lane:
+                continue
             for expiry in EXPIRY_SECONDS:
                 if expiry in pending.resolved or expiry in pending.missing:
                     continue
@@ -240,7 +284,7 @@ class CandidateLedger:
                     self._write_label(candidate_id, pending, expiry, timestamp, price)
                     pending.resolved[expiry] = True
                 else:
-                    self._write_missing(candidate_id, expiry)
+                    self._write_missing(candidate_id, expiry, pending=pending)
                     pending.missing.add(expiry)
             if len(pending.resolved) + len(pending.missing) == len(EXPIRY_SECONDS):
                 del self._pending[candidate_id]
@@ -252,7 +296,7 @@ class CandidateLedger:
                 for expiry in EXPIRY_SECONDS:
                     if expiry in pending.resolved or expiry in pending.missing:
                         continue
-                    self._write_missing(candidate_id, expiry)
+                    self._write_missing(candidate_id, expiry, pending=pending)
             self._labels.flush()
             self._labels.close()
             self._labels = None
@@ -278,6 +322,7 @@ class CandidateLedger:
             win = pending.direction * delta_pips > 0
         row = {
             "candidate_id": candidate_id,
+            "asset": self.lane,
             "expiry": int(expiry),
             "label_timestamp": float(timestamp),
             "price": float(price),
@@ -287,17 +332,29 @@ class CandidateLedger:
             "missing": False,
         }
         self._labels.write(json.dumps(row, separators=(",", ":")) + "\n")
+        self._labels.flush()
 
-    def _write_missing(self, candidate_id: str, expiry: int) -> None:
+    def _write_missing(
+        self,
+        candidate_id: str,
+        expiry: int,
+        *,
+        pending: Optional[_Pending] = None,
+    ) -> None:
         if self._labels is None:
             return
         row = {
             "candidate_id": candidate_id,
+            "asset": self.lane,
             "expiry": int(expiry),
+            "label_expiry": float(pending.timestamp) + float(expiry)
+            if pending is not None
+            else None,
             "win": None,
             "missing": True,
         }
         self._labels.write(json.dumps(row, separators=(",", ":")) + "\n")
+        self._labels.flush()
 
 
 

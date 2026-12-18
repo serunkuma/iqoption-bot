@@ -70,8 +70,9 @@ state below.
   (day-blocked OOF Beta-Binomial/PAVA table + family offsets) lives in pinned
   manual profiles. Legacy v1 files remain historical only. Current trained risk
   profiles carry no band table and use the global 8-band fallback.
-- Decision journals live at `data/decisions/{source}/{run_id}/`; replay uses
-  `data/decisions/replay/{run_id}/`. They contain the probability band,
+- Decision journals live at `data/decisions/{source}/{run_id}/` (single merged
+  chronological files at shutdown; per-lane working files under `lanes/{asset}/`);
+  replay uses `data/decisions/replay/{run_id}/`. They contain the probability band,
   reason codes, profile/policy hashes, and 60s labels for learning-loop work.
 - **V5 trained mode is wired**:
   - `engines/signal/event_driven/v5_features.py` is the canonical causal v5

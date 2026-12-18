@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
+from engines.storage.lane_layout import read_files
+
 REPORT_SCHEMA_VERSION = 1
 
 
@@ -593,7 +595,10 @@ def build_report(
 def _candidate_summary(ledger_dir: Optional[Path | str]) -> Dict[str, Any]:
     if ledger_dir is None:
         return {}
-    rows = _read_jsonl(Path(ledger_dir) / "candidates.jsonl")
+    run_dir = Path(ledger_dir)
+    rows: List[dict[str, Any]] = []
+    for path in read_files(run_dir, "candidates.jsonl"):
+        rows.extend(_read_jsonl(path))
     if not rows:
         return {}
     admitted = sum(1 for row in rows if row.get("admitted") is True)

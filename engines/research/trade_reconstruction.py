@@ -20,6 +20,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from engines.storage.lane_layout import lane_files, read_files
+
 from engines.risk.bust import wilson_interval
 from engines.signal.event_driven.context_card import render_context_card_markdown
 from engines.signal.event_driven.feature_schema import FEATURE_NAMES
@@ -384,17 +386,61 @@ def _ledger_path(env: ResearchEnvironment, run: Mapping[str, Any]) -> Path:
     return Path(env.ledger_root) / str(run.get("mode") or "") / str(run.get("run_id") or "")
 
 
+def _files_for_asset(
+    directory: Path,
+    filename: str,
+    asset: Optional[str],
+) -> List[Path]:
+    """Pick canonical root file or the matching staged lane file."""
+    canonical = directory / filename
+    if canonical.is_file():
+        return [canonical]
+    staged = lane_files(directory, filename)
+    if not asset:
+        return [path for _lane, path in staged]
+    token = canonical_asset(asset)
+    matches = [
+        path
+        for lane, path in staged
+        if canonical_asset(lane) == token or lane == str(asset)
+    ]
+    return matches
+
+
+def _row_matches_asset(row: Mapping[str, Any], asset: Optional[str]) -> bool:
+    if not asset:
+        return True
+    row_asset = row.get("asset")
+    if row_asset is None:
+        return True
+    return canonical_asset(row_asset) == canonical_asset(asset)
+
+
 def _load_ledger(
     env: ResearchEnvironment,
     run: Mapping[str, Any],
+    asset: Optional[str] = None,
 ) -> Tuple[List[dict[str, Any]], Dict[str, Dict[int, dict[str, Any]]]]:
     directory = _ledger_path(env, run)
-    candidates = _read_jsonl(directory / "candidates.jsonl")
+    candidates: List[dict[str, Any]] = []
+    for path in _files_for_asset(directory, "candidates.jsonl", asset):
+        for row in _read_jsonl(path):
+            if _row_matches_asset(row, asset):
+                candidates.append(row)
+    wanted_ids = {
+        str(row.get("candidate_id")) for row in candidates if row.get("candidate_id")
+    }
     labels: Dict[str, Dict[int, dict[str, Any]]] = {}
-    for row in _read_jsonl(directory / "labels.jsonl"):
-        candidate_id = str(row.get("candidate_id") or "")
-        expiry = row.get("expiry")
-        if candidate_id and expiry is not None:
+    for path in _files_for_asset(directory, "labels.jsonl", asset):
+        for row in _read_jsonl(path):
+            candidate_id = str(row.get("candidate_id") or "")
+            expiry = row.get("expiry")
+            if not candidate_id or expiry is None:
+                continue
+            if not _row_matches_asset(row, asset):
+                continue
+            if asset and wanted_ids and candidate_id not in wanted_ids:
+                continue
             labels.setdefault(candidate_id, {})[int(expiry)] = row
     return candidates, labels
 
@@ -407,6 +453,7 @@ def _decision_directory(env: ResearchEnvironment, run: Mapping[str, Any]) -> Pat
 def _load_decision_journal(
     env: ResearchEnvironment,
     run: Mapping[str, Any],
+    asset: Optional[str] = None,
 ) -> Tuple[List[dict[str, Any]], Dict[str, dict[str, Any]], Path]:
     """Load the run's decision journal and optional forward labels."""
     candidates = [
@@ -416,15 +463,29 @@ def _load_decision_journal(
     if default_dir not in candidates:
         candidates.append(default_dir)
     for directory in candidates:
-        decisions_path = directory / "decisions.jsonl"
-        if decisions_path.is_file():
-            rows = _read_jsonl(decisions_path)
-            labels: Dict[str, dict[str, Any]] = {}
-            for row in _read_jsonl(directory / "labels.jsonl"):
+        files = _files_for_asset(directory, "decisions.jsonl", asset)
+        if not files:
+            continue
+        rows: List[dict[str, Any]] = []
+        for path in files:
+            for row in _read_jsonl(path):
+                if _row_matches_asset(row, asset):
+                    rows.append(row)
+        wanted_ids = {
+            str(row.get("decision_id")) for row in rows if row.get("decision_id")
+        }
+        labels: Dict[str, dict[str, Any]] = {}
+        for label_path in _files_for_asset(directory, "labels.jsonl", asset):
+            for row in _read_jsonl(label_path):
                 decision_id = str(row.get("decision_id") or "")
-                if decision_id:
-                    labels[decision_id] = row
-            return rows, labels, decisions_path
+                if not decision_id:
+                    continue
+                if not _row_matches_asset(row, asset):
+                    continue
+                if asset and wanted_ids and decision_id not in wanted_ids:
+                    continue
+                labels[decision_id] = row
+        return rows, labels, files[0]
     return [], {}, candidates[0] / "decisions.jsonl"
 
 
@@ -581,7 +642,7 @@ def _available_dates(
                 if abs(_time_of_day(timestamp, offset_minutes) - requested_tod) <= window:
                     dates.add(_local_date(timestamp, offset_minutes))
         if include_candidates:
-            candidates, _ = _load_ledger(env, run)
+            candidates, _ = _load_ledger(env, run, asset_input)
             for candidate in candidates:
                 if not _candidate_asset_matches(candidate, asset_input, run.get("symbol")):
                     continue
@@ -1748,7 +1809,7 @@ def _build_result(
     run = trade["_run"] if trade is not None else (candidate["_run"] if candidate and candidate.get("_run") else None)
     if run is None:
         raise ReconstructionError("internal error: no run attached to resolved item")
-    candidates, labels = _load_ledger(env, run)
+    candidates, labels = _load_ledger(env, run, asset_input)
     signals = _read_jsonl(Path(run["dir"]) / "signals.jsonl")
     trade_context = trade.get("signal_context") if trade and isinstance(trade.get("signal_context"), Mapping) else {}
     trigger_time = _finite(
@@ -1817,7 +1878,7 @@ def _build_result(
         and isinstance(context_card_raw.get("model_opinion"), Mapping)
         else {}
     )
-    decision_rows, decision_labels, decision_path = _load_decision_journal(env, run)
+    decision_rows, decision_labels, decision_path = _load_decision_journal(env, run, asset_input)
     selected_decision = _pick_decision(
         decision_rows,
         decision_labels,
@@ -2327,8 +2388,12 @@ def _build_result(
         "signals": str(Path(run["dir"]) / "signals.jsonl"),
         "ticks": str(Path(run["dir"]) / "ticks.jsonl") if (Path(run["dir"]) / "ticks.jsonl").is_file() else None,
         "ticks_source": tick_source,
-        "candidate_ledger": str(_ledger_path(env, run) / "candidates.jsonl"),
-        "labels": str(_ledger_path(env, run) / "labels.jsonl"),
+        "candidate_ledger": str(
+            (_files_for_asset(_ledger_path(env, run), "candidates.jsonl", asset_input) or [_ledger_path(env, run) / "candidates.jsonl"])[0]
+        ),
+        "labels": str(
+            (_files_for_asset(_ledger_path(env, run), "labels.jsonl", asset_input) or [_ledger_path(env, run) / "labels.jsonl"])[0]
+        ),
         "decision_journal": str(decision_path) if decision_path.is_file() else None,
         "decision_labels": (
             str(decision_path.parent / "labels.jsonl")
@@ -2612,7 +2677,7 @@ def reconstruct(
     if candidate_only:
         candidate_hits: List[Mapping[str, Any]] = []
         for run in runs:
-            candidates, _labels = _load_ledger(env, run)
+            candidates, _labels = _load_ledger(env, run, asset_input)
             for item in candidates:
                 if not _candidate_asset_matches(item, asset_input, symbol):
                     continue
@@ -2692,7 +2757,7 @@ def reconstruct(
             )
         # Find the candidate corresponding to the trade.
         run = matched_trade["_run"]
-        candidates, _labels = _load_ledger(env, run)
+        candidates, _labels = _load_ledger(env, run, asset_input)
         selected = _pick_candidate_for_trade(candidates, matched_trade)
         if selected is not None:
             matched_candidate = dict(selected)
@@ -2704,7 +2769,7 @@ def reconstruct(
         if chosen_run is None:
             # Attach the run that owns the candidate ledger row.
             for run in runs:
-                candidates, _ = _load_ledger(env, run)
+                candidates, _ = _load_ledger(env, run, asset_input)
                 if any(item.get("candidate_id") == matched_candidate.get("candidate_id") for item in candidates):
                     chosen_run = run
                     break

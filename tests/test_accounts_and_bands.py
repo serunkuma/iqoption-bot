@@ -332,7 +332,12 @@ class ProbabilityBandPolicyTest(unittest.TestCase):
             rows = [
                 json.loads(line)
                 for line in (
-                    Path(tmp) / "paper" / "r1" / "decisions.jsonl"
+                    Path(tmp)
+                    / "paper"
+                    / "r1"
+                    / "lanes"
+                    / "US2000_N"
+                    / "decisions.jsonl"
                 ).read_text(encoding="utf-8").splitlines()
                 if line.strip()
             ]

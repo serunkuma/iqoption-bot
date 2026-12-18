@@ -423,7 +423,9 @@ class ContextCardTriggerAndLedgerTest(unittest.TestCase):
             assets=["EURUSD_otc"],
         )
         metadata = json.loads((ledger.directory / "ledger.json").read_text(encoding="utf-8"))
-        self.assertEqual(2, metadata["ledger_schema_version"])
+        self.assertEqual(3, metadata["ledger_schema_version"])
+        self.assertEqual("EURUSD_otc", metadata["lane"])
+        self.assertEqual(["EURUSD_otc"], metadata["assets"])
         self.assertEqual(CONTEXT_CARD_SCHEMA_VERSION, metadata["context_card_schema_version"])
         card = {"schema_version": "1.0.0", "candidate": {"asset": "EURUSD_otc"}}
         ledger.record(

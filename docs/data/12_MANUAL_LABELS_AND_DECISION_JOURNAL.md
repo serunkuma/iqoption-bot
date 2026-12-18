@@ -11,14 +11,24 @@ Status: Current
 
 | Artifact | Owner | Purpose |
 |---|---|---|
-| `data/event_ledger/{mode}/{run_id}/candidates.jsonl` | `CandidateLedger` | Every evaluated candidate, features, context card, 60s labels |
-| `data/decisions/{source}/{run_id}/decisions.jsonl` | `DecisionJournal` | Every take/skip/watch decision with reason codes, probability band, and scores (`source` = paper/demo/live) |
-| `data/decisions/{source}/{run_id}/labels.jsonl` | `DecisionJournal` | Forward 60s outcome label per decision |
-| `data/decisions/replay/{run_id}/decisions.jsonl` | `tools manual replay --write` | Interactive replay decisions through the standard `DecisionJournal` schema, with revealed outcome |
+| `data/event_ledger/{mode}/{run_id}/lanes/{asset}/candidates.jsonl` | `CandidateLedger` (one per lane) | Live per-lane working candidate rows; labels resolve only from that asset's ticks |
+| `data/event_ledger/{mode}/{run_id}/candidates.jsonl` | session consolidation | Single chronological merged session ledger written at graceful shutdown (root files kept for legacy flat runs) |
+| `data/decisions/{source}/{run_id}/lanes/{asset}/decisions.jsonl` | `DecisionJournal` (one per lane) | Live per-lane working decisions with reason codes, probability band, and scores |
+| `data/decisions/{source}/{run_id}/decisions.jsonl` | session consolidation | Single chronological merged session journal written at graceful shutdown |
+| `data/decisions/{source}/{run_id}/labels.jsonl` | session consolidation | Merged forward 60s labels sorted chronologically |
+| `data/decisions/replay/{run_id}/lanes/{asset}/decisions.jsonl` | `tools manual replay --write` | Replay decisions per lane; consolidated to `data/decisions/replay/{run_id}/decisions.jsonl` |
+| `tools/labels/repair.py` | `python -m tools labels repair` | Rebuild historical multi-lane labels from `data/ticks/{asset}` (dry-run default; `--apply` writes backups) |
 | `data/event_datasets/manual/{run_id}/manual_decisions.jsonl` | `tools manual dataset` | Joined learning dataset (decision + candidate context card + label) |
 
 Both journals are append-only and JSONL. Closing a run writes missing labels
-instead of inventing outcomes.
+instead of inventing outcomes. Each lane owns its own journal/ledger instance
+and writes under `lanes/{asset}/`; a tick from one asset can never resolve
+another asset's labels. On graceful shutdown the lane files are merged into
+single root-level chronological files, matching the broker's single order
+journal layout. Readers prefer root merged files and fall back to `lanes/` for
+uncleanly stopped runs; legacy flat files remain readable. Historical
+multi-lane labels can be repaired from the canonical tick store with
+`python -m tools labels repair --apply`.
 
 ---
 
@@ -26,8 +36,8 @@ instead of inventing outcomes.
 
 Required identity and timing fields:
 
-- `decision_id`: `{source}-{run_id}-d{sequence:08d}`
-- `schema_version`: `"1.0.0"`
+- `decision_id`: `{source}-{run_id}-{asset}-d{sequence:08d}` (lane in the id keeps ids unique across lanes)
+- `schema_version`: `"1.1.0"`
 - `source`: `paper` / `demo` / `live` / `replay` (account kind stays in run metadata; signal-only sets `execution_policy=signal_only`)
 - `run_id`, `candidate_id` (when joined), `timestamp`, `asset`, `entry_price`
 - `event_id`, `reading`, `direction`, `direction_code`, `trigger_level`

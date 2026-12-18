@@ -411,8 +411,8 @@ async def _open_lane(
         view,
         plan.calibration,
         plan.lane.trigger,
-        candidate_ledger=session.ledger,
-        decision_journal=getattr(session, "decisions", None),
+        candidate_ledger=session.ledger_for(plan.symbol),
+        decision_journal=session.decision_journal_for(plan.symbol),
         run_id=run_id,
     )
     entry = registry.find(view.asset.symbol)
@@ -2398,8 +2398,8 @@ async def _run_replay_async(
         settings,
         calibration,
         lane.trigger,
-        candidate_ledger=session.ledger,
-        decision_journal=getattr(session, "decisions", None),
+        candidate_ledger=session.ledger_for(settings.asset.symbol),
+        decision_journal=session.decision_journal_for(settings.asset.symbol),
         run_id=run_id,
     )
     paper = (

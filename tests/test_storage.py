@@ -55,10 +55,22 @@ class StorageTest(unittest.TestCase):
             feature_schema_version="5.0.0",
         )
         try:
-            directory = settings.storage.ledger_root / "paper" / "run-1"
+            directory = (
+                settings.storage.ledger_root
+                / "paper"
+                / "run-1"
+                / "lanes"
+                / "BTCUSD_otc"
+            )
             self.assertTrue((directory / "ledger.json").is_file())
             self.assertTrue((directory / "candidates.jsonl").is_file())
             self.assertTrue((directory / "labels.jsonl").is_file())
+            metadata = json.loads(
+                (directory / "ledger.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual("BTCUSD_otc", metadata["lane"])
+            self.assertEqual(["BTCUSD_otc"], metadata["assets"])
+            self.assertEqual(3, metadata["ledger_schema_version"])
         finally:
             ledger.close()
 

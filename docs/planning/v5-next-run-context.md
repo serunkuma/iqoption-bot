@@ -59,8 +59,10 @@ Status: Planning
   historical only and rejected by runtime. Matcher policy is
   separate; tuning it never edits the frozen bundle/scorecard/bands.
 - **Decisions/labels:** candidate ledger plus append-only decision journal
-  under `data/decisions/{source}/{run_id}/` (probability band, reason codes,
-  scores, 60s labels). Replay writes under `data/decisions/replay/{run_id}/`.
+  under `data/decisions/{source}/{run_id}/` (per-lane working files under
+  `lanes/{asset}/`, merged chronological session files at graceful shutdown;
+  probability band, reason codes, scores, 60s labels). Replay writes under
+  `data/decisions/replay/{run_id}/` (same per-lane + merged layout).
 
 ---
 
