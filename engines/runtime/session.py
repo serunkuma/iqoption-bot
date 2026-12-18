@@ -98,6 +98,22 @@ def lane_metadata(
             "sources": list(calibration.sources),
             "signal_set": getattr(signal, "signal_set", ""),
         }
+    tier = getattr(calibration, "trained_tier", None)
+    trained_profile_id = getattr(calibration, "trained_profile_id", None)
+    admission = getattr(calibration, "trained_admission", None)
+    if tier or trained_profile_id or admission:
+        calibration_meta.update(
+            {
+                "trained_tier": tier,
+                "trained_profile_id": trained_profile_id,
+                "trained_admission": (
+                    dict(admission) if isinstance(admission, Mapping) else {}
+                ),
+                "signal_cooldown_seconds": float(
+                    getattr(calibration, "signal_cooldown_seconds", 60.0)
+                ),
+            }
+        )
     package = lane.package
     return {
         "asset": {
@@ -157,6 +173,7 @@ def run_metadata(
         ),
         "lane_set_sha256": getattr(settings, "lane_set_sha256", None),
         "lane_selection_source": getattr(settings, "lane_selection_source", "catalog"),
+        "excluded_lanes": list(getattr(settings, "excluded_lanes", ()) or ()),
         "lanes_selected": list(settings.symbols),
         "status": "starting",
         "started_at": iso_now(),

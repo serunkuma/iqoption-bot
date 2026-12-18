@@ -42,6 +42,7 @@ from engines.storage.history_csv import read_candles, safe_asset_name
 from settings import load_settings
 
 from tools.history_data.storage import candles_path
+from tools.signal import tier_profiles
 
 DEFAULT_SIZE = 60
 DEFAULT_PAYOUT = 0.86
@@ -1063,6 +1064,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         ),
     )
 
+    tier_profiles.add_parser(sub)
+
     promote = sub.add_parser(
         "promote", help="Write a manifest for an existing package at a new scope"
     )
@@ -1078,6 +1081,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(list(argv) if argv is not None else None)
     if args.command == "inspect":
         return _inspect(args)
+    if args.command == "tier-profiles":
+        return tier_profiles.run_tier_profiles(
+            args, root=Path(__file__).resolve().parents[2]
+        )
     if args.command not in ("report", "dataset", "train", "evaluate", "promote"):
         parser.print_help()
         return 2

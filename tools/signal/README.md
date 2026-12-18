@@ -11,7 +11,13 @@ Tools read `settings.json` (no account, no `--settings` flag). Signal sets live 
 .\.venv\Scripts\python.exe -m tools signal dataset --engine event_driven --asset US2000_N --feature-schema v5
 .\.venv\Scripts\python.exe -m tools signal train --engine event_driven --asset US2000_N --dataset <v5-dataset.jsonl> --output data\models\event_v5 --version v5
 .\.venv\Scripts\python.exe -m tools signal evaluate --package <package> --dataset <dataset> --asset US2000_N --payout 0.86
+.\.venv\Scripts\python.exe -m tools signal tier-profiles --package data\models\DOTUSD_OTC\v5.json --dataset data\event_datasets\DOTUSD_OTC\v5.jsonl --base-risk config\risk\DOTUSD_OTC\risk-v1.json --write
 ```
+
+`tier-profiles` builds conservative/balanced/aggressive trained risk profiles
+(admission floor/EV, condition-risk envelope, signal cooldown) without
+retraining or duplicating the package. It is dry-run unless `--write` is
+passed; generated profiles go to `config/risk/<asset>/<tier>.json`.
 
 Event datasets default to the legacy v4 schema; `--feature-schema v5` writes
 v5 dataset schema 8 rows with the canonical `v5.0.0` feature mapping. Training

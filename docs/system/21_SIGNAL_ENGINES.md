@@ -250,6 +250,17 @@ block. Journal rows carry the condition record. Legacy non-package trained
 inference fails closed when a pinned risk profile is present. No risk/profile
 switching exists mid-run.
 
+Trained tier profiles extend the same risk-profile file with optional `tier`,
+`admission` (`min_probability`, `min_expected_value`), and
+`signal_cooldown_seconds`. They are a static policy layer over one unchanged
+package: admission floors (`max(package threshold, tier floor)` and optional EV
+floor), condition-risk envelope, and cooldown are the only tier dimensions;
+bands, stake mode, martingale, and position limits remain unchanged. Tier
+admission floors below the payout break-even fail closed. Generate all three
+tier profiles with `tools signal tier-profiles --package ... --dataset ...
+--base-risk ... --write`; `model_receipt`, candidate/decision rows, run
+metadata, and `runner.py check` record the selected tier and profile ID.
+
 Manual profiles are pinned static configurations in `config/manual/`:
 `{asset}/search-policy.json` is the frozen per-asset v2 search/validation policy;
 the legacy `scoring.json` fit config and offline fit commands were removed.

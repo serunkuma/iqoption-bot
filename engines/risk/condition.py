@@ -17,6 +17,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 CONDITION_RISK_SCHEMA_VERSION = "1.0.0"
 CONDITION_ACTIONS = ("allow", "cautious", "wait")
+TRAINED_TIERS = ("conservative", "balanced", "aggressive")
+TRAINED_ADMISSION_KEYS = ("min_probability", "min_expected_value")
 CONDITION_KEY_LEVELS = (
     ("volatility.state",),
     ("volatility.state", "auction_state.label"),
@@ -432,6 +434,57 @@ def record_realized_outcome(
     return None
 
 
+def validate_trained_tier(raw: Any) -> Optional[str]:
+    """Normalize an optional trained-tier name (conservative/balanced/aggressive)."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("risk profile tier must be a string")
+    tier = raw.strip().lower()
+    if tier not in TRAINED_TIERS:
+        raise ValueError(
+            f"risk profile tier must be one of {TRAINED_TIERS}; got {raw!r}"
+        )
+    return tier
+
+
+def validate_trained_admission(raw: Any) -> Dict[str, Any]:
+    """Validate an optional trained-tier admission block."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ValueError("risk profile admission must be an object")
+    unknown = set(raw) - set(TRAINED_ADMISSION_KEYS)
+    if unknown:
+        raise ValueError(
+            f"unknown risk profile admission keys: {sorted(unknown)}"
+        )
+    result: Dict[str, Any] = {}
+    value = raw.get("min_probability")
+    if value is not None:
+        number = _finite(value)
+        if number is None or not 0.0 <= number <= 1.0:
+            raise ValueError("admission.min_probability must be 0..1")
+        result["min_probability"] = float(number)
+    value = raw.get("min_expected_value")
+    if value is not None:
+        number = _finite(value)
+        if number is None or not -1.0 <= number <= 10.0:
+            raise ValueError("admission.min_expected_value must be -1..10")
+        result["min_expected_value"] = float(number)
+    return result
+
+
+def validate_trained_cooldown(raw: Any) -> Optional[float]:
+    """Validate an optional profile-level signal cooldown override."""
+    if raw is None:
+        return None
+    number = _finite(raw)
+    if number is None or number < 0.0:
+        raise ValueError("signal_cooldown_seconds must be finite and non-negative")
+    return float(number)
+
+
 def load_risk_profile(path: "Path | str") -> Dict[str, Any]:
     """Load and validate a pinned risk profile file (manual or trained)."""
     from pathlib import Path
@@ -446,6 +499,13 @@ def load_risk_profile(path: "Path | str") -> Dict[str, Any]:
     else:
         raw_condition = payload
     condition_risk = validate_condition_risk(raw_condition)
+    tier = validate_trained_tier(payload.get("tier"))
+    admission = (
+        validate_trained_admission(payload.get("admission"))
+        if "admission" in payload
+        else {}
+    )
+    cooldown = validate_trained_cooldown(payload.get("signal_cooldown_seconds"))
     probability_bands = []
     band_derivation: Mapping[str, Any] = {}
     if "probability_bands" in payload:
@@ -464,6 +524,12 @@ def load_risk_profile(path: "Path | str") -> Dict[str, Any]:
         "condition_risk": condition_risk,
         "fit_metadata": dict(payload.get("fit_metadata") or {}),
     }
+    if tier is not None:
+        result["tier"] = tier
+    if admission:
+        result["admission"] = admission
+    if cooldown is not None:
+        result["signal_cooldown_seconds"] = float(cooldown)
     if probability_bands:
         result["probability_bands"] = probability_bands
         result["band_derivation"] = band_derivation
@@ -678,6 +744,8 @@ __all__ = [
     "CONDITION_ACTIONS",
     "CONDITION_KEY_LEVELS",
     "CONDITION_RISK_SCHEMA_VERSION",
+    "TRAINED_ADMISSION_KEYS",
+    "TRAINED_TIERS",
     "ConditionRiskController",
     "condition_candidate_keys",
     "condition_entry",
@@ -693,4 +761,7 @@ __all__ = [
     "roll_condition_day",
     "shadow_posterior_confidence",
     "validate_condition_risk",
+    "validate_trained_admission",
+    "validate_trained_cooldown",
+    "validate_trained_tier",
 ]

@@ -742,6 +742,16 @@ class DaemonTickCollector:
 # ---------------------------------------------------------------------------
 
 
+def _settings_fingerprint(settings: Any) -> str:
+    method = getattr(settings, "settings_hash", None)
+    if not callable(method):
+        return ""
+    try:
+        return str(method())
+    except Exception:
+        return ""
+
+
 class BridgeDaemonService:
     """Owns the daemon socket, coordinator, collector, and lifecycle registry."""
 
@@ -755,6 +765,7 @@ class BridgeDaemonService:
         daemon_id: Optional[str] = None,
     ) -> None:
         self.settings = settings
+        self._settings_hash = _settings_fingerprint(settings)
         self.account = str(account or getattr(settings, "account_name", "") or "")
         self.host = str(host or settings.bridge.host)
         self.port = int(port or settings.bridge.port)
@@ -784,14 +795,101 @@ class BridgeDaemonService:
         self._registry_path = daemon_registry_path(settings, self.port)
         self._stop_marker = daemon_stop_path(settings, self.port)
 
+    async def _configure_from_runner(
+        self,
+        fields: Mapping[str, Any],
+        runner: Mapping[str, Any],
+    ) -> Dict[str, Any]:
+        raw_path = str(fields.get("settings_path") or "").strip()
+        expected_hash = str(fields.get("settings_hash") or "").strip()
+        if not raw_path:
+            return {"ok": False, "error": "settings_path_required"}
+        repo_root = Path(getattr(self.settings, "repo_root", ".") or ".")
+        path = Path(raw_path)
+        if not path.is_absolute():
+            path = repo_root / path
+        try:
+            path = path.resolve()
+        except OSError:
+            pass
+        if expected_hash and expected_hash == self._settings_hash:
+            return {
+                "ok": True,
+                "reconfigured": False,
+                "settings_hash": self._settings_hash,
+                "settings_path": str(getattr(self.settings, "source_path", path)),
+                "snapshot": await self.coordinator.snapshot(),
+            }
+        try:
+            new_settings = load_settings(
+                path,
+                account=self.account or None,
+                repo_root=repo_root,
+            )
+        except (SettingsError, OSError, ValueError) as exc:
+            return {"ok": False, "error": f"settings_reload_failed: {exc}"}
+        new_hash = _settings_fingerprint(new_settings)
+        if expected_hash and new_hash != expected_hash:
+            return {
+                "ok": False,
+                "error": (
+                    "settings_hash_mismatch: settings changed during reload; "
+                    "restart the runner"
+                ),
+            }
+        current = self.settings
+        if (
+            int(new_settings.bridge.port) != int(self.port)
+            or str(new_settings.account_name or "") != str(self.account or "")
+        ):
+            return {
+                "ok": False,
+                "error": "settings_account_port_mismatch: restart the bridge daemon",
+            }
+        if (
+            str(new_settings.mode or "") != str(current.mode or "")
+            or str(new_settings.account_kind or "")
+            != str(current.account_kind or "")
+            or getattr(new_settings.execution, "demo_balance_id", None)
+            != getattr(current.execution, "demo_balance_id", None)
+            or getattr(new_settings.execution, "live_balance_id", None)
+            != getattr(current.execution, "live_balance_id", None)
+        ):
+            return {
+                "ok": False,
+                "error": "settings_account_identity_mismatch: restart the bridge daemon",
+            }
+        result = await self.coordinator.reconfigure(new_settings)
+        if not result.get("ok"):
+            return result
+        self.settings = new_settings
+        self._settings_hash = new_hash
+        if hasattr(self.collector, "settings"):
+            self.collector.settings = new_settings
+        LOGGER.info(
+            "coordinator reconfigured from %s (hash=%s stake_mode=%s martingale=%s)",
+            path,
+            new_hash[:12],
+            result.get("stake_mode"),
+            result.get("martingale_enabled"),
+        )
+        return {
+            **result,
+            "settings_path": str(path),
+            "settings_hash": new_hash,
+        }
+
     async def _coordinator_request(
         self,
         op: str,
         fields: Mapping[str, Any],
         runner: Mapping[str, Any],
     ) -> Dict[str, Any]:
+        action = str(op or "").strip().lower()
+        if action in ("configure", "configure_settings", "sync_settings"):
+            return await self._configure_from_runner(fields, runner)
         result = await self.coordinator.handle(op, fields, runner)
-        if str(op or "").lower() not in ("state", "status", "snapshot"):
+        if action not in ("state", "status", "snapshot"):
             self._schedule_coordinator_update()
         return result
 
@@ -856,6 +954,7 @@ class BridgeDaemonService:
                     "status": status_doc.get("status"),
                     "lane_set": status_doc.get("lane_set_name")
                     or status_doc.get("lane_set"),
+                    "excluded_lanes": list(status_doc.get("excluded_lanes") or []),
                     "lanes": status_doc.get("lanes_selected")
                     or [
                         lane.get("symbol")

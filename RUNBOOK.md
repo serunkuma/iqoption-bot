@@ -2,7 +2,7 @@
 
 Status: Current
 
-> Five accounts, one document, one persistent bridge daemon per account/port, and a 17-lane catalog. `runner.py demo|live|tournament1|tournament2|tournament3` trades the selected pinned account using a lane selection (max 10 lanes): `--lane-set NAME_OR_PATH`, `--lanes A,B,C`, or repeatable `--lane A --lane B`. All accounts currently use the `manual` signal set. `--paper` settles locally with the account's risk; `--signal-only` journals signals/risk without orders; `--test` swaps to the local untracked `settings.test.json` sandbox.
+> Five accounts, one document, one persistent bridge daemon per account/port, and a 17-lane catalog. `runner.py demo|live|tournament1|tournament2|tournament3` trades the selected pinned account using a lane selection (max 10 lanes): `--lane-set NAME_OR_PATH` (optionally with repeatable/comma-separated `--exclude SYMBOL`), `--lanes A,B,C`, or repeatable `--lane A --lane B`. `--exclude` applies only to `--lane-set`; excluded symbols must be in the selected lane set, cannot remove every lane, and remove the asset from that runner only (the lane-set file and daemon catalog collection are unchanged). All accounts currently use the `manual` signal set. `--paper` settles locally with the account's risk; `--signal-only` journals signals/risk without orders; `--test` swaps to the local untracked `settings.test.json` sandbox.
 
 ---
 
@@ -57,6 +57,8 @@ All accounts use the same global catalog of 17 lanes: 10 non-OTC (`EU50_N`, `FR4
 # 17-lane catalog: select <=10 lanes per runner (two runners can share tournament2 on 8768)
 .\.venv\Scripts\python.exe runner.py tournament2 --lane-set non_otc
 .\.venv\Scripts\python.exe runner.py tournament2 --lane-set otc
+.\.venv\Scripts\python.exe runner.py tournament2 --lane-set otc --exclude ETHUSD_OTC
+.\.venv\Scripts\python.exe runner.py check tournament2 --lane-set non_otc --exclude AXY,UK100_N
 .\.venv\Scripts\python.exe runner.py check tournament2 --lanes US2000_N,XAUUSD_op,USOUSD_op
 .\.venv\Scripts\python.exe runner.py check tournament2 --lane US2000_N --lane XAUUSD_op
 
@@ -74,7 +76,7 @@ All accounts use the same global catalog of 17 lanes: 10 non-OTC (`EU50_N`, `FR4
 ### Runner lifecycle, ports, and graceful stop
 
 - The account/port daemon owns the extension WebSocket; one or more runners and tools connect as daemon clients (`IQ_RUNNER` protocol) and do not bind the port. A second runner on the same account/port and a different lane set is supported and shares the account coordinator.
-- Active runners register per run under `data/trade/active-runners/<port>/<run>.json` with `account`, `pid`, `port`, `run_id`, `lane_set`, `lanes`, `mode`, `status`, and heartbeat age; the entry is removed on graceful exit. `tools runner status` lists every run and lane set.
+- Active runners register per run under `data/trade/active-runners/<port>/<run>.json` with `account`, `pid`, `port`, `run_id`, `lane_set`, `excluded_lanes`, `lanes`, `mode`, `status`, and heartbeat age; the entry is removed on graceful exit. `tools runner status` lists every run and lane set. `--exclude` requires `--lane-set` and fails closed on unknown/not-selected/duplicate/empty symbols or when every lane is excluded; the excluded asset has no runner lane, orders, or collect-only worker, while the lane-set file/SHA-256 and daemon catalog tick collection are unchanged.
 - `tools runner stop <account>` writes `data/trade/<account>.stop`, which every runner for that account heartbeat consumes and performs normal graceful shutdown (settle open trades, write final status/report). The marker stays until the next run start so one exiting runner cannot erase it for others. `tools runner stop --all` writes global `data/trade/STOP`. Extension `IQ_CONTROL stop` from the popup broadcasts to all connected runners on the daemon port and writes the account stop marker.
 - `KILL` blocks new orders; `STOP`/`<account>.stop` stop runner processes cleanly; the daemon itself stays alive until `tools bridge stop`. The extension popup shows the runner identity, a multi-run list (`runner_runs` with lane sets/halt state), and aggregated daemon collection/halt state; **Stop account runners** sends `IQ_CONTROL stop`.
 - Canonical tick collection lives in the daemon for all configured catalog assets it sees streaming (even lanes no runner selected), with per-asset leases under `data/trade/asset-collectors/` across account daemons. Runner-side tick stores are read-only in daemon mode. The popup **Data collection** card shows daemon collection totals and per-asset status, ticks, written rows, and last-tick age.
@@ -198,7 +200,7 @@ Probability bands (`config/playbooks/matcher-policy.json`) are the single admiss
 | `edge_high_1` | 0.62 | allow | 1.75 |
 | `edge_high_2` | 0.65 | allow | 2.0 |
 
-Manual mode is hard-gated by the active 8-band table: `below_breakeven` or unknown probability is denied; `edge_low_*` is fixed-only. Manual probability is the v2 scorecard table lookup. Manual accounts therefore need the playbook matcher enabled (`shadow` or `enforce`); `playbook.mode: off` denies every manual candidate. Trained mode keeps its package filter threshold as the primary gate; the band is still journaled (`probability_band`) and caps dynamic stake. Existing trained risk profiles are untouched and consume the global 8-band fallback until new ones pin their own thresholds. Shadow playbook mode is order-neutral; only `enforce` uses scorecard ranking/conflict gates. The old 5-point probability bucket is gone; journals carry `probability_band`, the full playbook/scorecard reproduction trail, and 60s labels.
+Manual mode is hard-gated by the active 8-band table: `below_breakeven` or unknown probability is denied; `edge_low_*` is fixed-only. Manual probability is the v2 scorecard table lookup. Manual accounts therefore need the playbook matcher enabled (`shadow` or `enforce`); `playbook.mode: off` denies every manual candidate. Trained mode keeps its package filter threshold as the primary gate plus any pinned tier admission floor/EV; the band is still journaled (`probability_band`) and caps dynamic stake. Trained tier profiles (`config/risk/{asset}/{conservative,balanced,aggressive}.json`, generated by `tools signal tier-profiles`) change only admission, `condition_risk`, and `signal_cooldown_seconds`; floors must clear payout break-even and tiers stay static per run. Existing trained `risk-v1` profiles are unchanged and consume the global 8-band fallback until new ones pin their own thresholds. Shadow playbook mode is order-neutral; only `enforce` uses scorecard ranking/conflict gates. The old 5-point probability bucket is gone; journals carry `probability_band`, the full playbook/scorecard reproduction trail, and 60s labels.
 
 Walk/replay/compare manual decisions (no account):
 

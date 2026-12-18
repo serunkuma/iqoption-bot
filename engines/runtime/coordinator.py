@@ -1036,6 +1036,115 @@ class AccountCoordinator:
             self._notify()
             return result
 
+    async def reconfigure(self, settings: Any) -> Dict[str, Any]:
+        """Adopt a newer settings snapshot when the account is flat.
+
+        The bridge daemon is long-lived and can remain running while a runner
+        reloads edited settings (for example switching martingale off for
+        dynamic sizing).  Without this, the coordinator would keep quoting the
+        old ladder stake and can override a runner's local risk decision.
+        Refuse to change risk configuration while orders are open or pending.
+        """
+
+        async with self.lock:
+            if self.open_trades or self.pending_orders:
+                return {
+                    "ok": False,
+                    "error": "coordinator_has_open_orders",
+                    "open_trades": len(self.open_trades),
+                    "pending_orders": len(self.pending_orders),
+                }
+            incoming_account = str(getattr(settings, "account_name", "") or "")
+            if incoming_account and self.account and incoming_account != self.account:
+                return {
+                    "ok": False,
+                    "error": (
+                        f"coordinator_account_mismatch:{incoming_account}!={self.account}"
+                    ),
+                }
+            old_guard = self.guard
+            old_gen = self.account_generation
+            self.settings = settings
+            self.account = incoming_account or self.account
+            self.mode = str(getattr(settings, "mode", self.mode) or self.mode)
+            self.account_kind = str(
+                getattr(settings, "account_kind", self.account_kind)
+                or self.account_kind
+            )
+            guard_settings = settings
+            if int(getattr(settings.execution, "max_open_trades", 0) or 0) < 1:
+                guard_settings = replace(
+                    settings,
+                    execution=replace(settings.execution, max_open_trades=1),
+                )
+            self.guard = build_guard(guard_settings)
+            self.guard.halted = old_guard.halted
+            self.guard.halt_reason = old_guard.halt_reason
+            self.guard.net_pnl = old_guard.net_pnl
+            self.guard.settled_trades = old_guard.settled_trades
+            self.guard.consecutive_losses = old_guard.consecutive_losses
+            self.guard.last_settlement_time = old_guard.last_settlement_time
+            configured = getattr(settings, "configured_max_open_trades", None)
+            if configured is None:
+                configured = getattr(settings.execution, "max_open_trades", 1)
+            self.configured_max_open_trades = int(configured)
+            self.martingale = settings.execution.martingale
+            self.martingale_enabled = bool(self.martingale.enabled)
+            self.martingale_scope = str(
+                getattr(self.martingale, "scope", "lane") or "lane"
+            ).lower()
+            self.max_concurrent_trades = max(
+                1,
+                int(getattr(self.martingale, "max_concurrent_trades", 3) or 3),
+            )
+            account_max_open = int(self.configured_max_open_trades)
+            if self.martingale_enabled and self.martingale_scope == "account":
+                account_max_open = min(account_max_open, self.max_concurrent_trades)
+            self.max_open_trades = account_max_open
+            self.max_open_per_asset = max(
+                1,
+                int(getattr(settings.execution, "max_open_trades_per_asset", 1) or 1),
+            )
+            self.kill_paths = []
+            kill = getattr(settings.execution, "kill_switch_path", None)
+            if kill:
+                self.kill_paths.append(Path(kill))
+            global_kill = getattr(settings, "global_kill_switch_path", None)
+            if global_kill and Path(global_kill) not in self.kill_paths:
+                self.kill_paths.append(Path(global_kill))
+            self.journal_path = broker_journal_path(settings)
+            account_label = self.account or self.account_kind or self.mode
+            self.ladder_journal_path = (
+                Path(settings.storage.data_root)
+                / "trade"
+                / f"{account_label}-martingale.jsonl"
+            )
+            self.policies.clear()
+            self.account_anchor = None
+            self.lane_anchors.clear()
+            self._reset_persisted_ladders("settings_reconfigured")
+            if self.account_generation <= old_gen:
+                self.account_generation = old_gen + 1
+            result = {
+                "ok": True,
+                "reconfigured": True,
+                "account": self.account,
+                "settings_hash": (
+                    str(settings.settings_hash())
+                    if callable(getattr(settings, "settings_hash", None))
+                    else ""
+                ),
+                "stake_mode": str(
+                    getattr(settings.execution, "stake_mode", "fixed") or "fixed"
+                ),
+                "martingale_enabled": self.martingale_enabled,
+                "martingale_scope": self.martingale_scope,
+                "max_open_trades": self.max_open_trades,
+                "snapshot": self.snapshot_locked(None),
+            }
+            self._notify()
+            return result
+
     async def state(self, symbol: Optional[str] = None) -> Dict[str, Any]:
         async with self.lock:
             kill_path = self._check_kill_locked()

@@ -38,6 +38,21 @@ class CoordinatorProxy:
     async def reset_ladder(self, reason: str = "graceful_shutdown") -> Optional[dict]:
         return await self.call("reset_ladder", reason=str(reason))
 
+    async def configure(
+        self,
+        *,
+        settings_path: str,
+        settings_hash: str,
+        timeout: float = 8.0,
+    ) -> Optional[dict]:
+        result = await self.call(
+            "configure",
+            timeout=timeout,
+            settings_path=str(settings_path),
+            settings_hash=str(settings_hash),
+        )
+        return dict(result) if isinstance(result, Mapping) else None
+
     async def state(self, symbol: Optional[str] = None) -> Optional[dict]:
         result = await self.call("state", symbol=symbol)
         if not isinstance(result, Mapping):

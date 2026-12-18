@@ -26,7 +26,8 @@ IQ Option page
      -> mode branch
           manual:  pinned profile -> scorecard/calibration -> playbook matcher
           trained: v5 features (180) -> directional model -> filter/critic model
-                   -> calibrated probability + threshold/EV (v5)
+                   -> calibrated probability + package threshold/EV
+                   -> optional tier admission floor/EV + condition risk + cooldown
      -> shared gates: condition risk, context gate, playbook shadow/enforce,
                       canonical 8-band admission, cooldown / open / reentry,
                       candidate competition (clear winner gap >= 2 points)
@@ -125,7 +126,21 @@ byte-identical for the same trigger inputs.
 
 # evaluate a frozen schema 8 package on a v5 dataset
 .\.venv\Scripts\python.exe -m tools signal evaluate --package data\models\event_v5\US2000_N\v5 --dataset data\event_datasets\US2000_N\event_v5.jsonl --asset US2000_N --payout 0.86
+
+# build conservative/balanced/aggressive trained tier risk profiles
+.\.venv\Scripts\python.exe -m tools signal tier-profiles --package data\models\DOTUSD_OTC\v5.json --dataset data\event_datasets\DOTUSD_OTC\v5.jsonl --base-risk config\risk\DOTUSD_OTC\risk-v1.json --write
 ```
+
+A trained tier profile changes only admission (`min_probability`,
+`min_expected_value`), `condition_risk`, and `signal_cooldown_seconds`. It
+leaves the package, canonical 8-band table, account stake mode, martingale
+ladder, and position limits unchanged. Effective threshold is
+`max(package filter threshold, admission.min_probability)`; a tier floor below
+the payout break-even fails closed. Tiers are pinned per asset through
+`signal_sets.<tiered>.risk_profiles` and are static for the run.
+`runner.py check` shows `tier=`, `tier_profile=`, `admission_floor=`, and
+`cooldown=`; the decision journal `profile` block and v5 `model_receipt` carry
+the same identity.
 
 The local untracked `settings.test.json` has a `trained_v5` signal set and a
 `v5_fixture` demo account wired to synthetic fixture packages under

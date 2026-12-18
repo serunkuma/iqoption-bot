@@ -147,6 +147,78 @@ class LaneSetSelectionTest(unittest.TestCase):
         self.assertEqual(0, otc.execution.max_open_trades)
         self.assertEqual(3, otc.configured_max_open_trades)
 
+    def test_lane_set_exclude_resolution_and_validation(self) -> None:
+        base = dict(account="tournament2", repo_root=ROOT)
+        baseline = load_settings(
+            "settings.json",
+            **base,
+            lane_set="non_otc",
+            enforce_lane_selection=True,
+        )
+        excluded = load_settings(
+            "settings.json",
+            **base,
+            lane_set="non_otc",
+            exclude_lanes=["USOUSD_op"],
+            enforce_lane_selection=True,
+        )
+        self.assertEqual(
+            tuple(symbol for symbol in baseline.symbols if symbol != "USOUSD_op"),
+            excluded.symbols,
+        )
+        self.assertEqual(("USOUSD_op",), excluded.excluded_lanes)
+        self.assertEqual("non_otc", excluded.lane_set_name)
+        self.assertEqual("lane_set", excluded.lane_selection_source)
+        self.assertEqual(baseline.lane_set_sha256, excluded.lane_set_sha256)
+        # Excluding the third trading lane clamps effective max_open_trades to 2.
+        self.assertEqual(2, excluded.execution.max_open_trades)
+        self.assertEqual(3, excluded.configured_max_open_trades)
+
+        otc = load_settings(
+            "settings.json",
+            **base,
+            lane_set="otc",
+            exclude_lanes=["ETHUSD_OTC"],
+            enforce_lane_selection=True,
+        )
+        self.assertEqual(6, len(otc.lanes))
+        self.assertNotIn("ETHUSD_OTC", otc.symbols)
+        self.assertEqual(("ETHUSD_OTC",), otc.excluded_lanes)
+
+        bad_cases = [
+            dict(lane_set="non_otc", exclude_lanes=["GHOST"]),
+            dict(lane_set="non_otc", exclude_lanes=["DOTUSD_OTC"]),
+            dict(lane_set="non_otc", exclude_lanes=["USOUSD_op", "USOUSD_op"]),
+            dict(lane_set="non_otc", exclude_lanes=[""]),
+            dict(lane_set="non_otc", exclude_lanes=[]),
+            dict(
+                lane_set="non_otc",
+                exclude_lanes=[
+                    "EU50_N",
+                    "FR40_N",
+                    "GER30_N",
+                    "UK100_N",
+                    "HK33_N",
+                    "US2000_N",
+                    "XAUUSD_op",
+                    "USOUSD_op",
+                    "AXY",
+                    "BTCUSD_op",
+                ],
+            ),
+            dict(exclude_lanes=["US2000_N"]),
+            dict(lane_names=["US2000_N"], exclude_lanes=["US2000_N"]),
+        ]
+        for kwargs in bad_cases:
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(SettingsError):
+                    load_settings(
+                        "settings.json",
+                        **base,
+                        enforce_lane_selection=True,
+                        **kwargs,
+                    )
+
     def test_lane_selection_validation(self) -> None:
         base = dict(account="tournament2", repo_root=ROOT)
         with self.assertRaises(SettingsError):
@@ -273,15 +345,89 @@ class LaneSetSelectionTest(unittest.TestCase):
         self.assertIn("lanes=0 collect_only_lanes=7 max_open_trades=0", text)
         self.assertIn("DOTUSD_OTC", text)
 
+    def test_runner_cli_exclude_validation_and_check(self) -> None:
+        self.assertEqual(
+            2,
+            runner.main(
+                ["check", "tournament2", "--exclude", "ETHUSD_OTC"]
+            ),
+        )
+        self.assertEqual(
+            2,
+            runner.main(
+                [
+                    "check",
+                    "tournament2",
+                    "--lanes",
+                    "DOTUSD_OTC",
+                    "--exclude",
+                    "DOTUSD_OTC",
+                ]
+            ),
+        )
+        otc_symbols = [
+            "DOTUSD_OTC",
+            "LTCUSD_OTC",
+            "SOLUSD_OTC",
+            "ETHUSD_OTC",
+            "TRON_OTC",
+            "XPTUSD_OTC",
+            "COFFEE_OTC",
+        ]
+        bad_excludes = [
+            [""],
+            ["ETHUSD_OTC,ETHUSD_OTC"],
+            ["GHOST"],
+            ["US2000_N"],
+            [",".join(otc_symbols)],
+        ]
+        for exclude_args in bad_excludes:
+            with self.subTest(exclude_args=exclude_args):
+                argv = ["check", "tournament2", "--lane-set", "otc"]
+                for item in exclude_args:
+                    argv.extend(["--exclude", item])
+                self.assertEqual(2, runner.main(argv))
+        out = __import__("io").StringIO()
+        from contextlib import redirect_stdout
+
+        with redirect_stdout(out):
+            code = runner.main(
+                [
+                    "check",
+                    "tournament2",
+                    "--lane-set",
+                    "otc",
+                    "--exclude",
+                    "ETHUSD_OTC",
+                    "--exclude",
+                    "XPTUSD_OTC,SOLUSD_OTC",
+                ]
+            )
+        self.assertEqual(0, code)
+        text = out.getvalue()
+        self.assertIn("lanes=0 collect_only_lanes=4 max_open_trades=0", text)
+        self.assertIn(
+            "excluded lanes: ETHUSD_OTC, XPTUSD_OTC, SOLUSD_OTC", text
+        )
+        self.assertNotIn("lane ETHUSD_OTC:", text)
+
     def test_collector_only_runner_path_with_fake_client(self) -> None:
         path = _write_real_settings_copy(
             self.root, port=free_port(), account="tournament2"
         )
+        excluded = [
+            "ETHUSD_OTC",
+            "SOLUSD_OTC",
+            "TRON_OTC",
+            "XPTUSD_OTC",
+            "COFFEE_OTC",
+        ]
         settings = load_settings(
             path,
             account="tournament2",
             repo_root=ROOT,
-            lane_names=["DOTUSD_OTC", "LTCUSD_OTC"],
+            lane_set="otc",
+            exclude_lanes=excluded,
             enforce_lane_selection=True,
         )
 
@@ -343,6 +489,11 @@ class LaneSetSelectionTest(unittest.TestCase):
             ["DOTUSD_OTC", "LTCUSD_OTC"],
             [item["symbol"] for item in payload["collectors"]],
         )
+        self.assertEqual(
+            ["DOTUSD_OTC", "LTCUSD_OTC"], payload["lanes_selected"]
+        )
+        self.assertEqual("otc", payload["lane_set_name"])
+        self.assertEqual(excluded, payload["excluded_lanes"])
         self.assertEqual(0, payload["execution"]["max_open_trades"])
 
 
@@ -367,6 +518,7 @@ class MultiRunRegistryTest(unittest.TestCase):
             lane_set_path="config/lane_sets/non_otc.json",
             lane_set_sha256="abc",
             lane_selection_source="lane_set",
+            excluded_lanes=["AXY"],
             lanes=["US2000_N", "XAUUSD_op"],
             trading_lanes=["US2000_N", "XAUUSD_op"],
             collect_only_lanes=[],
@@ -389,6 +541,13 @@ class MultiRunRegistryTest(unittest.TestCase):
         rows = list_active_runners(self.settings)
         self.assertEqual(["run-a", "run-b"], sorted(row["run_id"] for row in rows))
         self.assertEqual({"non_otc", "otc"}, {row["lane_set"] for row in rows})
+        self.assertEqual(
+            {"run-a": ["AXY"], "run-b": []},
+            {
+                row["run_id"]: row["excluded_lanes"]
+                for row in rows
+            },
+        )
         unregister_active_runner(self.settings, port=8768, run_id="run-a")
         rows = list_active_runners(self.settings)
         self.assertEqual(["run-b"], [row["run_id"] for row in rows])
@@ -627,6 +786,84 @@ class AccountCoordinatorTest(unittest.IsolatedAsyncioTestCase):
         lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(42, lines[-1]["request_id"])
 
+    async def test_reconfigure_switches_martingale_to_dynamic_when_flat(self) -> None:
+        port = free_port()
+        path = _write_real_settings_copy(
+            self.root, port=port, account="tournament2"
+        )
+        coordinator = AccountCoordinator(
+            load_settings(path, account="tournament2", repo_root=ROOT)
+        )
+        first = await coordinator.admit_order(
+            run_id="r1",
+            symbol="US2000_N",
+            stake=3.0,
+            direction="CALL",
+            mode="martingale",
+        )
+        self.assertTrue(first["allowed"])
+        self.assertEqual("ladder", first["kind"])
+        self.assertEqual(3.0, first["stake"])
+        # Reconfigure must fail closed while an order is pending/open.
+        blocked_settings = load_settings(path, account="tournament2", repo_root=ROOT)
+        blocked = await coordinator.reconfigure(blocked_settings)
+        self.assertFalse(blocked["ok"])
+        self.assertEqual("coordinator_has_open_orders", blocked["error"])
+        await coordinator.confirm_order(
+            first["token"],
+            symbol="US2000_N",
+            trade_id="t1",
+            option_id=9001,
+            direction="CALL",
+            stake=3.0,
+        )
+        loss = await coordinator.settle_order(
+            first["token"],
+            symbol="US2000_N",
+            trade_id="t1",
+            option_id=9001,
+            outcome="loss",
+            profit=-3.0,
+            stake=3.0,
+            at=time.time(),
+        )
+        self.assertEqual("level_up", loss["policy_outcome"])
+        self.assertEqual(2, loss["state"]["current_level"])
+        # Edit the copied settings: martingale off, dynamic sizing on.
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        account = payload["accounts"]["tournament2"]
+        account["stake_mode"] = "dynamic"
+        account["dynamic_stake"] = {
+            "enabled": True,
+            "max_multiplier": 2.0,
+            "max_stake": 6.0,
+            "max_stake_pct_balance": 0.0,
+            "stake_step": 0.01,
+        }
+        account["martingale"]["enabled"] = False
+        path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        new_settings = load_settings(path, account="tournament2", repo_root=ROOT)
+        reconfigured = await coordinator.reconfigure(new_settings)
+        self.assertTrue(reconfigured["ok"])
+        self.assertTrue(reconfigured["reconfigured"])
+        self.assertFalse(reconfigured["martingale_enabled"])
+        self.assertEqual("dynamic", reconfigured["stake_mode"])
+        admit = await coordinator.admit_order(
+            run_id="r2",
+            symbol="XAUUSD_op",
+            stake=4.5,
+            direction="PUT",
+            mode="dynamic",
+        )
+        self.assertTrue(admit["allowed"])
+        self.assertEqual("standard", admit["kind"])
+        self.assertFalse(admit["ladder_eligible"])
+        self.assertEqual(4.5, admit["stake"])
+        self.assertEqual(1, admit["level"])
+        risk = await coordinator.risk_state("XAUUSD_op")
+        self.assertEqual("dynamic", risk["stake_mode"])
+        self.assertEqual(3.0, risk["base_stake"])
+
 
 class DaemonIntegrationTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
@@ -854,6 +1091,7 @@ class DaemonIntegrationTest(unittest.IsolatedAsyncioTestCase):
                 "lanes": [{"symbol": "US2000_N"}],
                 "collectors": [{"symbol": "DOTUSD_OTC"}],
                 "lane_set_name": "non_otc",
+                "excluded_lanes": ["AXY"],
                 "halted": False,
             }
         )
@@ -883,6 +1121,13 @@ class DaemonIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(2, message["runner_count"])
         self.assertEqual({"non_otc", "otc"}, set(message["lane_sets"]))
         self.assertEqual(2, len(message["runner_runs"]))
+        self.assertEqual(
+            {"run-a": ["AXY"], "run-b": []},
+            {
+                row["run_id"]: row["excluded_lanes"]
+                for row in message["runner_runs"]
+            },
+        )
         self.assertIsNotNone(message.get("daemon_collection"))
         self.assertIn("coordinator", message["daemon"])
         # Account stop over extension control broadcasts to all runners and
@@ -895,6 +1140,56 @@ class DaemonIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(account_marker.is_file())
         await client_a.close()
         await client_b.close()
+        await ext.close()
+
+    async def test_runner_configure_reloads_changed_settings_in_running_daemon(
+        self,
+    ) -> None:
+        ext = await self._extension()
+        client = RunnerBridgeClient(
+            port=self.port, run_id="run-cfg", subscriptions={1473}, all_frames=False
+        )
+        await client.connect(timeout=5)
+        self.assertTrue(client.coordinator_available)
+        self.assertTrue(self.service.coordinator.martingale_enabled)
+        path = Path(self.settings.source_path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        account = payload["accounts"]["tournament2"]
+        account["stake_mode"] = "dynamic"
+        account["dynamic_stake"] = {
+            "enabled": True,
+            "max_multiplier": 2.0,
+            "max_stake": 6.0,
+            "max_stake_pct_balance": 0.0,
+            "stake_step": 0.01,
+        }
+        account["martingale"]["enabled"] = False
+        path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        new_settings = load_settings(path, account="tournament2", repo_root=ROOT)
+        configured = await client.coordinator.configure(
+            settings_path=str(path),
+            settings_hash=new_settings.settings_hash(),
+        )
+        self.assertIsNotNone(configured)
+        self.assertTrue(configured["ok"])
+        self.assertTrue(configured["reconfigured"])
+        self.assertFalse(self.service.coordinator.martingale_enabled)
+        self.assertEqual(
+            "dynamic", self.service.coordinator.settings.execution.stake_mode
+        )
+        admit = await client.coordinator.admit_order(
+            run_id="run-cfg",
+            symbol="US2000_N",
+            stake=4.0,
+            direction="CALL",
+            mode="dynamic",
+        )
+        self.assertTrue(admit["allowed"])
+        self.assertEqual("standard", admit["kind"])
+        self.assertFalse(admit["ladder_eligible"])
+        self.assertEqual(4.0, admit["stake"])
+        self.assertEqual(1, admit["level"])
+        await client.close()
         await ext.close()
 
     async def test_asset_collection_lease_standby_and_takeover(self) -> None:

@@ -236,6 +236,11 @@ class TriggerEngine:
             if calibration.mode == "manual"
             else None
         )
+        self._trained_profile_meta: Optional[dict[str, Any]] = (
+            self._static_trained_profile_meta(calibration)
+            if calibration.mode == "trained"
+            else None
+        )
         # Shared static condition-risk controller/state for this trigger/run.
         self._condition_controller = ConditionRiskController(
             getattr(calibration, "condition_risk", None) or {}
@@ -266,6 +271,29 @@ class TriggerEngine:
                 meta["calibration_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
             except OSError:
                 pass
+        return meta
+
+    def _static_trained_profile_meta(self, calibration: Any) -> Dict[str, Any]:
+        tier = getattr(calibration, "trained_tier", None)
+        profile_id = getattr(calibration, "trained_profile_id", None)
+        admission = getattr(calibration, "trained_admission", None)
+        if not tier and not profile_id and not admission:
+            return {}
+        meta: Dict[str, Any] = {
+            "profile_id": str(profile_id or tier or "trained-tier"),
+            "tier": tier,
+            "static": True,
+            "selection_reason": "startup_pinned",
+            "admission": (
+                dict(admission) if isinstance(admission, Mapping) else {}
+            ),
+            "signal_cooldown_seconds": float(
+                getattr(calibration, "signal_cooldown_seconds", 60.0)
+            ),
+        }
+        condition_risk = getattr(calibration, "condition_risk", None)
+        if isinstance(condition_risk, Mapping) and condition_risk.get("profile_id"):
+            meta["risk_profile_id"] = condition_risk.get("profile_id")
         return meta
 
     def update_from_context(self, tick: TickData, state: RuntimeState) -> None:
@@ -1403,7 +1431,11 @@ class TriggerEngine:
                         else {}
                     ),
                     model_opinion=model_opinion,
-                    profile=dict(self._manual_profile_meta or {}),
+                    profile=dict(
+                        self._manual_profile_meta
+                        or self._trained_profile_meta
+                        or {}
+                    ),
                     policy=dict(pb.get("policy") or {}) if isinstance(pb, Mapping) else {},
                     decision_source=decision_source,
                     operator_note="",
@@ -1587,6 +1619,18 @@ class TriggerEngine:
         if payout <= 0.0:
             payout = float(engine.payout_rate)
         cooldown = float(getattr(self.calibration, "signal_cooldown_seconds", 60.0))
+        admission = getattr(self.calibration, "trained_admission", None)
+        admission = dict(admission) if isinstance(admission, Mapping) else {}
+        min_probability = admission.get("min_probability")
+        min_expected_value = admission.get("min_expected_value")
+        package_threshold = float(engine.filter_threshold)
+        effective_threshold = package_threshold
+        if min_probability is not None:
+            effective_threshold = max(
+                effective_threshold, float(min_probability)
+            )
+        tier_name = getattr(self.calibration, "trained_tier", None)
+        tier_profile_id = getattr(self.calibration, "trained_profile_id", None)
         candidate_policy = str(
             getattr(engine, "candidate_policy", CANDIDATE_POLICY_FULL)
         )
@@ -1666,8 +1710,20 @@ class TriggerEngine:
                             probability=probability,
                             directional_probability=prediction.up_score,
                             filter_raw_score=raw_score,
-                            threshold=float(engine.filter_threshold),
+                            threshold=float(effective_threshold),
                         )
+                        if model_receipt is not None and (
+                            tier_name or tier_profile_id or admission
+                        ):
+                            model_receipt["package_threshold"] = round(
+                                float(package_threshold), 6
+                            )
+                            if tier_name:
+                                model_receipt["tier"] = tier_name
+                            if tier_profile_id:
+                                model_receipt["tier_profile_id"] = tier_profile_id
+                            if admission:
+                                model_receipt["admission"] = dict(admission)
                         filter_features = dict(v5_features)
                     except (ValueError, InsufficientFeatureData) as exc:
                         self._bump(state, "abstain:features_unavailable")
@@ -1713,8 +1769,13 @@ class TriggerEngine:
                         }
                         continue
                 expected_value = probability * (1.0 + payout) - 1.0
-                threshold = float(engine.filter_threshold)
-                passed = (not cooling) and probability >= threshold
+                threshold = effective_threshold
+                threshold_ok = probability >= threshold
+                expected_value_ok = (
+                    min_expected_value is None
+                    or expected_value + 1e-6 >= float(min_expected_value)
+                )
+                passed = (not cooling) and threshold_ok and expected_value_ok
                 candidates.append(
                     {
                         "event": event,
@@ -1730,6 +1791,7 @@ class TriggerEngine:
                         "probability": probability,
                         "expected_value": float(expected_value),
                         "threshold": threshold,
+                        "package_threshold": package_threshold,
                         "payout": payout,
                         "cooling": bool(cooling),
                         "key": key,
@@ -1822,6 +1884,7 @@ class TriggerEngine:
                 "filter_raw_score": float(item["raw_score"]),
                 "filter_probability": float(item["probability"]),
                 "filter_threshold": float(item["threshold"]),
+                "package_filter_threshold": float(package_threshold),
                 "expected_value": float(item["expected_value"]),
                 "payout_rate": float(payout),
                 "admitted": item["action"] == "place",
@@ -1831,6 +1894,12 @@ class TriggerEngine:
                 "package_version": engine.version,
                 "candidate_policy": candidate_policy,
             }
+            if tier_name:
+                trained_opinion["trained_tier"] = tier_name
+            if tier_profile_id:
+                trained_opinion["trained_profile_id"] = tier_profile_id
+            if admission:
+                trained_opinion["trained_admission"] = dict(admission)
             if is_v5:
                 trained_opinion.update(
                     {
@@ -2248,6 +2317,7 @@ class TriggerEngine:
                 "filter_raw_score": best["raw_score"],
                 "filter_calibrated_probability": probability,
                 "filter_threshold": best["threshold"],
+                "package_filter_threshold": package_threshold,
                 "expected_value": best["expected_value"],
                 "payout_rate": payout,
                 "package_version": engine.version,
@@ -2268,6 +2338,17 @@ class TriggerEngine:
                 "reentry_chain": policy.chain,
                 "reentry_sequence_before": policy.snapshot(),
                 "trained_package": True,
+                **(
+                    {"trained_tier": tier_name} if tier_name else {}
+                ),
+                **(
+                    {"trained_profile_id": tier_profile_id}
+                    if tier_profile_id
+                    else {}
+                ),
+                **(
+                    {"trained_admission": dict(admission)} if admission else {}
+                ),
                 "live_override": bool(live_override_active),
                 "live_override_reason": (
                     self.calibration.live_override_reason

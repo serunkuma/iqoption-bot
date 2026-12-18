@@ -9,7 +9,7 @@ and the two engines never stack.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
 from engines.signal.calibration import Calibration, resolve_calibration
 from engines.signal.packages import TrainedPackageInfo, resolve_trained_package
@@ -51,6 +51,7 @@ def build_lane(settings: Settings) -> SignalLane:
     calibration = resolve_calibration(settings)
     package = resolve_trained_package(settings, calibration)
     _validate_payout(settings, calibration)
+    _validate_trained_tier(settings, calibration, package)
     trigger = _build_trigger(settings, calibration)
     return SignalLane(
         engine=settings.signal.engine,
@@ -81,3 +82,32 @@ def _validate_payout(settings: Settings, calibration: Calibration) -> None:
             f"{settings.signal.engine} payout floor {float(floor):.4f}; "
             "every candidate would abstain"
         )
+
+
+def _validate_trained_tier(
+    settings: Settings,
+    calibration: Calibration,
+    package: Optional[TrainedPackageInfo],
+) -> None:
+    if getattr(settings.signal, "mode", "") != "trained":
+        return
+    tier = getattr(calibration, "trained_tier", None)
+    admission = getattr(calibration, "trained_admission", None)
+    if tier is None and not admission:
+        return
+    if package is None:
+        raise SettingsError("trained tier profile requires a trained package")
+    admission = dict(admission) if isinstance(admission, Mapping) else {}
+    min_probability = admission.get("min_probability")
+    if min_probability is not None:
+        payout = package.payout_rate
+        if payout is None:
+            payout = settings.execution.payout
+        if payout is not None and float(payout) > 0:
+            breakeven = 1.0 / (1.0 + float(payout))
+            if float(min_probability) + 1e-6 < breakeven:
+                raise SettingsError(
+                    f"trained tier {tier or 'profile'!r} admission "
+                    f"min_probability {float(min_probability):.6f} is below "
+                    f"the package payout break-even {breakeven:.6f}"
+                )

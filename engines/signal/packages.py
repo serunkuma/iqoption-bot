@@ -35,6 +35,8 @@ class TrainedPackageInfo:
     artifact_schema_version: Optional[int] = None
     model_generation: str = ""
     feature_schema_version: str = ""
+    payout_rate: Optional[float] = None
+    filter_threshold: Optional[float] = None
 
 
 def resolve_trained_package(
@@ -118,6 +120,22 @@ def _resolve_event(
         raise SettingsError(
             f"trained event package failed preflight at {artifact_path}: {exc}"
         ) from exc
+    filter_meta = metadata.get("filter")
+    filter_meta = filter_meta if isinstance(filter_meta, Mapping) else {}
+    raw_threshold = filter_meta.get("threshold")
+    raw_payout = (
+        metadata.get("payout_rate")
+        or filter_meta.get("payout_rate")
+        or manifest.get("payout_rate")
+    )
+    try:
+        filter_threshold = (
+            float(raw_threshold) if raw_threshold is not None else None
+        )
+        payout_rate = float(raw_payout) if raw_payout is not None else None
+    except (TypeError, ValueError):
+        filter_threshold = None
+        payout_rate = None
     return TrainedPackageInfo(
         engine="event_driven",
         manifest_path=manifest_path,
@@ -134,6 +152,8 @@ def _resolve_event(
             or metadata.get("directional_feature_schema_version")
             or ""
         ),
+        payout_rate=payout_rate,
+        filter_threshold=filter_threshold,
     )
 
 

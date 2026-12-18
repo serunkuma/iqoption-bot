@@ -354,6 +354,7 @@ class BridgeDaemon(ExtensionBridge):
             "lane_set_path": status.get("lane_set_path"),
             "lane_set_sha256": status.get("lane_set_sha256"),
             "lane_selection_source": status.get("lane_selection_source"),
+            "excluded_lanes": list(status.get("excluded_lanes") or []),
             "lanes": list(
                 status.get("lanes_selected")
                 or [

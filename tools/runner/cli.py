@@ -103,6 +103,7 @@ def _stop(args) -> int:
                 "port": row.get("port"),
                 "run_id": row.get("run_id"),
                 "lane_set": row.get("lane_set"),
+                "excluded_lanes": list(row.get("excluded_lanes") or []),
                 "lanes": list(row.get("lanes") or []),
                 "stale": bool(row.get("stale")),
             }

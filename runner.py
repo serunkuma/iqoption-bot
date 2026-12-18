@@ -649,6 +649,7 @@ def _heartbeat_payload(
         ),
         "lane_set_sha256": getattr(settings, "lane_set_sha256", None),
         "lane_selection_source": getattr(settings, "lane_selection_source", "catalog"),
+        "excluded_lanes": list(getattr(settings, "excluded_lanes", ()) or ()),
         "lanes_selected": [lane.asset.symbol for lane in getattr(settings, "lanes", ())],
         "configured_max_open_trades": int(
             getattr(
@@ -1715,6 +1716,26 @@ async def _run_paper_async(
             coordinator = getattr(client, "coordinator", None)
             if coordinator is not None:
                 try:
+                    configure_result = await coordinator.configure(
+                        settings_path=str(settings.source_path),
+                        settings_hash=settings.settings_hash(),
+                    )
+                except Exception as exc:
+                    raise SettingsError(
+                        f"coordinator configuration sync failed: {exc}"
+                    ) from exc
+                if not isinstance(configure_result, Mapping) or not configure_result.get(
+                    "ok"
+                ):
+                    detail = (
+                        configure_result.get("error")
+                        if isinstance(configure_result, Mapping)
+                        else "coordinator unavailable"
+                    )
+                    raise SettingsError(
+                        f"coordinator configuration sync failed: {detail}"
+                    )
+                try:
                     await coordinator.reset_ladder("startup_reset")
                 except Exception:
                     LOGGER.exception("startup martingale ladder reset failed")
@@ -1735,6 +1756,7 @@ async def _run_paper_async(
             lane_set_path=settings.lane_set_path,
             lane_set_sha256=settings.lane_set_sha256,
             lane_selection_source=settings.lane_selection_source,
+            excluded_lanes=list(settings.excluded_lanes),
             lanes=[lane.symbol for lane in settings.lanes],
             trading_lanes=[
                 lane.symbol
@@ -2060,6 +2082,10 @@ def _run_check(settings: Settings) -> int:
         f"min_payout={int(settings.execution.min_payout)} "
         f"kill_switch={settings.execution.kill_switch_path}"
     )
+    if settings.excluded_lanes:
+        print(
+            "excluded lanes: " + ", ".join(settings.excluded_lanes)
+        )
     for plan in plans:
         lane = plan.lane
         calibration = plan.calibration
@@ -2076,6 +2102,27 @@ def _run_check(settings: Settings) -> int:
         )
         floor = getattr(calibration, "payout_floor", None)
         floor_text = f" floor={float(floor):.4f}" if floor is not None else ""
+        tier = getattr(calibration, "trained_tier", None)
+        trained_profile_id = getattr(calibration, "trained_profile_id", None)
+        trained_admission = getattr(calibration, "trained_admission", None)
+        tier_text = ""
+        if tier or trained_profile_id or trained_admission:
+            admission = (
+                trained_admission
+                if isinstance(trained_admission, dict)
+                else dict(trained_admission or {})
+            )
+            floor_value = admission.get("min_probability")
+            ev_value = admission.get("min_expected_value")
+            tier_text = (
+                f" tier={tier or 'n/a'}"
+                f" tier_profile={trained_profile_id or 'n/a'}"
+                f" admission_floor="
+                f"{'n/a' if floor_value is None else format(float(floor_value), 'g')}"
+                f" admission_min_ev="
+                f"{'n/a' if ev_value is None else format(float(ev_value), 'g')}"
+                f" cooldown={float(getattr(calibration, 'signal_cooldown_seconds', 60.0)):g}s"
+            )
         effective_min = int(settings.execution.min_payout)
         if floor is not None:
             effective_min = max(effective_min, int(round(float(floor) * 100)))
@@ -2098,7 +2145,7 @@ def _run_check(settings: Settings) -> int:
             f"stake={plan.settings.execution.stake:g} "
             f"calibration={_calibration_label(plan.settings)} "
             f"signal_set={plan.settings.signal_set_name} "
-            f"{details}{schedule_text}"
+            f"{details}{tier_text}{schedule_text}"
         )
     for lane in collector_lanes:
         schedule = getattr(lane.asset, "schedule", None)
@@ -2405,6 +2452,7 @@ def _load(
     signal_only: bool = False,
     lane_set: Optional[str] = None,
     lane_names: Optional[list[str]] = None,
+    exclude_lanes: Optional[list[str]] = None,
 ) -> Settings:
     path = TEST_SETTINGS_FILE if test else SETTINGS_FILE
     return load_settings(
@@ -2415,6 +2463,7 @@ def _load(
         signal_only=signal_only,
         lane_set=lane_set,
         lane_names=lane_names,
+        exclude_lanes=exclude_lanes,
         enforce_lane_selection=True,
     )
 
@@ -2440,9 +2489,18 @@ def _add_lane_selection_args(parser: argparse.ArgumentParser) -> None:
         default=None,
         help="lane symbol to include (repeatable; max 10 total)",
     )
+    parser.add_argument(
+        "--exclude",
+        dest="exclude",
+        action="append",
+        default=None,
+        help="lane symbol to remove from --lane-set (repeatable; comma-separated; requires --lane-set)",
+    )
 
 
-def _lane_selection_args(args: argparse.Namespace) -> tuple[Optional[str], Optional[list[str]]]:
+def _lane_selection_args(
+    args: argparse.Namespace,
+) -> tuple[Optional[str], Optional[list[str]], Optional[list[str]]]:
     raw_sets = getattr(args, "lane_set", None)
     if isinstance(raw_sets, (list, tuple)):
         if len(raw_sets) > 1:
@@ -2467,7 +2525,22 @@ def _lane_selection_args(args: argparse.Namespace) -> tuple[Optional[str], Optio
     names = chunks if inline_provided else None
     if names is not None and not names:
         raise SettingsError("--lanes/--lane must select at least one lane")
-    return lane_set, names
+    raw_excludes = getattr(args, "exclude", None)
+    excluded: Optional[list[str]] = None
+    if raw_excludes is not None:
+        excluded = []
+        for raw in raw_excludes:
+            parts = [part.strip() for part in str(raw).split(",")]
+            if any(not part for part in parts):
+                raise SettingsError("--exclude contains an empty lane symbol")
+            excluded.extend(parts)
+        if not excluded:
+            raise SettingsError("--exclude must name at least one lane")
+        if len(set(excluded)) != len(excluded):
+            raise SettingsError("--exclude contains duplicate symbols")
+        if lane_set is None:
+            raise SettingsError("--exclude may be used only with --lane-set")
+    return lane_set, names, excluded
 
 
 def _run_parser() -> argparse.ArgumentParser:
@@ -2607,7 +2680,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         args = run_parser.parse_args(args_list)
 
     try:
-        lane_set_arg, lane_names_arg = _lane_selection_args(args)
+        lane_set_arg, lane_names_arg, exclude_lanes_arg = _lane_selection_args(args)
         settings = _load(
             ROOT,
             args.account,
@@ -2618,6 +2691,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             else False,
             lane_set=lane_set_arg,
             lane_names=lane_names_arg,
+            exclude_lanes=exclude_lanes_arg,
         )
     except SettingsError as exc:
         LOGGER.error("settings error: %s", exc)

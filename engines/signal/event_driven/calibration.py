@@ -14,7 +14,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Tuple
 
-from engines.risk.condition import validate_condition_risk
+from engines.risk.condition import (
+    validate_condition_risk,
+    validate_trained_admission,
+    validate_trained_tier,
+)
 
 from .context_card import ContextCardPolicy, ManualContextGate
 from .decision import (
@@ -76,6 +80,10 @@ class EventDrivenCalibration:
     profile_id: Optional[str] = None
     #: Static condition-aware risk envelope (allow/cautious/wait per condition).
     condition_risk: Mapping[str, Any] = field(default_factory=dict)
+    #: Optional pinned trained tier policy (admission + profile identity).
+    trained_tier: Optional[str] = None
+    trained_profile_id: Optional[str] = None
+    trained_admission: Mapping[str, Any] = field(default_factory=dict)
     sources: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
@@ -191,6 +199,19 @@ class EventDrivenCalibration:
             "condition_risk",
             validate_condition_risk(dict(self.condition_risk or {})),
         )
+        object.__setattr__(
+            self,
+            "trained_tier",
+            validate_trained_tier(self.trained_tier),
+        )
+        if self.trained_profile_id is not None:
+            profile = str(self.trained_profile_id).strip()
+            object.__setattr__(self, "trained_profile_id", profile or None)
+        object.__setattr__(
+            self,
+            "trained_admission",
+            validate_trained_admission(dict(self.trained_admission or {})),
+        )
         if self.profile_id is not None:
             profile_id = str(self.profile_id).strip()
             object.__setattr__(self, "profile_id", profile_id or None)
@@ -296,6 +317,9 @@ class EventDrivenCalibration:
             "fit_metadata": dict(self.fit_metadata),
             "profile_id": self.profile_id,
             "condition_risk": dict(self.condition_risk),
+            "trained_tier": self.trained_tier,
+            "trained_profile_id": self.trained_profile_id,
+            "trained_admission": dict(self.trained_admission),
         }
 
     def with_overrides(self, overrides: Mapping[str, Any]) -> "EventDrivenCalibration":
@@ -390,6 +414,9 @@ class EventDrivenCalibration:
             "fit_metadata",
             "profile_id",
             "condition_risk",
+            "trained_tier",
+            "trained_profile_id",
+            "trained_admission",
         }
         unknown = set(config) - known
         if unknown:
@@ -517,6 +544,17 @@ class EventDrivenCalibration:
                 else None
             ),
             condition_risk=dict(config.get("condition_risk") or {}),
+            trained_tier=(
+                str(config["trained_tier"])
+                if config.get("trained_tier") is not None
+                else None
+            ),
+            trained_profile_id=(
+                str(config["trained_profile_id"])
+                if config.get("trained_profile_id") is not None
+                else None
+            ),
+            trained_admission=dict(config.get("trained_admission") or {}),
             sources=sources,
         )
 

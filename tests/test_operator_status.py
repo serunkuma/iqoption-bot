@@ -210,7 +210,11 @@ class OperatorStatusTest(unittest.TestCase):
         stats = SessionStats(run_id="r1", mode="live", started_at=1000.0)
         stats.observe_balance(50.0)
         status = build_operator_status(
-            payload=self._payload(),
+            payload=self._payload(
+                lane_set_name="otc",
+                lane_selection_source="lane_set",
+                excluded_lanes=["ETHUSD_OTC"],
+            ),
             session_stats=stats,
             lanes=[lane],
             client=None,
@@ -219,6 +223,9 @@ class OperatorStatusTest(unittest.TestCase):
             now=1100.0,
         )
         self.assertEqual("warming_up", status["state"])
+        self.assertEqual("otc", status["lane_set_name"])
+        self.assertEqual("lane_set", status["lane_selection_source"])
+        self.assertEqual(["ETHUSD_OTC"], status["excluded_lanes"])
         self.assertEqual("WARMING UP", status["headline"])
         self.assertIn("6/8 candles", status["detail"])
         self.assertIn("5/7 tick-covered", status["detail"])

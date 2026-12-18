@@ -81,18 +81,47 @@ def _resolve_event(settings: Settings) -> EventDrivenCalibration:
             raise SettingsError(
                 f"invalid trained risk profile for {settings.asset.symbol}: {exc}"
             ) from exc
-        condition_risk = dict(risk_payload["condition_risk"])
-        condition_risk.setdefault("profile_id", risk_payload["profile_id"])
-        calibration = replace(calibration, condition_risk=condition_risk)
-        if risk_payload.get("probability_bands"):
-            calibration = replace(
-                calibration,
-                probability_bands=tuple(
-                    dict(band)
-                    for band in risk_payload["probability_bands"]
-                ),
-                band_derivation=dict(risk_payload.get("band_derivation") or {}),
+        profile_asset = risk_payload.get("asset")
+        if profile_asset not in (None, "", settings.asset.symbol):
+            raise SettingsError(
+                f"trained risk profile asset {profile_asset!r} does not match "
+                f"lane {settings.asset.symbol!r}"
             )
+        condition_risk = dict(risk_payload["condition_risk"])
+        condition_risk["profile_id"] = risk_payload["profile_id"]
+        updates: dict[str, object] = {"condition_risk": condition_risk}
+        if risk_payload.get("tier") is not None:
+            updates["trained_tier"] = risk_payload["tier"]
+        if risk_payload.get("profile_id"):
+            updates["trained_profile_id"] = risk_payload["profile_id"]
+        admission = dict(risk_payload.get("admission") or {})
+        if admission:
+            min_probability = admission.get("min_probability")
+            if min_probability is not None:
+                payout_floor = float(
+                    getattr(calibration, "payout_floor", 0.86) or 0.86
+                )
+                breakeven = 1.0 / (1.0 + payout_floor)
+                if float(min_probability) + 1e-6 < breakeven:
+                    raise SettingsError(
+                        f"trained tier admission min_probability "
+                        f"{float(min_probability):.6f} is below the payout "
+                        f"break-even {breakeven:.6f} for payout floor "
+                        f"{payout_floor:.4f}"
+                    )
+            updates["trained_admission"] = admission
+        cooldown = risk_payload.get("signal_cooldown_seconds")
+        if cooldown is not None:
+            updates["signal_cooldown_seconds"] = float(cooldown)
+        if risk_payload.get("probability_bands"):
+            updates["probability_bands"] = tuple(
+                dict(band)
+                for band in risk_payload["probability_bands"]
+            )
+            updates["band_derivation"] = dict(
+                risk_payload.get("band_derivation") or {}
+            )
+        calibration = replace(calibration, **updates)
     calibration = _apply_lane_tick_sizes(calibration, settings)
     asset = settings.asset.symbol
     try:

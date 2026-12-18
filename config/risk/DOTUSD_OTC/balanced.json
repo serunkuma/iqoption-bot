@@ -1,0 +1,92 @@
+{
+  "admission": {
+    "min_expected_value": 0.0,
+    "min_probability": 0.558478
+  },
+  "asset": "DOTUSD_OTC",
+  "condition_risk": {
+    "asset": "DOTUSD_OTC",
+    "conditions": {},
+    "default": {
+      "action": "allow",
+      "allow_martingale": false,
+      "cooldown_multiplier": 1.0,
+      "max_drawdown_usd": 22.0,
+      "max_losing_streak": 7
+    },
+    "profile_id": "DOTUSD_OTC-risk-balanced-v1",
+    "risk_budget": {
+      "max_drawdown_usd": 22.0,
+      "max_losing_streak": 7
+    },
+    "schema_version": "1.0.0",
+    "state_rules": {
+      "breach_action": "wait",
+      "reset": [
+        "condition_change",
+        "utc_day_rollover"
+      ],
+      "shadow_recovery": {
+        "breakeven": 0.543478,
+        "confidence": 0.8,
+        "min_shadow_trades": 8,
+        "prior_alpha": 1.0,
+        "prior_beta": 1.0
+      }
+    },
+    "taxonomy": {
+      "fallback": "deepest_supported_parent",
+      "levels": [
+        [
+          "volatility.state"
+        ],
+        [
+          "volatility.state",
+          "auction_state.label"
+        ],
+        [
+          "volatility.state",
+          "auction_state.label",
+          "walk_relation"
+        ]
+      ]
+    }
+  },
+  "fit_metadata": {
+    "admission_min_expected_value": 0.0,
+    "admission_min_probability": 0.558478,
+    "asset": "DOTUSD_OTC",
+    "breakeven": 0.543478,
+    "condition_risk_budget": {
+      "max_drawdown_usd": 22.0,
+      "max_losing_streak": 7
+    },
+    "dataset": "data\\event_datasets\\DOTUSD_OTC\\v5.jsonl",
+    "derivation": "trained_tier_profile_from_package_and_base_risk",
+    "evaluation": {
+      "candidates": 2110,
+      "coverage": 0.0009478672985781991,
+      "expected_value": -1.0,
+      "min_expected_value": 0.0,
+      "min_probability": 0.558478,
+      "passed": 2,
+      "payout_rate": 0.84,
+      "win_rate": 0.0
+    },
+    "note": "Trained tier policy: admission floor, condition-risk envelope, and signal cooldown only. Package, canonical probability bands, stake mode, martingale ladder, and position limits are unchanged. Evaluation metrics are in-sample diagnostics, not holdout/live evidence.",
+    "package_artifact": "data\\models\\event_v5\\DOTUSD_OTC\\v5",
+    "package_filter_threshold": 0.54,
+    "package_manifest": "data\\models\\DOTUSD_OTC\\v5.json",
+    "package_version": "v5",
+    "payout": 0.84,
+    "profile_id": "DOTUSD_OTC-risk-balanced-v1",
+    "provenance": "live_ticks",
+    "signal_cooldown_seconds": 60.0,
+    "source_split": "in_sample_package_evaluation_dataset",
+    "tier": "balanced"
+  },
+  "profile_id": "DOTUSD_OTC-risk-balanced-v1",
+  "schema_version": "1.0.0",
+  "signal_cooldown_seconds": 60.0,
+  "tier": "balanced"
+}

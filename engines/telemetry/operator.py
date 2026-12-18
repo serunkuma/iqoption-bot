@@ -597,6 +597,7 @@ def build_operator_status(
         "lane_set_path": payload.get("lane_set_path"),
         "lane_set_sha256": payload.get("lane_set_sha256"),
         "lane_selection_source": payload.get("lane_selection_source"),
+        "excluded_lanes": list(payload.get("excluded_lanes") or []),
         "lanes_selected": list(
             payload.get("lanes_selected") or []
         ),

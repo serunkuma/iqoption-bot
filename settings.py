@@ -47,6 +47,7 @@ class LaneSelection:
     lane_set_path: Optional[Path] = None
     lane_set_sha256: Optional[str] = None
     source: str = "catalog"
+    excluded_lanes: Tuple[str, ...] = ()
 
 
 def load_lane_set(spec: str | Path, root: Path) -> LaneSelection:
@@ -107,11 +108,27 @@ def resolve_lane_selection(
     root: Path,
     lane_set: Optional[str | Path] = None,
     lane_names: Optional[Sequence[str]] = None,
+    exclude_lanes: Optional[Sequence[str]] = None,
     enforce_max_lanes: bool = False,
 ) -> LaneSelection:
     """Resolve --lane-set / --lanes against the global catalog."""
     if lane_set is not None and lane_names is not None:
         raise SettingsError("--lane-set and --lanes/--lane are mutually exclusive")
+    if exclude_lanes is not None and lane_set is None:
+        raise SettingsError("--exclude may be used only with --lane-set")
+    excluded: Optional[Tuple[str, ...]] = None
+    if exclude_lanes is not None:
+        excluded_names: list[str] = []
+        for raw in exclude_lanes:
+            text = str(raw).strip()
+            if not text:
+                raise SettingsError("--exclude contains an empty lane symbol")
+            excluded_names.append(text)
+        if not excluded_names:
+            raise SettingsError("--exclude must name at least one lane")
+        if len(set(excluded_names)) != len(excluded_names):
+            raise SettingsError("--exclude contains duplicate symbols")
+        excluded = tuple(excluded_names)
     catalog_symbols = tuple(lane.symbol for lane in catalog)
     known = set(catalog_symbols)
     if lane_set is not None:
@@ -145,6 +162,36 @@ def resolve_lane_selection(
         raise SettingsError(
             f"unknown lane symbol(s) in selection: {', '.join(unknown)}; "
             f"known: {', '.join(catalog_symbols)}"
+        )
+    if excluded is not None:
+        unknown_excluded = [symbol for symbol in excluded if symbol not in known]
+        if unknown_excluded:
+            raise SettingsError(
+                f"unknown lane symbol(s) in --exclude: {', '.join(unknown_excluded)}; "
+                f"known: {', '.join(catalog_symbols)}"
+            )
+        selected_names = set(selection.names)
+        not_selected = [symbol for symbol in excluded if symbol not in selected_names]
+        if not_selected:
+            raise SettingsError(
+                f"excluded lane symbol(s) are not in lane set "
+                f"{selection.lane_set_name!r}: {', '.join(not_selected)}"
+            )
+        excluded_set = set(excluded)
+        remaining = tuple(
+            symbol for symbol in selection.names if symbol not in excluded_set
+        )
+        if not remaining:
+            raise SettingsError(
+                f"--exclude removes every lane from lane set {selection.lane_set_name!r}"
+            )
+        selection = LaneSelection(
+            names=remaining,
+            lane_set_name=selection.lane_set_name,
+            lane_set_path=selection.lane_set_path,
+            lane_set_sha256=selection.lane_set_sha256,
+            source=selection.source,
+            excluded_lanes=excluded,
         )
     return selection
 
@@ -522,6 +569,7 @@ class Settings:
     lane_set_path: Optional[Path] = None
     lane_set_sha256: Optional[str] = None
     lane_selection_source: str = "catalog"
+    excluded_lanes: Tuple[str, ...] = ()
     #: Account max_open_trades as declared (before clamping to selected lanes).
     configured_max_open_trades: int = 0
 
@@ -1370,6 +1418,7 @@ def load_settings(
     signal_only: bool = False,
     lane_set: Optional[str | Path] = None,
     lane_names: Optional[Sequence[str]] = None,
+    exclude_lanes: Optional[Sequence[str]] = None,
     enforce_lane_selection: bool = False,
 ) -> Settings:
     root = Path(repo_root) if repo_root is not None else Path.cwd()
@@ -1419,6 +1468,7 @@ def load_settings(
         root=root,
         lane_set=lane_set,
         lane_names=lane_names,
+        exclude_lanes=exclude_lanes,
         enforce_max_lanes=enforce_lane_selection,
     )
     # Preserve selection order exactly (including if catalog order differs).
@@ -1724,6 +1774,7 @@ def load_settings(
         lane_set_path=lane_selection.lane_set_path,
         lane_set_sha256=lane_selection.lane_set_sha256,
         lane_selection_source=lane_selection.source,
+        excluded_lanes=lane_selection.excluded_lanes,
         configured_max_open_trades=int(selected.max_open_trades),
     )
 
