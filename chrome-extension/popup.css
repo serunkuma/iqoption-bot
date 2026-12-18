@@ -607,6 +607,11 @@ body.detached #saveBridgePort.icon-button {
   color: var(--muted);
 }
 
+.event.event-halt,
+.event.event-halt .event-kind {
+  color: var(--red);
+}
+
 .footer {
   display: flex;
   justify-content: space-between;

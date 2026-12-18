@@ -782,6 +782,144 @@ class AccountCoordinatorTest(unittest.IsolatedAsyncioTestCase):
         persisted = json.loads(state_path.read_text(encoding="utf-8"))
         self.assertEqual(2, persisted["states"]["live:tournament2:ACCOUNT"]["level"])
 
+    async def test_start_run_clears_stale_halt_and_session_counters(self) -> None:
+        settings = self._settings()
+        coordinator = AccountCoordinator(settings)
+        await coordinator.halt(
+            "settlement_timeout",
+            scope="account",
+            source="runner_guard",
+            run_id="old-run",
+        )
+        coordinator.guard.settled_trades = 23
+        coordinator.guard.net_pnl = -1.02
+        await coordinator.halt("lane_timeout", scope="lane", symbol="XAUUSD_op", run_id="old-run")
+        snapshot = await coordinator.snapshot()
+        self.assertTrue(snapshot["halted"])
+        self.assertEqual("settlement_timeout", snapshot["halt_reason"])
+        self.assertEqual("account", snapshot["halt_scope"])
+        self.assertEqual("runner_guard", snapshot["halt_source"])
+        self.assertEqual("old-run", snapshot["halted_by_run_id"])
+        self.assertIn("XAUUSD_op", snapshot["lane_halts"])
+
+        result = await coordinator.start_run(run_id="new-run")
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["cleared"])
+        self.assertFalse(result["halted"])
+        self.assertEqual("settlement_timeout", result["previous_halt_reason"])
+        self.assertEqual("old-run", result["previous_halted_by_run_id"])
+        snapshot = await coordinator.snapshot()
+        self.assertFalse(snapshot["halted"])
+        self.assertIsNone(snapshot["halt_reason"])
+        self.assertIsNone(snapshot["halt_scope"])
+        self.assertIsNone(snapshot["halt_source"])
+        self.assertIsNone(snapshot["halted_by_run_id"])
+        self.assertEqual("new-run", snapshot["active_run_id"])
+        self.assertEqual({}, snapshot["lane_halts"])
+        self.assertEqual(0, snapshot["halts"]["settled_trades"])
+        self.assertEqual(0.0, snapshot["halts"]["net_pnl"])
+        admitted = await coordinator.admit_order(
+            run_id="new-run",
+            symbol="US2000_N",
+            stake=3,
+            direction="CALL",
+            mode="live",
+        )
+        self.assertTrue(admitted["allowed"])
+
+    async def test_start_run_refuses_to_clear_with_pending_order(self) -> None:
+        settings = self._settings()
+        coordinator = AccountCoordinator(settings)
+        admitted = await coordinator.admit_order(
+            run_id="old-run",
+            symbol="US2000_N",
+            stake=3,
+            direction="CALL",
+            mode="live",
+        )
+        self.assertTrue(admitted["allowed"])
+        await coordinator.halt(
+            "settlement_timeout",
+            source="runner_guard",
+            run_id="old-run",
+        )
+        result = await coordinator.start_run(run_id="new-run")
+        self.assertFalse(result["cleared"])
+        self.assertEqual("coordinator_has_open_orders", result["refused"])
+        self.assertTrue(result["halted"])
+        snapshot = await coordinator.snapshot()
+        self.assertTrue(snapshot["halted"])
+        self.assertEqual(1, snapshot["pending_orders"])
+
+    async def test_start_run_refuses_to_clear_with_other_runner(self) -> None:
+        settings = self._settings()
+        coordinator = AccountCoordinator(settings)
+        started = await coordinator.start_run(run_id="old-run")
+        self.assertTrue(started["ok"])
+        await coordinator.halt(
+            "settlement_timeout",
+            source="runner_guard",
+            run_id="old-run",
+        )
+        result = await coordinator.start_run(
+            run_id="new-run", other_active_runs=["old-run"]
+        )
+        self.assertFalse(result["cleared"])
+        self.assertEqual("other_active_runners", result["refused"])
+        self.assertTrue(result["halted"])
+        self.assertEqual(["old-run"], result["other_active_runs"])
+        snapshot = await coordinator.snapshot()
+        self.assertTrue(snapshot["halted"])
+        self.assertEqual("old-run", snapshot["active_run_id"])
+
+    async def test_start_run_same_run_keeps_current_halt(self) -> None:
+        settings = self._settings()
+        coordinator = AccountCoordinator(settings)
+        await coordinator.start_run(run_id="r1")
+        await coordinator.halt(
+            "settlement_timeout",
+            source="runner_guard",
+            run_id="r1",
+        )
+        result = await coordinator.start_run(run_id="r1")
+        self.assertFalse(result["cleared"])
+        self.assertEqual("run_already_active", result["refused"])
+        self.assertTrue(result["halted"])
+        snapshot = await coordinator.snapshot()
+        self.assertTrue(snapshot["halted"])
+        self.assertEqual("r1", snapshot["halted_by_run_id"])
+
+    async def test_start_run_rechecks_kill_switch_after_clearing(self) -> None:
+        settings = self._settings()
+        kill_path = Path(settings.execution.kill_switch_path)
+        kill_path.parent.mkdir(parents=True, exist_ok=True)
+        kill_path.write_text("halt\n", encoding="utf-8")
+        coordinator = AccountCoordinator(settings)
+        await coordinator.halt(
+            "settlement_timeout",
+            source="runner_guard",
+            run_id="old-run",
+        )
+        result = await coordinator.start_run(run_id="new-run")
+        self.assertTrue(result["cleared"])
+        self.assertTrue(result["halted"])
+        self.assertEqual("kill_switch", result["halt_reason"])
+        self.assertEqual("new-run", result["halted_by_run_id"])
+        snapshot = await coordinator.snapshot()
+        self.assertTrue(snapshot["halted"])
+        self.assertEqual("kill_switch", snapshot["halt_reason"])
+        self.assertEqual("kill_switch", snapshot["halt_source"])
+        self.assertEqual("new-run", snapshot["halted_by_run_id"])
+        denied = await coordinator.admit_order(
+            run_id="new-run",
+            symbol="US2000_N",
+            stake=3,
+            direction="CALL",
+            mode="live",
+        )
+        self.assertFalse(denied["allowed"])
+        self.assertEqual("kill_switch", denied["reason"])
+
     async def test_kill_switch_halts_and_blocks_all_lanes(self) -> None:
         settings = self._settings()
         kill_path = self.root / "data" / "trade" / "KILL"
@@ -1230,6 +1368,79 @@ class DaemonIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(4.0, admit["stake"])
         self.assertEqual(1, admit["level"])
         await client.close()
+        await ext.close()
+
+    async def test_daemon_start_run_clears_stale_coordinator_halt(self) -> None:
+        ext = await self._extension()
+        await self.service.coordinator.halt(
+            "settlement_timeout",
+            scope="account",
+            source="runner_guard",
+            run_id="old-run",
+        )
+        client = RunnerBridgeClient(
+            port=self.port,
+            run_id="new-run",
+            subscriptions={1473},
+            all_frames=False,
+        )
+        await client.connect(timeout=5)
+        self.assertIsNotNone(client.coordinator)
+        started = await client.coordinator.start_run(run_id="new-run")
+        self.assertIsNotNone(started)
+        assert started is not None
+        self.assertTrue(started["ok"])
+        self.assertTrue(started["cleared"])
+        self.assertFalse(started["halted"])
+        snapshot = await self.service.coordinator.snapshot()
+        self.assertFalse(snapshot["halted"])
+        self.assertEqual("new-run", snapshot["active_run_id"])
+        admitted = await client.coordinator.admit_order(
+            run_id="new-run",
+            symbol="US2000_N",
+            stake=3,
+            direction="CALL",
+            mode="live",
+        )
+        self.assertIsNotNone(admitted)
+        assert admitted is not None
+        self.assertTrue(admitted["allowed"])
+        await client.close()
+        await ext.close()
+
+    async def test_daemon_start_run_refuses_when_other_runner_active(self) -> None:
+        ext = await self._extension()
+        client_a = RunnerBridgeClient(
+            port=self.port,
+            run_id="run-a",
+            subscriptions={1473},
+            all_frames=False,
+        )
+        client_b = RunnerBridgeClient(
+            port=self.port,
+            run_id="run-b",
+            subscriptions={1474},
+            all_frames=False,
+        )
+        await client_a.connect(timeout=5)
+        await client_b.connect(timeout=5)
+        await self.service.coordinator.halt(
+            "settlement_timeout",
+            scope="account",
+            source="runner_guard",
+            run_id="run-a",
+        )
+        started = await client_b.coordinator.start_run(run_id="run-b")
+        self.assertIsNotNone(started)
+        assert started is not None
+        self.assertTrue(started["ok"])
+        self.assertFalse(started["cleared"])
+        self.assertEqual("other_active_runners", started["refused"])
+        self.assertEqual(["run-a"], started["other_active_runs"])
+        snapshot = await self.service.coordinator.snapshot()
+        self.assertTrue(snapshot["halted"])
+        await client_a.close()
+        await client_b.close()
         await ext.close()
 
     async def test_runner_configure_allows_lane_selected_settings(self) -> None:

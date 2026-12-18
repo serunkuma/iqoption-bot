@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional
 
 
@@ -404,6 +405,91 @@ def _progress_detail(warmup: Mapping[str, Any]) -> str:
     return " • ".join(parts)
 
 
+_HALT_REASON_HINTS = {
+    "settlement_timeout": "broker settlement could not be confirmed",
+    "settlement_error": "broker settlement failed",
+    "order_unconfirmed": "order confirmation was lost",
+    "order_timeout": "order confirmation timed out",
+    "kill_switch": "kill switch active",
+}
+
+
+def _halt_summary(
+    payload: Mapping[str, Any],
+    guard: Any = None,
+) -> Dict[str, Any]:
+    """Resolve one structured halt description for operator status."""
+
+    guard_map = guard if isinstance(guard, Mapping) else {}
+    payload_halted = bool(payload.get("halted"))
+    guard_halted = bool(guard_map.get("halted"))
+    active = bool(payload_halted or guard_halted)
+    reason_raw = guard_map.get("halt_reason") or payload.get("halt_reason")
+    reason = str(reason_raw) if reason_raw not in (None, "") else ("halted" if active else None)
+    scope = (
+        payload.get("halt_scope")
+        or guard_map.get("halt_scope")
+        or ("account" if active else None)
+    )
+    source = (
+        payload.get("halt_source")
+        or guard_map.get("halt_source")
+        or "runner_guard"
+    )
+    halt_run_id = payload.get("halt_run_id") or guard_map.get("halted_by_run_id")
+    halted_at = payload.get("halted_at")
+    if halted_at is None:
+        halted_at = guard_map.get("halted_at")
+    current_run = payload.get("run_id")
+    stale = bool(
+        active
+        and halt_run_id
+        and current_run
+        and str(halt_run_id) != str(current_run)
+    )
+    accepted_source = str(source or "runner_guard")
+    detail = ""
+    if active:
+        reason_text = str(reason or "unknown reason")
+        if stale:
+            detail = (
+                f"Account trading halted by previous run {halt_run_id}: "
+                f"{reason_text}. No new orders will be placed. Confirm the "
+                "account is flat, then restart the runner and bridge daemon."
+            )
+        elif reason_text == "kill_switch":
+            detail = (
+                "Trading halted: kill switch is active. "
+                "Remove the kill switch file to resume."
+            )
+        elif str(scope) == "lane":
+            detail = f"Lane trading halted: {reason_text}."
+        else:
+            hint = _HALT_REASON_HINTS.get(reason_text)
+            hint_text = f" ({hint})" if hint else ""
+            if accepted_source in ("runner_guard", "guard"):
+                source_label = "guard"
+            elif accepted_source in ("coordinator", "coordinator_halt"):
+                source_label = "coordinator"
+            else:
+                source_label = accepted_source
+            detail = (
+                f"Account trading halted by {source_label}: {reason_text}"
+                f"{hint_text}. No new orders will be placed."
+            )
+        reason = reason_text
+    return {
+        "active": active,
+        "scope": scope if active else None,
+        "reason": reason if active else None,
+        "source": accepted_source if active else None,
+        "run_id": halt_run_id if active else None,
+        "halted_at": halted_at if active else None,
+        "stale_previous_run": stale if active else False,
+        "detail": detail,
+    }
+
+
 def _overall_state(
     *,
     payload: Mapping[str, Any],
@@ -417,9 +503,7 @@ def _overall_state(
     mode = str(payload.get("mode") or "paper").upper()
     portfolio = payload.get("portfolio") or {}
     guard = portfolio.get("guard") if isinstance(portfolio, Mapping) else {}
-    halted = bool(payload.get("halted")) or bool(
-        guard.get("halted") if isinstance(guard, Mapping) else False
-    )
+    halt = _halt_summary(payload, guard)
     if runner_status != "running":
         return (
             "stopped",
@@ -434,16 +518,11 @@ def _overall_state(
             "MANUAL RECOVERY NEEDED",
             f"{names}: feed silent and automatic page reloads did not recover it.",
         )
-    if halted:
-        reason = (
-            guard.get("halt_reason")
-            if isinstance(guard, Mapping)
-            else None
-        ) or payload.get("halt_reason")
+    if halt["active"]:
         return (
             "halted",
             "TRADING HALTED",
-            f"Guard halted the lane: {reason or 'unknown reason'}.",
+            str(halt["detail"]),
         )
     if lanes and all(not bool(lane.get("market_open", True)) for lane in lanes):
         return (
@@ -531,6 +610,8 @@ def build_operator_status(
     warmup = dict(primary.get("warmup") or {})
     warmup["_rejection"] = primary.get("rejection")
     portfolio = payload.get("portfolio") or {}
+    guard = portfolio.get("guard") if isinstance(portfolio, Mapping) else {}
+    halt = _halt_summary(payload, guard)
     open_count = int(
         (portfolio.get("open_trades") if isinstance(portfolio, Mapping) else 0)
         or (1 if payload.get("active_trade") else 0)
@@ -570,7 +651,6 @@ def build_operator_status(
     if not isinstance(live_day, Mapping):
         live_day = None
     account = payload.get("account") or {}
-    guard = portfolio.get("guard") if isinstance(portfolio, Mapping) else {}
     extension = (
         extension_diagnostics(client, now=moment)
         if client is not None
@@ -582,6 +662,28 @@ def build_operator_status(
             "page_clients": [],
         }
     )
+    recent_events = [dict(event) for event in list(events or [])]
+    if halt["active"]:
+        recent_events = [
+            event
+            for event in recent_events[-11:]
+            if event.get("kind") != "trading_halted"
+        ]
+        blocker = {
+            "t": datetime.fromtimestamp(moment, timezone.utc).isoformat(),
+            "kind": "trading_halted",
+            "reason": halt["reason"],
+            "scope": halt["scope"],
+            "source": halt["source"],
+            "halted_at": halt["halted_at"],
+        }
+        if halt["run_id"] is not None:
+            blocker["run_id"] = halt["run_id"]
+        if halt["stale_previous_run"]:
+            blocker["stale_previous_run"] = True
+        recent_events.append(blocker)
+    else:
+        recent_events = recent_events[-12:]
     return {
         "schema_version": 1,
         "updated_at": moment,
@@ -602,8 +704,14 @@ def build_operator_status(
             payload.get("lanes_selected") or []
         ),
         "configured_max_open_trades": payload.get("configured_max_open_trades"),
-        "halted": bool(payload.get("halted")),
-        "halt_reason": payload.get("halt_reason"),
+        "halted": bool(halt["active"]),
+        "halt_reason": halt["reason"],
+        "halt_scope": halt["scope"],
+        "halt_source": halt["source"],
+        "halt_run_id": halt["run_id"],
+        "halted_at": halt["halted_at"],
+        "halt_stale_previous_run": bool(halt["stale_previous_run"]),
+        "blocking": dict(halt) if halt["active"] else None,
         "signal_mode": payload.get("signal_mode"),
         "stake_mode": payload.get("stake_mode"),
         "started_at": payload.get("started_at"),
@@ -652,10 +760,7 @@ def build_operator_status(
             if isinstance(payload.get("collection"), Mapping)
             else {}
         ),
-        "events": [
-            dict(event)
-            for event in list(events or [])[-12:]
-        ],
+        "events": recent_events,
         "counts": {
             "ticks": ticks,
             "signals": signals,

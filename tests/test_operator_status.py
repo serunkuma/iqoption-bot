@@ -302,6 +302,126 @@ class OperatorStatusTest(unittest.TestCase):
         self.assertEqual("needs_manual_recovery", status["state"])
         self.assertEqual("MANUAL RECOVERY NEEDED", status["headline"])
 
+    def test_stale_coordinator_halt_message_and_active_event(self) -> None:
+        lane = _fake_lane(
+            warmup={
+                "completed_candles": 8,
+                "covered_candles": 7,
+                "snapshot_ready": True,
+                "market_ready": True,
+                "tick_profiles_ready": True,
+                "warmup_reason": "",
+                "eta_seconds": 0.0,
+            }
+        )
+        guard = {
+            "halted": True,
+            "halt_reason": "settlement_timeout",
+            "halt_scope": "account",
+            "halt_source": "coordinator",
+            "halted_by_run_id": "old-run",
+            "halted_at": 123.0,
+        }
+        status = build_operator_status(
+            payload=self._payload(
+                run_id="new-run",
+                halted=True,
+                halt_reason="settlement_timeout",
+                halt_scope="account",
+                halt_source="coordinator",
+                halt_run_id="old-run",
+                halted_at=123.0,
+                portfolio={"open_trades": 0, "guard": guard},
+            ),
+            session_stats=SessionStats(run_id="new-run", mode="live", started_at=1000.0),
+            lanes=[lane],
+            now=1100.0,
+            events=[
+                {"t": "2026-12-14T20:00:00Z", "kind": "market_ready"},
+                {"t": "2026-12-14T20:00:10Z", "kind": "order_skipped"},
+            ],
+        )
+        self.assertEqual("halted", status["state"])
+        self.assertEqual("TRADING HALTED", status["headline"])
+        self.assertIn("previous run old-run", status["detail"])
+        self.assertIn("settlement_timeout", status["detail"])
+        self.assertIn("No new orders will be placed", status["detail"])
+        self.assertNotIn("halted the lane", status["detail"].lower())
+        self.assertTrue(status["halted"])
+        self.assertEqual("settlement_timeout", status["halt_reason"])
+        self.assertEqual("account", status["halt_scope"])
+        self.assertEqual("coordinator", status["halt_source"])
+        self.assertEqual("old-run", status["halt_run_id"])
+        self.assertTrue(status["halt_stale_previous_run"])
+        self.assertEqual("settlement_timeout", status["blocking"]["reason"])
+        last = status["events"][-1]
+        self.assertEqual("trading_halted", last["kind"])
+        self.assertEqual("settlement_timeout", last["reason"])
+        self.assertEqual("account", last["scope"])
+        self.assertEqual("coordinator", last["source"])
+        self.assertEqual("old-run", last["run_id"])
+        self.assertTrue(last["stale_previous_run"])
+
+    def test_current_run_halt_message_is_account_scoped(self) -> None:
+        guard = {
+            "halted": True,
+            "halt_reason": "settlement_timeout",
+            "halt_scope": "account",
+            "halt_source": "coordinator",
+            "halted_by_run_id": "r1",
+            "halted_at": 123.0,
+        }
+        status = build_operator_status(
+            payload=self._payload(
+                run_id="r1",
+                halted=True,
+                halt_reason="settlement_timeout",
+                halt_scope="account",
+                halt_source="coordinator",
+                halt_run_id="r1",
+                halted_at=123.0,
+                portfolio={"open_trades": 0, "guard": guard},
+            ),
+            session_stats=SessionStats(run_id="r1", mode="live", started_at=1000.0),
+            lanes=[_fake_lane()],
+            now=1100.0,
+            events=[{"t": "2026-12-14T20:01:00Z", "kind": "market_ready"}],
+        )
+        self.assertEqual("halted", status["state"])
+        self.assertIn("Account trading halted by coordinator", status["detail"])
+        self.assertIn("No new orders will be placed", status["detail"])
+        self.assertNotIn("previous run", status["detail"])
+        self.assertFalse(status["halt_stale_previous_run"])
+        self.assertEqual("trading_halted", status["events"][-1]["kind"])
+
+    def test_kill_switch_halt_message(self) -> None:
+        guard = {
+            "halted": True,
+            "halt_reason": "kill_switch",
+            "halt_scope": "account",
+            "halt_source": "kill_switch",
+            "halted_by_run_id": "r1",
+            "halted_at": 123.0,
+        }
+        status = build_operator_status(
+            payload=self._payload(
+                run_id="r1",
+                halted=True,
+                halt_reason="kill_switch",
+                halt_scope="account",
+                halt_source="kill_switch",
+                halt_run_id="r1",
+                halted_at=123.0,
+                portfolio={"open_trades": 0, "guard": guard},
+            ),
+            session_stats=SessionStats(run_id="r1", mode="live", started_at=1000.0),
+            lanes=[_fake_lane()],
+            now=1100.0,
+        )
+        self.assertEqual("halted", status["state"])
+        self.assertIn("kill switch is active", status["detail"])
+        self.assertIn("Remove the kill switch file", status["detail"])
+
 
 class StatusTransportTest(unittest.IsolatedAsyncioTestCase):
     async def test_publish_status_goes_to_extension_not_frame_sinks(self) -> None:

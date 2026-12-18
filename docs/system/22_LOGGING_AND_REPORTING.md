@@ -49,6 +49,7 @@ report reconciles the run against it.
 | `order_skipped` | a guard reason (open trade, account exposure, expiry, payout floor, cooldown) |
 | `settlement` | a trade resolved (paper or broker) |
 | `halt` | the guard stopped new orders, for every lane |
+| `halt_cleared` | startup `start_run` cleared a stale previous-run coordinator halt |
 | `lane_failed` | one lane's feed or runtime raised; the other lanes keep running |
 | `run_error` | startup failure |
 

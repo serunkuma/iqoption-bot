@@ -782,9 +782,30 @@ def _heartbeat_payload(
             ),
             None,
         )
+        halted_lane = next(
+            (
+                lane
+                for lane in lanes
+                if bool(getattr(getattr(lane.execution, "guard", None), "halted", False))
+            ),
+            None,
+        )
+        execution = getattr(halted_lane, "execution", None) if halted_lane is not None else None
+        payload["halt_scope"] = (
+            getattr(execution, "halt_scope", None) or ("account" if payload["halted"] else None)
+        )
+        payload["halt_source"] = (
+            getattr(execution, "halt_source", None) or ("runner_guard" if payload["halted"] else None)
+        )
+        payload["halt_run_id"] = getattr(execution, "halt_run_id", None)
+        payload["halted_at"] = getattr(execution, "halted_at", None)
     else:
         payload["halted"] = False
         payload["halt_reason"] = None
+        payload["halt_scope"] = None
+        payload["halt_source"] = None
+        payload["halt_run_id"] = None
+        payload["halted_at"] = None
     return payload
 
 
@@ -1762,6 +1783,56 @@ async def _run_paper_async(
                     raise SettingsError(
                         f"coordinator configuration sync failed: {detail}"
                     )
+                try:
+                    start_result = await coordinator.start_run(
+                        run_id=run_id, reason="startup_reset"
+                    )
+                except Exception:
+                    LOGGER.exception("coordinator start-run reset failed")
+                    start_result = None
+                if isinstance(start_result, Mapping):
+                    if start_result.get("ok"):
+                        if start_result.get("cleared"):
+                            LOGGER.warning(
+                                "[COORDINATOR] cleared stale halt reason=%s "
+                                "previous_run=%s previous_scope=%s previous_source=%s",
+                                start_result.get("previous_halt_reason"),
+                                start_result.get("previous_halted_by_run_id"),
+                                start_result.get("previous_halt_scope"),
+                                start_result.get("previous_halt_source"),
+                            )
+                            status.event(
+                                "halt_cleared",
+                                reason=start_result.get("previous_halt_reason"),
+                                source="coordinator",
+                                previous_run=start_result.get("previous_halted_by_run_id"),
+                                lane_halts=sorted(
+                                    (start_result.get("previous_lane_halts") or {}).keys()
+                                )
+                                or [],
+                            )
+                        elif start_result.get("refused"):
+                            LOGGER.warning(
+                                "[COORDINATOR] run-start reset did not clear halt: "
+                                "refused=%s reason=%s run=%s",
+                                start_result.get("refused"),
+                                start_result.get("halt_reason"),
+                                run_id,
+                            )
+                        if start_result.get("halted"):
+                            LOGGER.warning(
+                                "[COORDINATOR] account still halted at run start: "
+                                "reason=%s scope=%s source=%s halted_by_run=%s",
+                                start_result.get("halt_reason"),
+                                start_result.get("halt_scope"),
+                                start_result.get("halt_source"),
+                                start_result.get("halted_by_run_id"),
+                            )
+                    else:
+                        LOGGER.warning(
+                            "coordinator start_run failed: %s",
+                            start_result.get("error"),
+                        )
                 try:
                     await coordinator.reset_ladder("startup_reset")
                 except Exception:

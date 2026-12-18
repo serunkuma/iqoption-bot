@@ -940,6 +940,25 @@ class BridgeDaemonService:
         action = str(op or "").strip().lower()
         if action in ("configure", "configure_settings", "sync_settings"):
             return await self._configure_from_runner(fields, runner)
+        if action in ("start_run", "reset_run_state", "run_started"):
+            data = dict(fields or {})
+            caller = str(
+                data.get("run_id") or (runner or {}).get("run_id") or ""
+            )
+            data["run_id"] = caller
+            others = sorted(
+                {
+                    str(state.get("run_id") or "")
+                    for state in self.daemon.runners.values()
+                    if state is not runner
+                    and str(state.get("run_id") or "")
+                    and str(state.get("run_id") or "") != caller
+                }
+            )
+            data["other_active_runs"] = others
+            result = await self.coordinator.handle(action, data, runner)
+            self._schedule_coordinator_update()
+            return result
         result = await self.coordinator.handle(op, fields, runner)
         if action not in ("state", "status", "snapshot"):
             self._schedule_coordinator_update()

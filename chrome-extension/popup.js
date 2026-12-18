@@ -345,7 +345,8 @@ function renderRunnerRuns(status) {
   container.replaceChildren();
   const head = document.createElement("div");
   head.className = "small dim";
-  head.textContent = `${runs.length} runners on this account (${status.port || "-"})${status.halted ? " - HALTED" : ""}`;
+  const haltSuffix = status.halt_reason ? `: ${status.halt_reason}` : "";
+  head.textContent = `${runs.length} runners on this account (${status.port || "-"})${status.halted ? ` - HALTED${haltSuffix}` : ""}`;
   container.append(head);
   for (const run of runs) {
     const row = document.createElement("div");
@@ -353,7 +354,10 @@ function renderRunnerRuns(status) {
     const left = document.createElement("span");
     left.textContent = `${run.account_name || "-"} / ${run.lane_set || "inline"} (${(run.lanes || []).length} lanes)`;
     const right = document.createElement("span");
-    right.textContent = `${run.status || "-"}${run.halted ? " / HALTED" : ""} pid ${run.pid || "-"}`;
+    const runHalt = run.halted
+      ? ` / HALTED${run.halt_reason ? `: ${run.halt_reason}` : ""}`
+      : "";
+    right.textContent = `${run.status || "-"}${runHalt} pid ${run.pid || "-"}`;
     row.append(left, right);
     container.append(row);
   }
@@ -502,8 +506,19 @@ function renderStateCard(status, now, offline) {
   setText("footerHeartbeat", `heartbeat ${formatAge(age)}`);
 }
 
+function isHaltedStatus(status) {
+  return Boolean(status && (status.halted || String(status.state || "") === "halted"));
+}
+
+function haltedReasonText(status) {
+  const reason = status && status.halt_reason ? String(status.halt_reason) : "halted";
+  const scope = status && status.halt_scope ? `${String(status.halt_scope)} ` : "";
+  return `${scope}${reason}`.trim();
+}
+
 function renderWarmup(status) {
   const warmup = status.warmup || {};
+  const halted = isHaltedStatus(status);
   const completed = Number(warmup.completed_candles || 0);
   const required = Number(warmup.required_candles || 8);
   const covered = Number(warmup.covered_candles || 0);
@@ -516,7 +531,7 @@ function renderWarmup(status) {
   setText("warmupText", `Candles ${completed}/${required} · tick-covered ${covered}/${requiredCovered} · forming ${Number(warmup.forming_ticks || 0)} ticks`);
   const eta = Number(warmup.eta_seconds);
   if (warmup.market_ready) {
-    setText("warmupEta", "READY");
+    setText("warmupEta", halted ? "READY - HALTED" : "READY");
   } else if (Number.isFinite(eta) && eta > 0) {
     setText("warmupEta", `ETA ${formatDuration(eta)}`);
   } else {
@@ -526,7 +541,11 @@ function renderWarmup(status) {
   const flags = [
     ["checkSnapshot", Boolean(warmup.snapshot_ready), "Snapshot"],
     ["checkProfiles", Boolean(warmup.tick_profiles_ready), "Profiles"],
-    ["checkMarket", Boolean(warmup.market_ready), "Market ready"],
+    [
+      "checkMarket",
+      Boolean(warmup.market_ready),
+      halted ? "Market ready (data only)" : "Market ready",
+    ],
   ];
   for (const [id, ready, label] of flags) {
     const el = byId(id);
@@ -538,7 +557,10 @@ function renderWarmup(status) {
   const gate = rejection.gate ? String(rejection.gate).replaceAll("_", " ") : "—";
   const reason = rejection.reason || "";
   const gateLine = byId("gateLine");
-  if (warmup.market_ready) {
+  if (halted) {
+    gateLine.textContent = `Blocking: TRADING HALTED - ${haltedReasonText(status)} (no orders placed)`;
+    setClass(gateLine, "gate-line warn");
+  } else if (warmup.market_ready) {
     gateLine.textContent = reason ? `Current gate: ${gate} — ${reason}` : `Current gate: ${gate}`;
     setClass(gateLine, "gate-line");
   } else {
@@ -553,7 +575,10 @@ function renderWarmup(status) {
 
   const market = status.market || {};
   const marketPill = byId("marketPill");
-  if (market.open === false) {
+  if (halted) {
+    marketPill.textContent = "entries blocked";
+    setClass(marketPill, "mini-pill bad");
+  } else if (market.open === false) {
     marketPill.textContent = "market closed";
     setClass(marketPill, "mini-pill warn");
   } else if (market.entry_allowed === false) {
@@ -567,7 +592,9 @@ function renderWarmup(status) {
   if (market.configured === false) marketBits.push("no schedule configured");
   else {
     marketBits.push(market.open ? "market open" : "market closed");
-    marketBits.push(market.entry_allowed ? "entries allowed" : "entries blocked");
+    marketBits.push(
+      halted ? "entries blocked by trading halt" : market.entry_allowed ? "entries allowed" : "entries blocked"
+    );
     if (market.entry_buffer_seconds !== undefined) {
       marketBits.push(`buffer ${market.entry_buffer_seconds}s`);
     }
@@ -815,9 +842,12 @@ function renderRecovery(status) {
   ackEl.className = tone === "bad" ? "bad-text" : tone === "warn" ? "warn-text" : tone === "ok" ? "good-text" : "";
 
   const market = status.market || {};
+  const halted = isHaltedStatus(status);
   const scheduleBits = [];
   scheduleBits.push(market.configured === false ? "not configured" : market.open ? "open" : "closed");
-  scheduleBits.push(market.entry_allowed === false ? "entries blocked" : "entries allowed");
+  scheduleBits.push(
+    halted ? "entries blocked by trading halt" : market.entry_allowed === false ? "entries blocked" : "entries allowed"
+  );
   if (market.block_reason) scheduleBits.push(market.block_reason);
   setText("scheduleText", scheduleBits.join(" · "));
 
@@ -866,16 +896,24 @@ function renderEvents(status) {
     container.append(empty);
     return;
   }
+  const halted = isHaltedStatus(status);
   const recent = [...events].reverse().slice(0, 10);
   for (const event of recent) {
     const row = document.createElement("div");
-    row.className = "event";
+    const eventKind = String(event.kind || "event");
+    row.className = ["trading_halted", "halt", "halt_cleared"].includes(eventKind)
+      ? "event event-halt"
+      : "event";
     const time = document.createElement("span");
     time.className = "event-time";
     time.textContent = formatClock(event.t);
     const kind = document.createElement("span");
     kind.className = "event-kind";
-    kind.textContent = String(event.kind || "event").replaceAll("_", " ");
+    let kindLabel = eventKind.replaceAll("_", " ");
+    if (halted && eventKind === "market_ready") {
+      kindLabel = "market ready (data only)";
+    }
+    kind.textContent = kindLabel;
     const fields = document.createElement("span");
     fields.className = "event-fields";
     const rest = { ...event };

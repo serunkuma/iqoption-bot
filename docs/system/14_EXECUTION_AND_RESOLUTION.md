@@ -137,6 +137,17 @@ final timeout. Only if both the push and reconciliation miss is the trade writte
 does not re-emit `[HALT]`. Unresolved completions are counted separately from
 settlements in status counters.
 
+The daemon-hosted account coordinator survives runner restarts, so each runner
+startup calls the coordinator `start_run` operation after settings `configure`
+and before lanes start. When the account is flat (`open_trades` and
+`pending_orders` empty), the run ID is new, and no other runner is active on the
+port, `start_run` clears a previous run's account/lane halts and in-memory
+session guard counters, then re-checks the kill-switch file (`kill_switch`
+re-halts immediately). Same-run halts and `reconfigure()` halts are preserved.
+Coordinator state records halt provenance (`halt_scope`, `halt_reason`,
+`halt_source`, `halted_by_run_id`, `halted_at`), surfaced in runner heartbeat
+payloads; a cleared stale halt emits `[halt_cleared]`.
+
 The tick loop keeps running while the settlement task waits; `on_tick` drains
 completed settlements so the runner stays tick-driven. The runner heartbeat also
 emits `feed_gap` / `feed_resumed` events when every open lane's tick age crosses

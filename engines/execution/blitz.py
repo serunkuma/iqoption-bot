@@ -108,6 +108,10 @@ class BlitzExecutionEngine:
         self._active: Optional[TradeRecord] = None
         self._completed: Deque[Settlement] = deque()
         self._halt_event_reason: Optional[str] = None
+        self.halt_scope: Optional[str] = None
+        self.halt_source: Optional[str] = None
+        self.halt_run_id: Optional[str] = None
+        self.halted_at: Optional[float] = None
         self._settle_task: Optional[asyncio.Task] = None
         self._payout_task: Optional[asyncio.Task] = None
         self._payout_percent: Optional[int] = None
@@ -358,15 +362,37 @@ class BlitzExecutionEngine:
                 state.get("halt_reason")
                 or ("kill_switch" if state.get("kill_switch") else "account_halted")
             )
-            self._halt(reason, notify=False)
+            source = state.get("halt_source")
+            if state.get("kill_switch") and not source:
+                source = "kill_switch"
+            self._halt(
+                reason,
+                notify=False,
+                scope=str(state.get("halt_scope") or "account"),
+                source=str(source or "coordinator"),
+                run_id=state.get("halted_by_run_id") or state.get("halt_run_id"),
+                halted_at=state.get("halted_at"),
+            )
         elif state.get("lane_halted"):
             reason = str(state.get("halt_reason") or "lane_halted")
             self.state.trading_halted = True
             self.state.halt_reason = reason
+            self.halt_scope = str(state.get("halt_scope") or "lane")
+            self.halt_source = str(state.get("halt_source") or "coordinator")
+            if state.get("halted_by_run_id") is not None:
+                self.halt_run_id = str(state.get("halted_by_run_id"))
+            if state.get("halted_at") is not None:
+                self.halted_at = float(state.get("halted_at"))
         elif bool(state.get("halted")) and state.get("halt_scope") == "lane":
             reason = str(state.get("halt_reason") or "lane_halted")
             self.state.trading_halted = True
             self.state.halt_reason = reason
+            self.halt_scope = "lane"
+            self.halt_source = str(state.get("halt_source") or "coordinator")
+            if state.get("halted_by_run_id") is not None:
+                self.halt_run_id = str(state.get("halted_by_run_id"))
+            if state.get("halted_at") is not None:
+                self.halted_at = float(state.get("halted_at"))
 
     async def refresh_coordinator(self) -> None:
         if self.coordinator is None:
@@ -384,7 +410,11 @@ class BlitzExecutionEngine:
             return
         try:
             result = await self.coordinator.halt(
-                str(reason), scope="account", symbol=self.settings.asset.symbol
+                str(reason),
+                scope="account",
+                symbol=self.settings.asset.symbol,
+                source="runner_guard",
+                run_id=self.run_id,
             )
             if isinstance(result, Mapping) and isinstance(result.get("state"), Mapping):
                 self._apply_shared_state(result["state"])
@@ -1215,6 +1245,10 @@ class BlitzExecutionEngine:
                 "base_stake": self.risk_engine.base_stake,
                 "policy_hash": self.risk_engine.policy_hash,
             },
+            "halt_scope": self.halt_scope,
+            "halt_source": self.halt_source,
+            "halt_run_id": self.halt_run_id,
+            "halted_at": self.halted_at,
             "account": {
                 "id": self._balance.id if self._balance is not None else self.balance_id,
                 "type": self._balance.type if self._balance is not None else None,
@@ -1246,14 +1280,49 @@ class BlitzExecutionEngine:
             self.state.trading_halted = True
             self.state.halt_reason = reason
 
-    def _halt(self, reason: str, *, notify: bool = True) -> None:
+    def _halt(
+        self,
+        reason: str,
+        *,
+        notify: bool = True,
+        scope: Optional[str] = None,
+        source: Optional[str] = None,
+        run_id: Optional[str] = None,
+        halted_at: Optional[float] = None,
+    ) -> None:
         reason = str(reason)
         self._guard.halt(reason)
         self.state.trading_halted = True
         self.state.halt_reason = reason
+        if scope is not None:
+            self.halt_scope = str(scope)
+        elif self.halt_scope is None:
+            self.halt_scope = "account"
+        if source is not None:
+            self.halt_source = str(source)
+        elif self.halt_source is None:
+            self.halt_source = "runner_guard"
+        if run_id is not None:
+            self.halt_run_id = str(run_id) if str(run_id) else None
+        elif self.halt_run_id is None:
+            self.halt_run_id = self.run_id
+        if halted_at is not None:
+            try:
+                self.halted_at = float(halted_at)
+            except (TypeError, ValueError):
+                self.halted_at = time.time()
+        elif self.halted_at is None:
+            self.halted_at = time.time()
         if self._halt_event_reason != reason:
             self._halt_event_reason = reason
-            self._event("halt", reason=reason)
+            self._event(
+                "halt",
+                reason=reason,
+                scope=self.halt_scope,
+                source=self.halt_source,
+                run_id=self.halt_run_id,
+                halted_at=self.halted_at,
+            )
         if notify and self.coordinator is not None:
             self._spawn_coordinator_task(self._coordinator_halt_async(reason))
 

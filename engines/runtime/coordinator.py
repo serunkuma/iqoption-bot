@@ -94,6 +94,12 @@ class AccountCoordinator:
         self.pending_orders: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
         self.settled_tokens: "OrderedDict[str, float]" = OrderedDict()
         self.lane_halts: Dict[str, str] = {}
+        self.lane_halt_info: Dict[str, Dict[str, Any]] = {}
+        self.active_run_id: Optional[str] = None
+        self.halt_scope: Optional[str] = None
+        self.halt_source: Optional[str] = None
+        self.halted_by_run_id: Optional[str] = None
+        self.halted_at: Optional[float] = None
         self.policies: Dict[str, Any] = {}
         self._sequence = 0
         self.account_anchor: Optional[Dict[str, Any]] = None
@@ -163,6 +169,7 @@ class AccountCoordinator:
         self.lane_anchors.clear()
         self.policies.clear()
         self.lane_halts.clear()
+        self.lane_halt_info.clear()
         self.account_generation += 1
         for symbol in list(self.lane_generations):
             self.lane_generations[symbol] = self.lane_generations.get(symbol, 1) + 1
@@ -238,10 +245,59 @@ class AccountCoordinator:
                 continue
         return None
 
+    def _mark_account_halt_locked(
+        self,
+        reason: Any,
+        *,
+        source: Optional[str] = None,
+        run_id: Optional[str] = None,
+    ) -> None:
+        label = str(reason or "halted")
+        was_halted = bool(self.guard.halted)
+        previous_reason = self.guard.halt_reason
+        self.guard.halt(label)
+        if (
+            not was_halted
+            or previous_reason != self.guard.halt_reason
+            or self.halt_source is None
+        ):
+            self.halt_scope = "account"
+            self.halt_source = str(source or "coordinator")
+            self.halted_by_run_id = (
+                str(run_id) if run_id is not None else self.active_run_id
+            )
+            self.halted_at = time.time()
+
+    def _mark_lane_halt_locked(
+        self,
+        symbol: Any,
+        reason: Any,
+        *,
+        source: Optional[str] = None,
+        run_id: Optional[str] = None,
+    ) -> None:
+        name = str(symbol or "")
+        label = str(reason or "halted")
+        self.lane_halts[name] = label
+        self.lane_halt_info[name] = {
+            "scope": "lane",
+            "symbol": name,
+            "reason": label,
+            "source": str(source or "coordinator"),
+            "run_id": (
+                str(run_id) if run_id is not None else self.active_run_id
+            ),
+            "at": time.time(),
+        }
+
     def _check_kill_locked(self) -> Optional[str]:
         path = self._kill_switch_present()
         if path is not None:
-            self.guard.halt("kill_switch")
+            self._mark_account_halt_locked(
+                "kill_switch",
+                source="kill_switch",
+                run_id=self.active_run_id,
+            )
             return str(path)
         return None
 
@@ -257,15 +313,30 @@ class AccountCoordinator:
             or lane_halt
             or account_halted
         )
+        halt_source: Optional[str] = None
+        halted_by_run_id: Optional[str] = None
+        halted_at: Optional[float] = None
         if account_halted:
             reason = self.guard.halt_reason or ("kill_switch" if kill_path else "halted")
             scope = "account"
+            halt_source = self.halt_source or (
+                "kill_switch" if kill_path else "coordinator"
+            )
+            halted_by_run_id = self.halted_by_run_id
+            halted_at = self.halted_at
         elif lane_halt:
             reason = lane_halt
             scope = "lane"
+            info = self.lane_halt_info.get(symbol) or {}
+            halt_source = info.get("source") or "coordinator"
+            halted_by_run_id = info.get("run_id")
+            halted_at = info.get("at")
         elif bool(getattr(policy, "halted", False)):
             reason = getattr(policy, "halt_reason", None) or "martingale_bust_halted"
             scope = str(getattr(policy, "halt_scope", "lane") or "lane")
+            halt_source = "martingale_policy"
+            halted_by_run_id = self.active_run_id
+            halted_at = None
         else:
             reason = None
             scope = None
@@ -300,6 +371,9 @@ class AccountCoordinator:
             "lane_halted": bool(lane_halt),
             "halt_reason": reason,
             "halt_scope": scope,
+            "halt_source": halt_source,
+            "halted_by_run_id": halted_by_run_id,
+            "halted_at": halted_at,
             "kill_switch": bool(kill_path),
             "state_key": self._policy_key(symbol),
             "martingale_scope": self.martingale_scope,
@@ -342,9 +416,17 @@ class AccountCoordinator:
             "open_by_symbol": open_by_symbol,
             "pending_by_symbol": pending_by_symbol,
             "lane_halts": dict(self.lane_halts),
+            "lane_halt_info": {
+                name: dict(info) for name, info in self.lane_halt_info.items()
+            },
             "halts": self.guard.to_dict(),
             "halted": bool(self.guard.halted),
             "halt_reason": self.guard.halt_reason,
+            "halt_scope": self.halt_scope if self.guard.halted else None,
+            "halt_source": self.halt_source if self.guard.halted else None,
+            "halted_by_run_id": self.halted_by_run_id if self.guard.halted else None,
+            "halted_at": self.halted_at if self.guard.halted else None,
+            "active_run_id": self.active_run_id,
             "updated_at": _now_iso(),
         }
         if self.ledger is not None:
@@ -811,9 +893,18 @@ class AccountCoordinator:
                     )
                 )
                 if scope == "account":
-                    self.guard.halt(reason)
+                    self._mark_account_halt_locked(
+                        reason,
+                        source="martingale_bust",
+                        run_id=self.active_run_id,
+                    )
                 else:
-                    self.lane_halts[symbol] = reason
+                    self._mark_lane_halt_locked(
+                        symbol,
+                        reason,
+                        source="martingale_bust",
+                        run_id=self.active_run_id,
+                    )
         level_after = int(getattr(policy, "current_level", 1) or 1)
         self.guard.on_settlement(profit, at=at)
         if record_ledger and self.ledger is not None:
@@ -877,17 +968,38 @@ class AccountCoordinator:
             "open_trades": len(self.open_trades),
         }
 
-    def _halt_locked(self, reason: str, scope: str = "account", symbol: Optional[str] = None) -> Dict[str, Any]:
+    def _halt_locked(
+        self,
+        reason: str,
+        scope: str = "account",
+        symbol: Optional[str] = None,
+        *,
+        source: Optional[str] = None,
+        run_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         label = str(reason or "halted")
         scope_label = str(scope or "account").lower()
         if scope_label == "lane" and symbol:
-            self.lane_halts[str(symbol)] = label
+            self._mark_lane_halt_locked(
+                str(symbol),
+                label,
+                source=source,
+                run_id=run_id,
+            )
         else:
-            self.guard.halt(label)
+            self._mark_account_halt_locked(
+                label,
+                source=source,
+                run_id=run_id,
+            )
         return {
             "ok": True,
             "halted": bool(self.guard.halted),
             "halt_reason": self.guard.halt_reason,
+            "halt_scope": self.halt_scope if self.guard.halted else None,
+            "halt_source": self.halt_source if self.guard.halted else None,
+            "halted_by_run_id": self.halted_by_run_id if self.guard.halted else None,
+            "halted_at": self.halted_at if self.guard.halted else None,
             "lane_halts": dict(self.lane_halts),
             "state": self._risk_state_locked(symbol) if symbol else None,
         }
@@ -999,7 +1111,11 @@ class AccountCoordinator:
                 )
             symbol = str(fields.get("symbol") or (removed or {}).get("symbol") or "")
             if fields.get("halt"):
-                self.guard.halt(str(fields.get("reason") or "unresolved"))
+                self._mark_account_halt_locked(
+                    str(fields.get("reason") or "unresolved"),
+                    source=str(fields.get("source") or "unresolved_order"),
+                    run_id=fields.get("run_id") or self.active_run_id,
+                )
             result = {
                 "ok": True,
                 "token": found,
@@ -1016,9 +1132,17 @@ class AccountCoordinator:
         *,
         scope: str = "account",
         symbol: Optional[str] = None,
+        source: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         async with self.lock:
-            result = self._halt_locked(reason, scope=scope, symbol=symbol)
+            result = self._halt_locked(
+                reason,
+                scope=scope,
+                symbol=symbol,
+                source=source,
+                run_id=run_id,
+            )
             self._notify()
             return result
 
@@ -1032,6 +1156,106 @@ class AccountCoordinator:
                 "reason": str(reason or "graceful_shutdown"),
                 "reset": cleared,
                 "snapshot": self.snapshot_locked(None),
+            }
+            self._notify()
+            return result
+
+    async def start_run(
+        self,
+        *,
+        run_id: str,
+        other_active_runs: Optional[Any] = None,
+        reason: str = "startup_reset",
+    ) -> Dict[str, Any]:
+        """Bind a new runner run to the coordinator and clear stale prior halts."""
+
+        async with self.lock:
+            incoming = str(run_id or "").strip()
+            others = sorted(
+                {
+                    str(item)
+                    for item in (other_active_runs or ())
+                    if str(item) and str(item) != incoming
+                }
+            )
+            previous_active = self.active_run_id
+            previous_halt = bool(self.guard.halted)
+            previous_reason = self.guard.halt_reason
+            previous_halt_run = self.halted_by_run_id
+            previous_halt_scope = self.halt_scope
+            previous_halt_source = self.halt_source
+            previous_lane_halts = dict(self.lane_halts)
+            refused: Optional[str] = None
+            cleared = False
+            if incoming and previous_active and previous_active == incoming:
+                refused = "run_already_active"
+            elif self.open_trades or self.pending_orders:
+                refused = "coordinator_has_open_orders"
+            elif others:
+                refused = "other_active_runners"
+            else:
+                cleared = bool(
+                    previous_halt
+                    or previous_lane_halts
+                    or previous_reason
+                )
+                self.guard.halted = False
+                self.guard.halt_reason = None
+                self.guard.net_pnl = 0.0
+                self.guard.settled_trades = 0
+                self.guard.consecutive_losses = 0
+                self.guard.last_settlement_time = None
+                self.lane_halts.clear()
+                self.lane_halt_info.clear()
+                self.halt_scope = None
+                self.halt_source = None
+                self.halted_by_run_id = None
+                self.halted_at = None
+                self.active_run_id = incoming or None
+                # A kill switch file is an explicit operator block, not stale
+                # run state: re-check it immediately after the new-run reset.
+                self._check_kill_locked()
+            if cleared:
+                LOGGER.info(
+                    "coordinator run start cleared prior halt: account=%s "
+                    "run_id=%s reason=%s previous_reason=%s previous_run=%s",
+                    self.account,
+                    incoming,
+                    reason,
+                    previous_reason,
+                    previous_halt_run,
+                )
+            elif refused:
+                LOGGER.info(
+                    "coordinator run start did not clear halts: account=%s "
+                    "run_id=%s reason=%s refused=%s",
+                    self.account,
+                    incoming,
+                    reason,
+                    refused,
+                )
+            result = {
+                "ok": True,
+                "run_id": incoming,
+                "reason": str(reason or "startup_reset"),
+                "cleared": bool(cleared),
+                "refused": refused,
+                "previous_halt": previous_halt,
+                "previous_halt_reason": previous_reason,
+                "previous_halt_scope": previous_halt_scope,
+                "previous_halt_source": previous_halt_source,
+                "previous_halted_by_run_id": previous_halt_run,
+                "previous_lane_halts": previous_lane_halts,
+                "other_active_runs": others,
+                "active_run_id": self.active_run_id,
+                "halted": bool(self.guard.halted),
+                "halt_reason": self.guard.halt_reason,
+                "halt_scope": self.halt_scope if self.guard.halted else None,
+                "halt_source": self.halt_source if self.guard.halted else None,
+                "halted_by_run_id": (
+                    self.halted_by_run_id if self.guard.halted else None
+                ),
+                "halted_at": self.halted_at if self.guard.halted else None,
             }
             self._notify()
             return result
@@ -1208,9 +1432,18 @@ class AccountCoordinator:
                     )
                 )
                 if scope == "account":
-                    self.guard.halt(reason)
+                    self._mark_account_halt_locked(
+                        reason,
+                        source="martingale_bust",
+                        run_id=self.active_run_id,
+                    )
                 else:
-                    self.lane_halts[name] = reason
+                    self._mark_lane_halt_locked(
+                        name,
+                        reason,
+                        source="martingale_bust",
+                        run_id=self.active_run_id,
+                    )
             result = {
                 "ok": True,
                 "policy_outcome": policy_outcome,
@@ -1261,10 +1494,20 @@ class AccountCoordinator:
                 str(data.get("reason") or "halted"),
                 scope=str(data.get("scope") or "account"),
                 symbol=data.get("symbol"),
+                source=data.get("source"),
+                run_id=data.get("run_id"),
             )
         if action in ("reset_ladder", "reset_martingale"):
             return await self.reset_ladder(
                 str(data.get("reason") or "graceful_shutdown")
+            )
+        if action in ("start_run", "reset_run_state", "run_started"):
+            return await self.start_run(
+                run_id=str(
+                    data.get("run_id") or (runner or {}).get("run_id") or ""
+                ),
+                other_active_runs=data.get("other_active_runs") or (),
+                reason=str(data.get("reason") or "startup_reset"),
             )
         if action in ("state", "status"):
             symbol = data.get("symbol")

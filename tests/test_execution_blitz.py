@@ -273,6 +273,46 @@ class BlitzExecutionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("broker_reconcile", settlement_event["source"])
         self.assertTrue(settlement_event["reconciled"])
 
+    async def test_coordinator_halt_metadata_is_preserved(self) -> None:
+        client = FakeBrokerClient(order=make_order(), settlement=make_settlement())
+        engine = self._engine(client)
+        await engine.start()
+        engine._apply_shared_state(
+            {
+                "account_halted": True,
+                "halt_reason": "settlement_timeout",
+                "halt_scope": "account",
+                "halt_source": "coordinator",
+                "halted_by_run_id": "old-run",
+                "halted_at": 123.0,
+            }
+        )
+        self.assertTrue(engine.guard.halted)
+        self.assertEqual("account", engine.halt_scope)
+        self.assertEqual("coordinator", engine.halt_source)
+        self.assertEqual("old-run", engine.halt_run_id)
+        self.assertEqual(123.0, engine.halted_at)
+        status = engine.status()
+        self.assertEqual("account", status["halt_scope"])
+        self.assertEqual("coordinator", status["halt_source"])
+        self.assertEqual("old-run", status["halt_run_id"])
+        self.assertEqual(123.0, status["halted_at"])
+        engine._apply_shared_state(
+            {
+                "account_halted": True,
+                "halt_reason": "settlement_timeout",
+                "halt_scope": "account",
+                "halt_source": "coordinator",
+                "halted_by_run_id": "old-run",
+                "halted_at": 123.0,
+            }
+        )
+        halt_events = [fields for kind, fields in self.events if kind == "halt"]
+        self.assertEqual(1, len(halt_events))
+        self.assertEqual("account", halt_events[0]["scope"])
+        self.assertEqual("coordinator", halt_events[0]["source"])
+        self.assertEqual("old-run", halt_events[0]["run_id"])
+
     async def test_reconcile_miss_still_halts_once(self) -> None:
         client = FakeBrokerClient(order=make_order(option_id=502), settlement=None)
         engine = self._engine(client)

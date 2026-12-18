@@ -38,6 +38,21 @@ class CoordinatorProxy:
     async def reset_ladder(self, reason: str = "graceful_shutdown") -> Optional[dict]:
         return await self.call("reset_ladder", reason=str(reason))
 
+    async def start_run(
+        self,
+        *,
+        run_id: str,
+        reason: str = "startup_reset",
+        timeout: float = 8.0,
+    ) -> Optional[dict]:
+        result = await self.call(
+            "start_run",
+            timeout=timeout,
+            run_id=str(run_id),
+            reason=str(reason),
+        )
+        return dict(result) if isinstance(result, Mapping) else None
+
     async def configure(
         self,
         *,
@@ -102,11 +117,24 @@ class CoordinatorProxy:
         return dict(result) if isinstance(result, Mapping) else None
 
     async def halt(
-        self, reason: str, *, scope: str = "account", symbol: Optional[str] = None
+        self,
+        reason: str,
+        *,
+        scope: str = "account",
+        symbol: Optional[str] = None,
+        source: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> Optional[dict]:
-        result = await self.call(
-            "halt", reason=reason, scope=scope, symbol=symbol
-        )
+        fields: dict[str, Any] = {
+            "reason": reason,
+            "scope": scope,
+            "symbol": symbol,
+        }
+        if source is not None:
+            fields["source"] = str(source)
+        if run_id is not None:
+            fields["run_id"] = str(run_id)
+        result = await self.call("halt", **fields)
         return dict(result) if isinstance(result, Mapping) else None
 
     async def journal(self, event: str, payload: Mapping[str, Any]) -> bool:
