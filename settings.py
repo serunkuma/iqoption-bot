@@ -743,6 +743,17 @@ class Settings:
                 digest.update(path.read_bytes())
         return digest.hexdigest()
 
+    def account_settings_hash(self) -> str:
+        """Selection-independent fingerprint of the source account settings.
+
+        The long-lived daemon coordinator owns account/execution/risk state, not
+        a runner's lane subset. Lane sets, inline selections, exclusions, and
+        per-lane calibration files must not make the daemon reload/reconfigure
+        the shared coordinator unnecessarily; the source document itself still
+        pins every account and execution setting.
+        """
+        return hashlib.sha256(self.source_path.read_bytes()).hexdigest()
+
     def to_dict(self) -> dict[str, Any]:
         payload = _jsonable(asdict(self))
         payload["repo_root"] = str(self.repo_root)

@@ -272,6 +272,35 @@ class LaneSetSelectionTest(unittest.TestCase):
         self.assertEqual(2, selected.execution.max_open_trades)
         self.assertEqual("inline", selected.lane_selection_source)
 
+    def test_account_settings_hash_is_selection_independent(self) -> None:
+        base = dict(account="demo", repo_root=ROOT)
+        full = load_settings("settings.json", **base)
+        otc = load_settings(
+            "settings.json",
+            **base,
+            lane_set="otc",
+            enforce_lane_selection=True,
+        )
+        excluded = load_settings(
+            "settings.json",
+            **base,
+            lane_set="otc",
+            exclude_lanes=["ETHUSD_OTC"],
+            enforce_lane_selection=True,
+        )
+        inline = load_settings(
+            "settings.json",
+            **base,
+            lane_names=["US2000_N", "XAUUSD_op"],
+            enforce_lane_selection=True,
+        )
+        expected = full.account_settings_hash()
+        for selected in (otc, excluded, inline):
+            self.assertEqual(expected, selected.account_settings_hash())
+        # The full run hash remains selection/calibration aware.
+        self.assertNotEqual(full.settings_hash(), otc.settings_hash())
+        self.assertNotEqual(full.settings_hash(), inline.settings_hash())
+
     def test_lane_set_file_validation(self) -> None:
         folder = self.root / "config" / "lane_sets"
         folder.mkdir(parents=True)
@@ -1165,14 +1194,25 @@ class DaemonIntegrationTest(unittest.IsolatedAsyncioTestCase):
         }
         account["martingale"]["enabled"] = False
         path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        new_settings = load_settings(path, account="tournament2", repo_root=ROOT)
+        new_settings = load_settings(
+            path,
+            account="tournament2",
+            repo_root=ROOT,
+            lane_set="non_otc",
+            enforce_lane_selection=True,
+        )
         configured = await client.coordinator.configure(
             settings_path=str(path),
             settings_hash=new_settings.settings_hash(),
+            account_settings_hash=new_settings.account_settings_hash(),
         )
         self.assertIsNotNone(configured)
         self.assertTrue(configured["ok"])
         self.assertTrue(configured["reconfigured"])
+        self.assertEqual(
+            new_settings.account_settings_hash(),
+            configured["account_settings_hash"],
+        )
         self.assertFalse(self.service.coordinator.martingale_enabled)
         self.assertEqual(
             "dynamic", self.service.coordinator.settings.execution.stake_mode
@@ -1189,6 +1229,53 @@ class DaemonIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(admit["ladder_eligible"])
         self.assertEqual(4.0, admit["stake"])
         self.assertEqual(1, admit["level"])
+        await client.close()
+        await ext.close()
+
+    async def test_runner_configure_allows_lane_selected_settings(self) -> None:
+        ext = await self._extension()
+        client = RunnerBridgeClient(
+            port=self.port, run_id="run-lane-select", subscriptions={1473}, all_frames=False
+        )
+        await client.connect(timeout=5)
+        selected = load_settings(
+            self.settings.source_path,
+            account="tournament2",
+            repo_root=ROOT,
+            lane_set="non_otc",
+            enforce_lane_selection=True,
+        )
+        self.assertNotEqual(selected.settings_hash(), self.service._settings_hash)
+        self.assertEqual(
+            selected.account_settings_hash(),
+            self.service._account_settings_hash,
+        )
+        generation_before = self.service.coordinator.account_generation
+        configured = await client.coordinator.configure(
+            settings_path=str(self.settings.source_path),
+            settings_hash=selected.settings_hash(),
+            account_settings_hash=selected.account_settings_hash(),
+        )
+        self.assertIsNotNone(configured)
+        self.assertTrue(configured["ok"])
+        self.assertFalse(configured["reconfigured"])
+        self.assertEqual(
+            selected.account_settings_hash(),
+            configured["account_settings_hash"],
+        )
+        self.assertEqual(
+            generation_before, self.service.coordinator.account_generation
+        )
+        # A mismatched account hash still fails closed when the file changed
+        # between the runner load and the daemon reload.
+        stale = await client.coordinator.configure(
+            settings_path=str(self.settings.source_path),
+            settings_hash=selected.settings_hash(),
+            account_settings_hash="not-the-current-account-hash",
+        )
+        self.assertIsNotNone(stale)
+        self.assertFalse(stale["ok"])
+        self.assertIn("settings_hash_mismatch", str(stale["error"]))
         await client.close()
         await ext.close()
 

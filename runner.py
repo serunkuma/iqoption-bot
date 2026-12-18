@@ -1719,6 +1719,7 @@ async def _run_paper_async(
                     configure_result = await coordinator.configure(
                         settings_path=str(settings.source_path),
                         settings_hash=settings.settings_hash(),
+                        account_settings_hash=settings.account_settings_hash(),
                     )
                 except Exception as exc:
                     raise SettingsError(

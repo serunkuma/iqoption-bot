@@ -752,6 +752,16 @@ def _settings_fingerprint(settings: Any) -> str:
         return ""
 
 
+def _account_settings_fingerprint(settings: Any) -> str:
+    method = getattr(settings, "account_settings_hash", None)
+    if not callable(method):
+        return ""
+    try:
+        return str(method())
+    except Exception:
+        return ""
+
+
 class BridgeDaemonService:
     """Owns the daemon socket, coordinator, collector, and lifecycle registry."""
 
@@ -766,6 +776,7 @@ class BridgeDaemonService:
     ) -> None:
         self.settings = settings
         self._settings_hash = _settings_fingerprint(settings)
+        self._account_settings_hash = _account_settings_fingerprint(settings)
         self.account = str(account or getattr(settings, "account_name", "") or "")
         self.host = str(host or settings.bridge.host)
         self.port = int(port or settings.bridge.port)
@@ -802,6 +813,9 @@ class BridgeDaemonService:
     ) -> Dict[str, Any]:
         raw_path = str(fields.get("settings_path") or "").strip()
         expected_hash = str(fields.get("settings_hash") or "").strip()
+        expected_account_hash = str(
+            fields.get("account_settings_hash") or ""
+        ).strip()
         if not raw_path:
             return {"ok": False, "error": "settings_path_required"}
         repo_root = Path(getattr(self.settings, "repo_root", ".") or ".")
@@ -812,11 +826,23 @@ class BridgeDaemonService:
             path = path.resolve()
         except OSError:
             pass
-        if expected_hash and expected_hash == self._settings_hash:
+        if expected_account_hash:
+            unchanged = bool(
+                self._account_settings_hash
+                and expected_account_hash == self._account_settings_hash
+            )
+        else:
+            unchanged = bool(
+                expected_hash
+                and self._settings_hash
+                and expected_hash == self._settings_hash
+            )
+        if unchanged:
             return {
                 "ok": True,
                 "reconfigured": False,
                 "settings_hash": self._settings_hash,
+                "account_settings_hash": self._account_settings_hash,
                 "settings_path": str(getattr(self.settings, "source_path", path)),
                 "snapshot": await self.coordinator.snapshot(),
             }
@@ -829,13 +855,35 @@ class BridgeDaemonService:
         except (SettingsError, OSError, ValueError) as exc:
             return {"ok": False, "error": f"settings_reload_failed: {exc}"}
         new_hash = _settings_fingerprint(new_settings)
-        if expected_hash and new_hash != expected_hash:
+        new_account_hash = _account_settings_fingerprint(new_settings)
+        if expected_account_hash:
+            hash_matches = bool(
+                new_account_hash and new_account_hash == expected_account_hash
+            )
+        else:
+            hash_matches = not expected_hash or new_hash == expected_hash
+        if not hash_matches:
             return {
                 "ok": False,
                 "error": (
                     "settings_hash_mismatch: settings changed during reload; "
                     "restart the runner"
                 ),
+            }
+        if (
+            expected_account_hash
+            and new_account_hash
+            and new_account_hash == self._account_settings_hash
+        ):
+            return {
+                "ok": True,
+                "reconfigured": False,
+                "settings_hash": self._settings_hash,
+                "account_settings_hash": self._account_settings_hash,
+                "settings_path": str(
+                    getattr(self.settings, "source_path", path)
+                ),
+                "snapshot": await self.coordinator.snapshot(),
             }
         current = self.settings
         if (
@@ -864,11 +912,14 @@ class BridgeDaemonService:
             return result
         self.settings = new_settings
         self._settings_hash = new_hash
+        self._account_settings_hash = new_account_hash
         if hasattr(self.collector, "settings"):
             self.collector.settings = new_settings
         LOGGER.info(
-            "coordinator reconfigured from %s (hash=%s stake_mode=%s martingale=%s)",
+            "coordinator reconfigured from %s (account_hash=%s hash=%s "
+            "stake_mode=%s martingale=%s)",
             path,
+            new_account_hash[:12],
             new_hash[:12],
             result.get("stake_mode"),
             result.get("martingale_enabled"),
@@ -877,6 +928,7 @@ class BridgeDaemonService:
             **result,
             "settings_path": str(path),
             "settings_hash": new_hash,
+            "account_settings_hash": new_account_hash,
         }
 
     async def _coordinator_request(

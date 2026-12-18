@@ -1134,6 +1134,11 @@ class AccountCoordinator:
                     if callable(getattr(settings, "settings_hash", None))
                     else ""
                 ),
+                "account_settings_hash": (
+                    str(settings.account_settings_hash())
+                    if callable(getattr(settings, "account_settings_hash", None))
+                    else ""
+                ),
                 "stake_mode": str(
                     getattr(settings.execution, "stake_mode", "fixed") or "fixed"
                 ),

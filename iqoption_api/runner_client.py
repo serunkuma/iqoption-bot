@@ -43,14 +43,16 @@ class CoordinatorProxy:
         *,
         settings_path: str,
         settings_hash: str,
+        account_settings_hash: Optional[str] = None,
         timeout: float = 8.0,
     ) -> Optional[dict]:
-        result = await self.call(
-            "configure",
-            timeout=timeout,
-            settings_path=str(settings_path),
-            settings_hash=str(settings_hash),
-        )
+        fields: dict[str, Any] = {
+            "settings_path": str(settings_path),
+            "settings_hash": str(settings_hash),
+        }
+        if account_settings_hash is not None:
+            fields["account_settings_hash"] = str(account_settings_hash)
+        result = await self.call("configure", timeout=timeout, **fields)
         return dict(result) if isinstance(result, Mapping) else None
 
     async def state(self, symbol: Optional[str] = None) -> Optional[dict]:
