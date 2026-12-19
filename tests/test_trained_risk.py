@@ -196,12 +196,16 @@ class TrainedRiskTest(unittest.TestCase):
         )
         path = self.root / "trained-settings.json"
         path.write_text(json.dumps(raw), encoding="utf-8")
-        return load_settings(path, account=account, repo_root=ROOT)
+        return load_settings(
+            path, account=account, repo_root=ROOT, lane_set="non_otc"
+        )
 
     def test_trained_lanes_resolve_pinned_risk_profiles(self) -> None:
         for account in ("demo", "live"):
             settings = self._trained_settings(account)
-            self.assertIsNotNone(settings.signal.risk_profile_path)
+            self.assertIsNotNone(
+                settings.with_lane("XAUUSD_op").signal.risk_profile_path
+            )
             lane = build_lane(settings.with_lane("XAUUSD_op"))
             self.assertTrue(lane.calibration.condition_risk.get("conditions"))
             self.assertTrue(lane.calibration.condition_risk.get("profile_id"))

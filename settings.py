@@ -231,9 +231,11 @@ class SignalSettings:
     playbook_bundle: Optional[Path] = None
     #: Explicit demo-only research opt-in for watch families.
     allow_watch_families: bool = False
-    #: Optional per-signal-set family allow/deny lists for price_v4.
+    #: Optional per-signal-set family allow/deny lists for price_v4/signal_v6.
     enabled_families: Tuple[str, ...] = ()
     disabled_families: Tuple[str, ...] = ()
+    #: Explicit owner-authorized live pilot accounts for signal_v6 only.
+    live_pilot_accounts: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -459,9 +461,11 @@ class SignalSetSettings:
     playbook_bundle: Optional[Path] = None
     #: Demo-only explicit opt-in to watch families (unvalidated).
     allow_watch_families: bool = False
-    #: Optional runtime family allow/deny lists for price_v4.
+    #: Optional runtime family allow/deny lists for price_v4/signal_v6.
     enabled_families: Tuple[str, ...] = ()
     disabled_families: Tuple[str, ...] = ()
+    #: Explicit owner-authorized live pilot accounts for signal_v6 trained mode.
+    live_pilot_accounts: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -484,6 +488,8 @@ class AccountSettings:
     dynamic_stake: DynamicStakeSettings = field(
         default_factory=DynamicStakeSettings
     )
+    #: Optional account-level payout floor percent override.
+    min_payout: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -690,9 +696,15 @@ class Settings:
                     raise SettingsError(
                         f"signal_v6 bundle is missing for {lane.asset.symbol}: {bundle_path}"
                     )
-                if signal.allow_watch_families and self.account_kind != "demo":
+                if (
+                    signal.allow_watch_families
+                    and self.account_kind != "demo"
+                    and self.account_name
+                    not in set(signal.live_pilot_accounts)
+                ):
                     raise SettingsError(
-                        "signal_v6 allow_watch_families is permitted only for demo accounts"
+                        "signal_v6 allow_watch_families is permitted only for demo "
+                        "accounts or explicitly listed live_pilot_accounts"
                     )
                 if signal.mode == "trained":
                     if signal.trained_manifest is None:
@@ -763,12 +775,12 @@ class Settings:
                 "'shadow' or 'enforce'"
             )
         if self.execution.dynamic_stake.enabled and any(
-            lane.signal.engine in ("price_v4", "signal_v6")
+            lane.signal.engine == "price_v4"
             for lane in self.lanes
             if not bool(getattr(lane, "collect_only", False))
         ):
             raise SettingsError(
-                "dynamic_stake is not supported for price_v4/signal_v6 lanes; "
+                "dynamic_stake is not supported for price_v4 lanes; "
                 "use fixed or martingale"
             )
         if self.execution.martingale.enabled and self.execution.dynamic_stake.enabled:
@@ -921,11 +933,44 @@ def _lane_settings(lane_raw: Mapping[str, Any], root: Path) -> LaneSettings:
     )
 
 
+def _validate_signal_set_lanes(
+    name: str,
+    signal_set: SignalSetSettings,
+    lane_symbols: Tuple[str, ...],
+) -> None:
+    """Validate per-lane coverage only for the selected account's signal set.
+
+    Other configured sets may belong to different lane sets in the same
+    catalog, so structural parsing must not reject them based on this run's
+    selected lanes.
+    """
+
+    if (
+        signal_set.mode == "trained"
+        and signal_set.engine in ("event_driven", "signal_v6")
+        and signal_set.calibration_path is None
+    ):
+        missing = [symbol for symbol in lane_symbols if symbol not in signal_set.packages]
+        if missing:
+            raise SettingsError(
+                f"trained signal set {name!r} is missing package manifests for: "
+                f"{', '.join(missing)}"
+            )
+    if signal_set.mode == "trained" and signal_set.engine == "event_driven":
+        missing_risk = [
+            symbol for symbol in lane_symbols if symbol not in signal_set.risk_profiles
+        ]
+        if missing_risk:
+            raise SettingsError(
+                f"trained signal set {name!r} is missing pinned risk_profiles for: "
+                f"{', '.join(missing_risk)}"
+            )
+
+
 def _parse_signal_set(
     name: str,
     raw: Any,
     root: Path,
-    lane_symbols: Tuple[str, ...],
 ) -> SignalSetSettings:
     if not isinstance(raw, Mapping):
         raise SettingsError(f"signal_sets.{name} must be an object")
@@ -943,6 +988,7 @@ def _parse_signal_set(
         "allow_watch_families",
         "enabled_families",
         "disabled_families",
+        "live_pilot_accounts",
     }
     unknown = set(raw) - allowed
     if unknown:
@@ -1008,13 +1054,6 @@ def _parse_signal_set(
         if cal_raw is None or not str(cal_raw).strip()
         else storage_path_like(str(cal_raw).strip(), root)
     )
-    if mode == "trained" and engine in ("event_driven", "signal_v6") and calibration_path is None:
-        missing = [symbol for symbol in lane_symbols if symbol not in packages]
-        if missing:
-            raise SettingsError(
-                f"trained signal set {name!r} is missing package manifests for: "
-                f"{', '.join(missing)}"
-            )
     if engine == "signal_v6" and mode == "manual" and packages:
         raise SettingsError(
             f"signal_v6 manual signal set {name!r} cannot combine packages"
@@ -1046,13 +1085,6 @@ def _parse_signal_set(
                     f"signal_sets.{name}.risk_profiles.{symbol} must be a profile path"
                 )
             risk_profiles[str(symbol)] = storage_path_like(text, root)
-    if mode == "trained" and engine == "event_driven":
-        missing_risk = [symbol for symbol in lane_symbols if symbol not in risk_profiles]
-        if missing_risk:
-            raise SettingsError(
-                f"trained signal set {name!r} is missing pinned risk_profiles for: "
-                f"{', '.join(missing_risk)}"
-            )
     if (
         mode == "trained"
         and engine == "event_driven"
@@ -1073,6 +1105,38 @@ def _parse_signal_set(
         raise SettingsError(
             f"signal_sets.{name}.allow_watch_families must be a boolean"
         )
+    live_pilot_raw = raw.get("live_pilot_accounts")
+    live_pilot_accounts: list[str] = []
+    if live_pilot_raw is not None:
+        if not isinstance(live_pilot_raw, (list, tuple)):
+            raise SettingsError(
+                f"signal_sets.{name}.live_pilot_accounts must be a list of account names"
+            )
+        for item in live_pilot_raw:
+            account_label = str(item or "").strip()
+            if not account_label:
+                raise SettingsError(
+                    f"signal_sets.{name}.live_pilot_accounts contains an empty account name"
+                )
+            if account_label in live_pilot_accounts:
+                raise SettingsError(
+                    f"signal_sets.{name}.live_pilot_accounts contains duplicate "
+                    f"account {account_label!r}"
+                )
+            live_pilot_accounts.append(account_label)
+        if engine != "signal_v6":
+            raise SettingsError(
+                f"signal_sets.{name}.live_pilot_accounts is only valid for signal_v6"
+            )
+        if mode != "trained" or not allow_watch:
+            raise SettingsError(
+                f"signal_v6 signal set {name!r} live_pilot_accounts requires "
+                "mode='trained' and allow_watch_families=true"
+            )
+        if not live_pilot_accounts:
+            raise SettingsError(
+                f"signal_sets.{name}.live_pilot_accounts must not be empty"
+            )
 
     def _family_list(key: str) -> Tuple[str, ...]:
         value = raw.get(key)
@@ -1161,6 +1225,7 @@ def _parse_signal_set(
         allow_watch_families=allow_watch,
         enabled_families=enabled_families,
         disabled_families=disabled_families,
+        live_pilot_accounts=tuple(live_pilot_accounts),
     )
 
 
@@ -1347,6 +1412,7 @@ def _parse_account(
         "kill_switch_path",
         "martingale",
         "dynamic_stake",
+        "min_payout",
     }
     unknown = set(raw) - allowed
     if unknown:
@@ -1425,6 +1491,22 @@ def _parse_account(
     )
     martingale = _parse_martingale(raw.get("martingale"), f"accounts.{name}")
     dynamic_stake = _parse_dynamic_stake(raw.get("dynamic_stake"), f"accounts.{name}")
+    min_payout_raw = raw.get("min_payout")
+    account_min_payout: Optional[int] = None
+    if min_payout_raw is not None:
+        try:
+            account_min_payout = int(min_payout_raw)
+        except (TypeError, ValueError) as exc:
+            raise SettingsError(
+                f"accounts.{name}.min_payout must be an integer percent"
+            ) from exc
+        if not 1 <= account_min_payout < 100:
+            raise SettingsError(
+                f"accounts.{name}.min_payout must be between 1 and 99"
+            )
+    effective_min_payout = (
+        account_min_payout if account_min_payout is not None else int(min_payout)
+    )
     if martingale.enabled and dynamic_stake.enabled:
         raise SettingsError(
             f"accounts.{name}.martingale and accounts.{name}.dynamic_stake are "
@@ -1441,7 +1523,7 @@ def _parse_account(
                 f"accounts.{name}.martingale.amounts.level_1 must equal stake"
             )
     if martingale.enabled:
-        payout_cap = float(min_payout) / 100.0
+        payout_cap = float(effective_min_payout) / 100.0
         if payout is not None:
             payout_cap = min(payout_cap, float(payout))
         if float(martingale.payout_rate) > payout_cap + 1e-9:
@@ -1492,6 +1574,7 @@ def _parse_account(
         kill_switch_path=kill_path,
         martingale=martingale,
         dynamic_stake=dynamic_stake,
+        min_payout=account_min_payout,
     )
 
 
@@ -1583,6 +1666,7 @@ def _resolved_signal_settings(
             allow_watch_families=signal_set.allow_watch_families,
             enabled_families=signal_set.enabled_families,
             disabled_families=signal_set.disabled_families,
+            live_pilot_accounts=signal_set.live_pilot_accounts,
         )
     if signal_set.engine == "event_driven" and signal_set.mode == "trained":
         manifest = signal_set.packages.get(lane.symbol)
@@ -1711,9 +1795,7 @@ def load_settings(
         set_name = str(name).strip()
         if not set_name:
             raise SettingsError("signal set names must be non-empty")
-        signal_sets[set_name] = _parse_signal_set(
-            set_name, entry, root, lane_symbols
-        )
+        signal_sets[set_name] = _parse_signal_set(set_name, entry, root)
 
     bridge_raw = _mapping(payload.get("bridge"), "bridge")
     host = str(bridge_raw.get("host", "")).strip()
@@ -1828,6 +1910,7 @@ def load_settings(
             )
     selected = accounts[account_name]
     selected_set = signal_sets[selected.signal_set]
+    _validate_signal_set_lanes(selected.signal_set, selected_set, lane_symbols)
 
     resolved_lanes = tuple(
         LaneSettings(
@@ -1966,7 +2049,11 @@ def load_settings(
             cooldown_seconds=cooldown,
             settlement_timeout_seconds=settlement_timeout,
             shutdown_settle_seconds=shutdown_settle,
-            min_payout=min_payout,
+            min_payout=(
+                selected.min_payout
+                if selected.min_payout is not None
+                else min_payout
+            ),
             demo_only=demo_only,
             kill_switch_path=effective_kill,
             payout_refresh_seconds=payout_refresh,

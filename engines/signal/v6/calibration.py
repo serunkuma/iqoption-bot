@@ -31,6 +31,9 @@ class SignalV6Calibration:
     allow_watch_families: bool = False
     enabled_families: Tuple[str, ...] = ()
     disabled_families: Tuple[str, ...] = ()
+    #: Explicit owner-authorized live pilot (bypasses evidence gates only
+    #: for the account names configured in the signal set).
+    live_pilot: bool = False
     min_tick_sizes: Mapping[str, float] = field(default_factory=dict)
     pip_sizes: Mapping[str, float] = field(default_factory=dict)
     sources: Tuple[str, ...] = ()
@@ -95,6 +98,7 @@ class SignalV6Calibration:
             "allow_watch_families": self.allow_watch_families,
             "enabled_families": list(self.enabled_families),
             "disabled_families": list(self.disabled_families),
+            "live_pilot": self.live_pilot,
             "min_tick_sizes": dict(self.min_tick_sizes),
             "pip_sizes": dict(self.pip_sizes),
             "sources": list(self.sources),

@@ -104,12 +104,14 @@ class LaneSetSelectionTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_tracked_catalog_and_lane_sets(self) -> None:
-        catalog = load_settings(
-            "settings.json", account="tournament2", repo_root=ROOT
+        raw = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(17, len(raw["lanes"]))
+        self.assertEqual(
+            10, sum(1 for lane in raw["lanes"] if not lane.get("collect_only"))
         )
-        self.assertEqual(17, len(catalog.lanes))
-        self.assertEqual(3, sum(1 for lane in catalog.lanes if not lane.collect_only))
-        self.assertEqual(14, sum(1 for lane in catalog.lanes if lane.collect_only))
+        self.assertEqual(
+            7, sum(1 for lane in raw["lanes"] if lane.get("collect_only"))
+        )
         non_otc = load_settings(
             "settings.json",
             account="tournament2",
@@ -137,15 +139,19 @@ class LaneSetSelectionTest(unittest.TestCase):
         )
         otc = load_settings(
             "settings.json",
-            account="tournament2",
+            account="tournament3",
             repo_root=ROOT,
             lane_set=ROOT / "config" / "lane_sets" / "otc.json",
             enforce_lane_selection=True,
         )
         self.assertEqual(7, len(otc.lanes))
-        self.assertTrue(all(lane.collect_only for lane in otc.lanes))
-        self.assertEqual(0, otc.execution.max_open_trades)
-        self.assertEqual(3, otc.configured_max_open_trades)
+        self.assertTrue(all(not lane.collect_only for lane in otc.lanes))
+        self.assertEqual("signal_v6_otc", otc.signal_set_name)
+        self.assertEqual(7, otc.execution.max_open_trades)
+        self.assertEqual(7, otc.configured_max_open_trades)
+        self.assertEqual("dynamic", otc.execution.stake_mode)
+        self.assertEqual(5.0, otc.execution.stake)
+        self.assertEqual(84, otc.execution.min_payout)
 
     def test_lane_set_exclude_resolution_and_validation(self) -> None:
         base = dict(account="tournament2", repo_root=ROOT)
@@ -176,7 +182,8 @@ class LaneSetSelectionTest(unittest.TestCase):
 
         otc = load_settings(
             "settings.json",
-            **base,
+            account="tournament3",
+            repo_root=ROOT,
             lane_set="otc",
             exclude_lanes=["ETHUSD_OTC"],
             enforce_lane_selection=True,
@@ -368,11 +375,16 @@ class LaneSetSelectionTest(unittest.TestCase):
         from contextlib import redirect_stdout
 
         with redirect_stdout(out):
-            code = runner.main(["check", "tournament2", "--lane-set", "otc"])
+            code = runner.main(["check", "tournament3", "--lane-set", "otc"])
         self.assertEqual(0, code)
         text = out.getvalue()
-        self.assertIn("lanes=0 collect_only_lanes=7 max_open_trades=0", text)
+        self.assertIn("lanes=7 collect_only_lanes=0 max_open_trades=7", text)
+        self.assertIn("stake=5 stake_mode=dynamic", text)
+        self.assertIn("live_pilot=True", text)
         self.assertIn("DOTUSD_OTC", text)
+        # Other accounts remain fail-closed on a lane set they have no pinned
+        # signal configuration for.
+        self.assertEqual(2, runner.main(["check", "tournament2", "--lane-set", "otc"]))
 
     def test_runner_cli_exclude_validation_and_check(self) -> None:
         self.assertEqual(
@@ -412,7 +424,7 @@ class LaneSetSelectionTest(unittest.TestCase):
         ]
         for exclude_args in bad_excludes:
             with self.subTest(exclude_args=exclude_args):
-                argv = ["check", "tournament2", "--lane-set", "otc"]
+                argv = ["check", "tournament3", "--lane-set", "otc"]
                 for item in exclude_args:
                     argv.extend(["--exclude", item])
                 self.assertEqual(2, runner.main(argv))
@@ -423,7 +435,7 @@ class LaneSetSelectionTest(unittest.TestCase):
             code = runner.main(
                 [
                     "check",
-                    "tournament2",
+                    "tournament3",
                     "--lane-set",
                     "otc",
                     "--exclude",
@@ -434,7 +446,7 @@ class LaneSetSelectionTest(unittest.TestCase):
             )
         self.assertEqual(0, code)
         text = out.getvalue()
-        self.assertIn("lanes=0 collect_only_lanes=4 max_open_trades=0", text)
+        self.assertIn("lanes=4 collect_only_lanes=0 max_open_trades=4", text)
         self.assertIn(
             "excluded lanes: ETHUSD_OTC, XPTUSD_OTC, SOLUSD_OTC", text
         )
@@ -444,18 +456,12 @@ class LaneSetSelectionTest(unittest.TestCase):
         path = _write_real_settings_copy(
             self.root, port=free_port(), account="tournament2"
         )
-        excluded = [
-            "ETHUSD_OTC",
-            "SOLUSD_OTC",
-            "TRON_OTC",
-            "XPTUSD_OTC",
-            "COFFEE_OTC",
-        ]
+        excluded = ["US2000_N", "XAUUSD_op", "USOUSD_op"]
         settings = load_settings(
             path,
             account="tournament2",
             repo_root=ROOT,
-            lane_set="otc",
+            lane_set="non_otc",
             exclude_lanes=excluded,
             enforce_lane_selection=True,
         )
@@ -514,14 +520,21 @@ class LaneSetSelectionTest(unittest.TestCase):
         payload = json.loads((run_dirs[-1] / "run.json").read_text(encoding="utf-8"))
         self.assertTrue(payload["collector_only"])
         self.assertEqual([], payload["lanes"])
+        expected_collectors = [
+            "EU50_N",
+            "FR40_N",
+            "GER30_N",
+            "UK100_N",
+            "HK33_N",
+            "AXY",
+            "BTCUSD_op",
+        ]
         self.assertEqual(
-            ["DOTUSD_OTC", "LTCUSD_OTC"],
+            expected_collectors,
             [item["symbol"] for item in payload["collectors"]],
         )
-        self.assertEqual(
-            ["DOTUSD_OTC", "LTCUSD_OTC"], payload["lanes_selected"]
-        )
-        self.assertEqual("otc", payload["lane_set_name"])
+        self.assertEqual(expected_collectors, payload["lanes_selected"])
+        self.assertEqual("non_otc", payload["lane_set_name"])
         self.assertEqual(excluded, payload["excluded_lanes"])
         self.assertEqual(0, payload["execution"]["max_open_trades"])
 

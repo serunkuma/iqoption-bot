@@ -91,10 +91,21 @@ def _resolve_signal_v6(settings: Settings) -> SignalV6Calibration:
     pip = asset.pip_size if asset.pip_size is not None else min_tick
     allow_watch = bool(getattr(signal, "allow_watch_families", False))
     account_kind = str(getattr(settings, "account_kind", "") or "")
-    if allow_watch and account_kind != "demo":
+    account_name = str(getattr(settings, "account_name", "") or "")
+    live_pilot_accounts = {
+        str(item) for item in (getattr(signal, "live_pilot_accounts", ()) or ())
+    }
+    live_pilot = bool(account_name and account_name in live_pilot_accounts)
+    if live_pilot and (mode != "trained" or not allow_watch):
         raise SettingsError(
-            "signal_v6 allow_watch_families is permitted only for demo accounts; "
-            "live accounts require production_ready evidence"
+            "signal_v6 live_pilot_accounts requires mode='trained' and "
+            "allow_watch_families=true"
+        )
+    if allow_watch and account_kind != "demo" and not live_pilot:
+        raise SettingsError(
+            "signal_v6 allow_watch_families is permitted only for demo accounts "
+            "or explicitly listed live_pilot_accounts; live accounts require "
+            "production_ready evidence"
         )
     bundle_files = {
         str(k): str(v) for k, v in (manifest.get("files") or {}).items()
@@ -139,7 +150,7 @@ def _resolve_signal_v6(settings: Settings) -> SignalV6Calibration:
             )
         sources = sources + (str(package_path),)
         feature_schema_version = package.feature_schema_version
-        if account_kind != "demo":
+        if account_kind != "demo" and not live_pilot:
             if (
                 not bool(manifest.get("production_ready"))
                 or not package.production_ready
@@ -151,7 +162,11 @@ def _resolve_signal_v6(settings: Settings) -> SignalV6Calibration:
                     "holdout_positive live-scope trained package"
                 )
     else:
-        if account_kind != "demo" and not bool(manifest.get("production_ready")):
+        if (
+            account_kind != "demo"
+            and not live_pilot
+            and not bool(manifest.get("production_ready"))
+        ):
             raise SettingsError(
                 "signal_v6 live accounts require a production_ready playbook bundle"
             )
@@ -170,6 +185,7 @@ def _resolve_signal_v6(settings: Settings) -> SignalV6Calibration:
         allow_watch_families=allow_watch,
         enabled_families=tuple(getattr(signal, "enabled_families", ()) or ()),
         disabled_families=tuple(getattr(signal, "disabled_families", ()) or ()),
+        live_pilot=live_pilot,
         min_tick_sizes={asset.symbol: float(min_tick)},
         pip_sizes={asset.symbol: float(pip)},
         sources=sources,

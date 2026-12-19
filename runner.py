@@ -2159,9 +2159,14 @@ def _run_check(settings: Settings) -> int:
             f"max_stake={dynamic.max_stake} "
             f"max_stake_pct_balance={dynamic.max_stake_pct_balance:g}"
         )
-        if plans and getattr(plans[0].lane.trigger, "playbook_matcher", None) is None:
+        if plans and any(
+            getattr(plan.lane.trigger, "playbook_matcher", None) is None
+            and not bool(getattr(plan.lane.trigger, "supports_dynamic_stake", False))
+            for plan in plans
+        ):
             raise SettingsError(
-                "execution.dynamic_stake requires playbook.enabled with shadow or enforce"
+                "execution.dynamic_stake requires playbook.enabled with shadow or "
+                "enforce (or a dynamic-stake-capable signal_v6 trigger)"
             )
     else:
         dynamic_text = "off"
@@ -2218,6 +2223,7 @@ def _run_check(settings: Settings) -> int:
                 f"production_ready={getattr(calibration, 'production_ready', None)} "
                 f"allow_watch={getattr(calibration, 'allow_watch_families', None)} "
                 f"{package_text}"
+                f"live_pilot={getattr(calibration, 'live_pilot', False)} "
                 f"families={active_families} "
                 "grid=5s_in_trigger"
             )

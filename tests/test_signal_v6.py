@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import random
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -49,6 +51,12 @@ def _write_settings(
     allow_watch: bool = True,
     enabled_families: list[str] | None = None,
     packages: dict[str, str] | None = None,
+    account_name: str = "demo",
+    live_pilot_accounts: list[str] | None = None,
+    stake: float = 1.0,
+    stake_mode: str = "fixed",
+    dynamic_stake: dict | None = None,
+    with_playbook: bool = False,
 ) -> Path:
     payload = _payload(
         root,
@@ -56,6 +64,21 @@ def _write_settings(
         allow_watch=allow_watch,
         enabled_families=enabled_families,
     )
+    payload["accounts"] = {account_name: payload["accounts"].pop("demo")}
+    account = payload["accounts"][account_name]
+    account["stake"] = float(stake)
+    account["stake_mode"] = str(stake_mode)
+    if dynamic_stake is not None:
+        account["dynamic_stake"] = dict(dynamic_stake)
+    if with_playbook:
+        payload["playbook"] = {
+            "enabled": True,
+            "version": "v2",
+            "mode": "shadow",
+            "policy_path": str(
+                (ROOT / "config" / "playbooks" / "matcher-policy.json").resolve()
+            ),
+        }
     signal = {
         "engine": engine,
         "mode": mode,
@@ -65,6 +88,8 @@ def _write_settings(
         "enabled_families": enabled_families or [],
         "disabled_families": [],
     }
+    if live_pilot_accounts is not None:
+        signal["live_pilot_accounts"] = list(live_pilot_accounts)
     if engine == "signal_v6" and mode == "trained":
         signal["packages"] = packages or {}
     price_set = {
@@ -78,10 +103,10 @@ def _write_settings(
     }
     if engine == "price_v4":
         payload["signal_sets"] = {"price_v4": price_set}
-        payload["accounts"]["demo"]["signal_set"] = "price_v4"
+        account["signal_set"] = "price_v4"
     else:
         payload["signal_sets"] = {"price_v4": price_set, "signal_v6": signal}
-        payload["accounts"]["demo"]["signal_set"] = "signal_v6"
+        account["signal_set"] = "signal_v6"
     path = root / "settings.json"
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return path
@@ -394,6 +419,159 @@ class SignalV6TrainedTest(unittest.IsolatedAsyncioTestCase):
         settings.validate_for_mode()
         with self.assertRaises(SettingsError):
             build_lane(settings)
+
+    def test_live_pilot_rejects_wrong_mode_and_scope(self) -> None:
+        # live_pilot_accounts is only valid for trained signal_v6 watch sets.
+        root = self.root / "bad-pilot"
+        root.mkdir()
+        path = _write_settings(
+            root,
+            engine="signal_v6",
+            mode="manual",
+            kind="live",
+            allow_watch=True,
+            account_name="tournament3",
+            live_pilot_accounts=["tournament3"],
+        )
+        with self.assertRaises(SettingsError):
+            load_settings(path, account="tournament3", repo_root=root)
+
+        # A different live account not listed in live_pilot_accounts still
+        # fails closed on the insufficient bundle/package.
+        payload = _make_package_payload()
+        package_path = self.root / "paper_package.json"
+        package_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        scoped_root = self.root / "scoped"
+        scoped_root.mkdir()
+        scoped = _write_settings(
+            scoped_root,
+            engine="signal_v6",
+            mode="trained",
+            kind="live",
+            allow_watch=True,
+            account_name="tournament1",
+            live_pilot_accounts=["tournament3"],
+            packages={"AXY": str(package_path)},
+            enabled_families=["v4-axy-fresh-overbought-fade"],
+        )
+        settings = load_settings(
+            scoped, account="tournament1", repo_root=scoped_root
+        )
+        with self.assertRaises(SettingsError):
+            settings.validate_for_mode()
+        with self.assertRaises(SettingsError):
+            build_lane(settings)
+
+    async def test_live_pilot_and_dynamic_stake_runtime(self) -> None:
+        payload = _make_package_payload()
+        package_path = self.root / "AXY-v6_trained.json"
+        package_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        root = self.root / "pilot"
+        root.mkdir()
+        path = _write_settings(
+            root,
+            engine="signal_v6",
+            mode="trained",
+            kind="live",
+            allow_watch=True,
+            account_name="tournament3",
+            live_pilot_accounts=["tournament3"],
+            packages={"AXY": str(package_path)},
+            enabled_families=["v4-axy-fresh-overbought-fade"],
+            stake=5.0,
+            stake_mode="dynamic",
+            dynamic_stake={
+                "enabled": True,
+                "max_multiplier": 2.0,
+                "max_stake": 10.0,
+                "max_stake_pct_balance": 0.0,
+                "stake_step": 0.01,
+            },
+            with_playbook=True,
+        )
+        settings = load_settings(path, account="tournament3", repo_root=root)
+        settings.validate_for_mode()
+        lane = build_lane(settings)
+        self.assertEqual("signal_v6", lane.engine)
+        self.assertEqual("trained", lane.mode)
+        calibration = lane.calibration
+        self.assertTrue(calibration.live_pilot)
+        self.assertFalse(calibration.production_ready)
+        self.assertEqual("insufficient_validation", calibration.evidence_status)
+        self.assertEqual("paper", calibration.trained_package_promotion_scope)
+        self.assertEqual("dynamic", settings.execution.stake_mode)
+        self.assertEqual(5.0, settings.execution.stake)
+        self.assertEqual(10.0, settings.execution.dynamic_stake.max_stake)
+        self.assertEqual(84, settings.execution.min_payout)
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = runner._run_check(settings)
+        self.assertEqual(0, code)
+        check_text = out.getvalue()
+        self.assertIn("stake_mode=dynamic", check_text)
+        self.assertIn("dynamic_stake=on", check_text)
+        self.assertIn("live_pilot=True", check_text)
+
+        state = RuntimeState(
+            asset="AXY",
+            is_running=True,
+            run_id="pilot-v6",
+            run_source="live",
+            payout_rate=0.85,
+        )
+        trigger = lane.trigger
+        signal = None
+        for tick in _ticks(450):
+            trigger.update_from_context(tick, state)
+            got = trigger.generate_signal(tick=tick, state=state)
+            if got is not None:
+                signal = got
+                break
+        self.assertIsNotNone(signal)
+        assert signal is not None
+        context = signal.context_snapshot
+        self.assertTrue(context["live_pilot"])
+        decision = context["playbook_decision"]
+        self.assertTrue(decision["eligible"])
+        self.assertEqual("pass", decision["decision"])
+        sizing = decision["sizing"]
+        self.assertGreaterEqual(sizing["conviction"], 0.0)
+        self.assertLessEqual(sizing["conviction"], 1.0)
+        self.assertIn("band_cap", sizing)
+        self.assertLessEqual(sizing["band_cap"], 2.0)
+
+        paper_settings = load_settings(
+            path, account="tournament3", repo_root=root, paper=True
+        )
+        client = FakeBrokerClient(order=make_order(), settlement=make_settlement())
+        with mock.patch.object(runner, "_build_client", return_value=client):
+            with mock.patch.object(runner, "BridgeFeed", FakeFeedAxy):
+                code = await runner._run_paper_async(
+                    paper_settings, include_ticks=False
+                )
+        self.assertEqual(0, code)
+        run_dir = sorted((root / "data" / "runs").iterdir())[0]
+        rows = [
+            json.loads(line)
+            for line in (run_dir / "trades.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if line.strip()
+        ]
+        opens = [row for row in rows if row.get("event") == "open"]
+        self.assertEqual(1, len(opens))
+        trade = opens[0]
+        self.assertGreaterEqual(float(trade["stake"]), 5.0)
+        self.assertLessEqual(float(trade["stake"]), 10.0)
+        risk = trade["signal_context"]["risk_decision"]
+        self.assertEqual("dynamic", risk["stake_mode"])
+        self.assertEqual("dynamic_pass", risk["reason"])
+        self.assertEqual(5.0, risk["base_stake"])
+        self.assertLessEqual(float(risk["stake"]), 10.0)
+        self.assertTrue(trade["signal_context"]["live_pilot"])
+        self.assertIn("playbook_decision", trade["signal_context"])
+        self.assertIn("sizing", trade["signal_context"]["signal_v6"])
 
     async def test_trained_engine_emits_signal_and_fails_closed(self) -> None:
         bundle_dir = Path(V4_BUNDLE)

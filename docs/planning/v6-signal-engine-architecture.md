@@ -190,10 +190,12 @@ The clean-ground slice and the first implementation are now in the tree:
 - Native trained mode works end-to-end with a paper-scope schema-9 package;
   all 17 local trained packages were generated as `insufficient_validation` /
   `production_ready=false` and remain paper-only.
-- Production `settings.json` accounts remain on legacy `event_driven` manual
-  profiles; live/production `signal_v6` remains fail-closed because the v4
-  bundle is `insufficient_validation` and no artifact has passed production
-  evidence gates.
+- `tournament3` is configured for the explicit owner-authorized 7-OTC
+  `signal_v6` trained live pilot (`live_pilot_accounts: ["tournament3"]`,
+  dynamic base $5 / max $10, max 7 open, account `min_payout: 84`); the
+  packages remain `insufficient_validation` / `production_ready=false`. All
+  other production accounts remain on legacy `event_driven` manual profiles
+  and fail-closed `signal_v6` live gates.
 
 See [Signal Engine v6 Specification](../system/28_SIGNAL_V6_ENGINE_SPEC.md).
 The planned v3/v5 adapter implementations, native expansion of production

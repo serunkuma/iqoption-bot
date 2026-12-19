@@ -237,7 +237,6 @@
           ]
         }
       },
-      "collect_only": true,
       "min_tick_size": 1e-05,
       "pip_size": 0.001
     },
@@ -321,7 +320,6 @@
           ]
         }
       },
-      "collect_only": true,
       "min_tick_size": 1e-05,
       "pip_size": 0.001
     },
@@ -377,7 +375,6 @@
           ]
         }
       },
-      "collect_only": true,
       "min_tick_size": 1e-05,
       "pip_size": 0.001
     },
@@ -461,7 +458,6 @@
           ]
         }
       },
-      "collect_only": true,
       "min_tick_size": 0.001,
       "pip_size": 0.1
     },
@@ -517,7 +513,6 @@
           ]
         }
       },
-      "collect_only": true,
       "min_tick_size": 1e-05,
       "pip_size": 0.001
     },
@@ -667,7 +662,6 @@
           ]
         }
       },
-      "collect_only": true,
       "min_tick_size": 0.001,
       "pip_size": 0.1
     },
@@ -751,7 +745,6 @@
           ]
         }
       },
-      "collect_only": true,
       "min_tick_size": 1e-05,
       "pip_size": 0.001
     },
@@ -1097,6 +1090,28 @@
         "USSPX500_N": "config/risk/USSPX500_N/risk-v1.json",
         "USOUSD_op": "config/risk/USOUSD_op/risk-v1.json"
       }
+    },
+    "signal_v6_otc": {
+      "engine": "signal_v6",
+      "mode": "trained",
+      "payout_floor": 0.84,
+      "signal_cooldown_seconds": 300.0,
+      "playbook_bundle": "config/playbooks/v4",
+      "allow_watch_families": true,
+      "enabled_families": [],
+      "disabled_families": [],
+      "live_pilot_accounts": [
+        "tournament3"
+      ],
+      "packages": {
+        "DOTUSD_OTC": "data/models/DOTUSD_OTC/v6_trained.json",
+        "LTCUSD_OTC": "data/models/LTCUSD_OTC/v6_trained.json",
+        "SOLUSD_OTC": "data/models/SOLUSD_OTC/v6_trained.json",
+        "ETHUSD_OTC": "data/models/ETHUSD_OTC/v6_trained.json",
+        "TRON_OTC": "data/models/TRON_OTC/v6_trained.json",
+        "XPTUSD_OTC": "data/models/XPTUSD_OTC/v6_trained.json",
+        "COFFEE_OTC": "data/models/COFFEE_OTC/v6_trained.json"
+      }
     }
   },
   "accounts": {
@@ -1162,13 +1177,21 @@
       "kind": "live",
       "balance_id": 1178610290,
       "bridge_port": 8769,
-      "signal_set": "manual",
-      "stake": 1.0,
-      "stake_mode": "fixed",
-      "max_open_trades": 4,
+      "signal_set": "signal_v6_otc",
+      "stake": 5.0,
+      "stake_mode": "dynamic",
+      "max_open_trades": 7,
       "max_open_trades_per_asset": 1,
       "journal_path": "data/trade/tournament3-orders.jsonl",
-      "day_ledger_root": "data/trade/tournament3-ledger"
+      "day_ledger_root": "data/trade/tournament3-ledger",
+      "dynamic_stake": {
+        "enabled": true,
+        "max_multiplier": 2.0,
+        "max_stake": 10.0,
+        "max_stake_pct_balance": 0.0,
+        "stake_step": 0.01
+      },
+      "min_payout": 84
     },
     "demo": {
       "kind": "demo",

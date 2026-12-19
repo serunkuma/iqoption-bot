@@ -21,6 +21,11 @@ from engines.signal.event_driven.playbook_v4 import (
     compute_price_features,
     expected_value,
 )
+from engines.signal.event_driven.manual_decision import classify_probability_band
+from engines.signal.event_driven.playbook_matcher import (
+    load_matcher_policy,
+    sorted_probability_bands,
+)
 from engines.signal.event_driven.v6_labels import EXPIRY_SECONDS
 from engines.signal.quality import normalize_quality
 
@@ -42,6 +47,7 @@ class SignalEngineV6:
 
     requires_minute_candles = False
     playbook_matcher = None
+    supports_dynamic_stake = True
     observation_grid = "5s"
 
     def __init__(self, settings: Any, calibration: SignalV6Calibration) -> None:
@@ -51,9 +57,17 @@ class SignalEngineV6:
         self.calibration = calibration
         self.asset = str(settings.asset.symbol)
         self.allow_watch = bool(calibration.allow_watch_families)
-        if self.allow_watch and str(getattr(settings, "account_kind", "") or "") != "demo":
-            raise ValueError("signal_v6 allow_watch_families is permitted only for demo accounts")
-        self.require_production_evidence = not self.allow_watch
+        self.live_pilot = bool(getattr(calibration, "live_pilot", False))
+        if (
+            self.allow_watch
+            and str(getattr(settings, "account_kind", "") or "") != "demo"
+            and not self.live_pilot
+        ):
+            raise ValueError(
+                "signal_v6 allow_watch_families is permitted only for demo accounts "
+                "or explicitly listed live_pilot_accounts"
+            )
+        self.require_production_evidence = not (self.allow_watch or self.live_pilot)
         self.adapter = PlaybookV4Adapter(
             calibration.bundle_dir,
             self.asset,
@@ -107,6 +121,52 @@ class SignalEngineV6:
         self.last_rejection: Optional[Dict[str, Any]] = None
         self._last_features: Dict[str, Optional[float]] = {}
         self._last_bar_ts: Optional[float] = None
+        self._sizing_enabled = False
+        self._sizing_bands: Tuple[Mapping[str, Any], ...] = ()
+        self._conviction_weights: Dict[str, float] = {}
+        self._probability_edge_target = 0.65
+        self._sizing_policy_meta: Dict[str, Any] = {}
+        self._load_sizing_policy()
+
+    def _load_sizing_policy(self) -> None:
+        playbook_settings = getattr(self.settings, "playbook", None)
+        dynamic = getattr(
+            getattr(self.settings, "execution", None), "dynamic_stake", None
+        )
+        dynamic_enabled = bool(getattr(dynamic, "enabled", False))
+        if playbook_settings is None or not bool(
+            getattr(playbook_settings, "enabled", False)
+        ):
+            if dynamic_enabled:
+                raise ValueError("signal_v6 dynamic stake requires playbook.enabled")
+            return
+        try:
+            policy = load_matcher_policy(
+                getattr(playbook_settings, "policy_path", None),
+                repo_root=getattr(self.settings, "repo_root", None),
+            )
+        except Exception as exc:
+            raise ValueError(
+                f"signal_v6 cannot load matcher sizing policy: {exc}"
+            ) from exc
+        bands = sorted_probability_bands(policy.payload.get("probability_bands") or ())
+        weights = {
+            str(key): float(value)
+            for key, value in (policy.payload.get("conviction_weights") or {}).items()
+        }
+        if not bands or not weights:
+            raise ValueError("signal_v6 matcher sizing policy is incomplete")
+        self._sizing_bands = tuple(bands)
+        self._conviction_weights = weights
+        self._probability_edge_target = float(
+            policy.payload.get("probability_edge_target", 0.65)
+        )
+        self._sizing_policy_meta = {
+            "policy_id": policy.policy_id,
+            "policy_version": policy.policy_version,
+            "policy_sha256": policy.sha256,
+        }
+        self._sizing_enabled = True
 
     @property
     def mode(self) -> str:
@@ -219,6 +279,135 @@ class SignalEngineV6:
             result[name] = round(value, 12) if math.isfinite(value) else None
         return result
 
+    def _build_playbook_decision(
+        self,
+        *,
+        family: Mapping[str, Any],
+        evaluation: Mapping[str, Any],
+        playbook_fields: Mapping[str, Any],
+        payout: Optional[float],
+        probability: float,
+    ) -> Optional[Dict[str, Any]]:
+        """Build the matcher-policy compatible sizing decision for dynamic stake.
+
+        The canonical v2 probability bands cap dynamic stake; conviction is the
+        weighted blend of the v4 scorecard strength, normalized axis strength,
+        probability edge over payout breakeven, and setup alignment (1.0 for an
+        admitted setup). The full decision is causal and journaled.
+        """
+
+        if not self._sizing_enabled:
+            return None
+        p = max(0.0, min(1.0, float(probability)))
+        band = classify_probability_band(p, self._sizing_bands)
+        band_id = str((band or {}).get("id") or "unknown")
+        band_admission = str((band or {}).get("admission") or "deny").lower()
+        raw_band_cap = float((band or {}).get("cap") or 1.0)
+        try:
+            score = float(playbook_fields.get("score") or 0.0)
+        except (TypeError, ValueError):
+            score = 0.0
+        try:
+            max_score = float(playbook_fields.get("max_score") or 0.0)
+        except (TypeError, ValueError):
+            max_score = 0.0
+        score_margin = (
+            max(0.0, min(1.0, score / max_score)) if max_score > 0 else 0.0
+        )
+        axes = playbook_fields.get("axes") or []
+        axis_total = 0.0
+        axis_points = 0.0
+        axis_components: List[Dict[str, Any]] = []
+        for axis in axes:
+            if not isinstance(axis, Mapping):
+                continue
+            try:
+                max_points = max(0.0, float(axis.get("max_points") or 0.0))
+                points = max(0.0, float(axis.get("points") or 0.0))
+            except (TypeError, ValueError):
+                continue
+            if max_points <= 0.0:
+                continue
+            points = min(points, max_points)
+            axis_total += max_points
+            axis_points += points
+            axis_components.append(
+                {
+                    "axis": axis.get("axis"),
+                    "points": points,
+                    "max_points": max_points,
+                    "fraction": round(points / max_points, 6),
+                }
+            )
+        weighted_axis_score = (
+            max(0.0, min(1.0, axis_points / axis_total))
+            if axis_total > 0.0
+            else score_margin
+        )
+        payout_value = float(payout) if payout is not None and payout > 0.0 else 0.0
+        breakeven = 1.0 / (1.0 + payout_value) if payout_value > 0.0 else 0.543478
+        edge_target = max(breakeven + 1e-6, self._probability_edge_target)
+        probability_edge = max(
+            0.0, min(1.0, (p - breakeven) / (edge_target - breakeven))
+        )
+        components = {
+            "score_margin": round(score_margin, 6),
+            "weighted_axis_score": round(weighted_axis_score, 6),
+            "probability_edge": round(probability_edge, 6),
+            "alignment": 1.0,
+        }
+        weights = dict(self._conviction_weights)
+        weight_sum = sum(weights.values()) or 1.0
+        conviction = max(
+            0.0,
+            min(
+                1.0,
+                sum(
+                    (weight / weight_sum) * float(components.get(name, 0.0))
+                    for name, weight in weights.items()
+                ),
+            ),
+        )
+        eligible = band_admission != "deny" and band_id != "below_breakeven"
+        effective_band_cap = raw_band_cap if eligible else 1.0
+        if not eligible:
+            conviction = 0.0
+        sizing = {
+            "conviction": round(conviction, 6),
+            "band_id": band_id,
+            "probability_band": band_id,
+            "admission": "allow" if eligible else "deny",
+            "band_cap": effective_band_cap,
+            "raw_band_cap": raw_band_cap,
+            "probability_used": round(p, 6),
+            "probability_source": (
+                "signal_v6_trained_model"
+                if self.mode == "trained"
+                else "signal_v6_manual_playbook"
+            ),
+            "components": components,
+            "axes": axis_components,
+            "weights": {
+                key: round(value / weight_sum, 6)
+                for key, value in weights.items()
+            },
+            "weighted_axis_score": round(weighted_axis_score, 6),
+            "playbook_confidence_weight": 1.0 if eligible else 0.0,
+            "payout_rate": payout_value,
+            "breakeven_probability": round(breakeven, 6),
+        }
+        return {
+            "schema_version": "1.0.0",
+            "playbook_id": self.bundle_id,
+            "status": family.get("status"),
+            "decision": "pass" if eligible else "blocked",
+            "eligible": eligible,
+            "confidence": 1.0 if eligible else 0.0,
+            "policy": dict(self._sizing_policy_meta),
+            "sizing": sizing,
+            "source": "signal_v6",
+        }
+
     def _build_signal(
         self,
         *,
@@ -267,6 +456,7 @@ class SignalEngineV6:
             "family_id": family_id,
             "family_status": family.get("status"),
             "allow_watch_families": self.allow_watch,
+            "live_pilot": self.live_pilot,
             "require_production_evidence": self.require_production_evidence,
             "enabled_families": list(self.enabled_families),
             "disabled_families": list(self.disabled_families),
@@ -295,12 +485,20 @@ class SignalEngineV6:
             "evidence_status": self.evidence_status,
             "production_ready": self.production_ready,
             "allow_watch_families": self.allow_watch,
+            "live_pilot": self.live_pilot,
             "score": evaluation.get("score"),
             "playbook_probability": playbook_fields.get("probability"),
             "probability": evaluation.get("probability"),
             "expected_value": evaluation.get("expected_value"),
             "band_id": evaluation.get("band_id"),
         }
+        playbook_decision = self._build_playbook_decision(
+            family=family,
+            evaluation=evaluation,
+            playbook_fields=playbook_fields,
+            payout=payout,
+            probability=probability,
+        )
         context: Dict[str, Any] = {
             "asset": self.asset,
             "entry_price": float(tick.current_price),
@@ -312,6 +510,7 @@ class SignalEngineV6:
             "trigger_context": family_id,
             "engine": SIGNAL_V6_ENGINE,
             "mode": self.mode,
+            "live_pilot": self.live_pilot,
             "model_generation": model_generation,
             "feature_schema_version": self.feature_schema_version,
             "probability": quality.probability,
@@ -322,6 +521,8 @@ class SignalEngineV6:
             "v4": v4_block,
             "model_receipt": model_receipt,
         }
+        if playbook_decision is not None:
+            context["playbook_decision"] = playbook_decision
         if self.mode == "trained":
             model = evaluation.get("model")
             if isinstance(model, Mapping):
@@ -330,6 +531,7 @@ class SignalEngineV6:
                     "engine": SIGNAL_V6_ENGINE,
                     "mode": "trained",
                     "head": self.head_id,
+                    "live_pilot": self.live_pilot,
                     "package": dict(model),
                     "playbook": dict(playbook_fields),
                     "decision": {
@@ -339,13 +541,24 @@ class SignalEngineV6:
                         "expected_value": evaluation.get("expected_value"),
                         "band_id": evaluation.get("band_id"),
                     },
+                    "sizing": (
+                        dict(playbook_decision["sizing"])
+                        if playbook_decision is not None
+                        else None
+                    ),
                 }
         else:
             context["signal_v6"] = {
                 "engine": SIGNAL_V6_ENGINE,
                 "mode": "manual",
                 "head": self.head_id,
+                "live_pilot": self.live_pilot,
                 "playbook": dict(playbook_fields),
+                "sizing": (
+                    dict(playbook_decision["sizing"])
+                    if playbook_decision is not None
+                    else None
+                ),
             }
         return Signal(
             direction=side,

@@ -34,42 +34,57 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AccountResolutionTest(unittest.TestCase):
     def test_real_settings_resolve_accounts(self) -> None:
-        demo = load_settings("settings.json", account="demo", repo_root=ROOT)
-        live = load_settings("settings.json", account="live", repo_root=ROOT)
+        demo = load_settings(
+            "settings.json",
+            account="demo",
+            repo_root=ROOT,
+            lane_set="non_otc",
+        )
+        live = load_settings(
+            "settings.json",
+            account="live",
+            repo_root=ROOT,
+            lane_set="non_otc",
+        )
         tournament1 = load_settings(
-            "settings.json", account="tournament1", repo_root=ROOT
+            "settings.json",
+            account="tournament1",
+            repo_root=ROOT,
+            lane_set="non_otc",
         )
         tournament2 = load_settings(
-            "settings.json", account="tournament2", repo_root=ROOT
+            "settings.json",
+            account="tournament2",
+            repo_root=ROOT,
+            lane_set="non_otc",
         )
         tournament3 = load_settings(
-            "settings.json", account="tournament3", repo_root=ROOT
+            "settings.json",
+            account="tournament3",
+            repo_root=ROOT,
+            lane_set="otc",
         )
+        # non_otc catalog carries the three manual trading lanes and seven
+        # collect-only research lanes.
         self.assertEqual(
             [
-                "US2000_N",
-                "XAUUSD_op",
-                "USOUSD_op",
-                "DOTUSD_OTC",
-                "LTCUSD_OTC",
-                "SOLUSD_OTC",
-                "ETHUSD_OTC",
-                "TRON_OTC",
-                "HK33_N",
-                "XPTUSD_OTC",
-                "COFFEE_OTC",
                 "EU50_N",
                 "FR40_N",
                 "GER30_N",
                 "UK100_N",
+                "HK33_N",
+                "US2000_N",
+                "XAUUSD_op",
+                "USOUSD_op",
                 "AXY",
                 "BTCUSD_op",
             ],
             [lane.symbol for lane in demo.lanes],
         )
-        self.assertFalse(demo.lane("US2000_N").collect_only)
-        self.assertTrue(demo.lane("DOTUSD_OTC").collect_only)
-        self.assertTrue(demo.lane("EU50_N").collect_only)
+        for symbol in ("US2000_N", "XAUUSD_op", "USOUSD_op"):
+            self.assertFalse(demo.lane(symbol).collect_only)
+        for symbol in ("EU50_N", "AXY", "HK33_N"):
+            self.assertTrue(demo.lane(symbol).collect_only)
         self.assertFalse(any(sym in demo.symbols for sym in ("US30_N", "US100_N", "DXY")))
         for lane in demo.lanes:
             self.assertGreater(float(lane.asset.min_tick_size), 0.0)
@@ -87,6 +102,7 @@ class AccountResolutionTest(unittest.TestCase):
         self.assertEqual("fixed", demo.execution.stake_mode)
         self.assertEqual(1, demo.execution.max_open_trades_per_asset)
         self.assertTrue(demo.execution.demo_only)
+        self.assertEqual(86, demo.execution.min_payout)
         self.assertTrue(
             demo.execution.demo_journal_path.as_posix().endswith(
                 "data/trade/demo-orders.jsonl"
@@ -104,8 +120,10 @@ class AccountResolutionTest(unittest.TestCase):
         self.assertEqual(1, live.execution.max_open_trades)
         self.assertEqual(1, live.execution.max_open_trades_per_asset)
         self.assertFalse(live.execution.martingale.enabled)
+        self.assertFalse(live.execution.dynamic_stake.enabled)
         self.assertEqual("fixed", live.execution.stake_mode)
         self.assertEqual(1.0, live.execution.stake)
+        self.assertEqual(86, live.execution.min_payout)
         live.validate_for_mode()
 
         self.assertEqual(8767, tournament1.bridge.port)
@@ -126,25 +144,61 @@ class AccountResolutionTest(unittest.TestCase):
         self.assertEqual(4, tournament2.execution.martingale.max_level)
         self.assertEqual((3.0, 7.0, 15.0, 33.0), tournament2.execution.martingale.amounts)
         self.assertEqual("reset", tournament2.execution.martingale.on_bust)
+        self.assertEqual(86, tournament2.execution.min_payout)
         tournament2.validate_for_mode()
 
+        self.assertEqual(
+            [
+                "DOTUSD_OTC",
+                "LTCUSD_OTC",
+                "SOLUSD_OTC",
+                "ETHUSD_OTC",
+                "TRON_OTC",
+                "XPTUSD_OTC",
+                "COFFEE_OTC",
+            ],
+            [lane.symbol for lane in tournament3.lanes],
+        )
+        self.assertTrue(all(not lane.collect_only for lane in tournament3.lanes))
         self.assertEqual(8769, tournament3.bridge.port)
         self.assertEqual(1178610290, tournament3.execution.live_balance_id)
-        self.assertEqual(1.0, tournament3.execution.stake)
-        self.assertEqual("fixed", tournament3.execution.stake_mode)
+        self.assertEqual("signal_v6_otc", tournament3.signal_set_name)
+        self.assertEqual("signal_v6", tournament3.signal.engine)
+        self.assertEqual("trained", tournament3.signal.mode)
+        self.assertEqual(("tournament3",), tournament3.signal.live_pilot_accounts)
+        self.assertEqual(5.0, tournament3.execution.stake)
+        self.assertEqual("dynamic", tournament3.execution.stake_mode)
+        self.assertEqual(7, tournament3.execution.max_open_trades)
+        self.assertEqual(7, tournament3.configured_max_open_trades)
+        self.assertEqual(1, tournament3.execution.max_open_trades_per_asset)
+        self.assertTrue(tournament3.execution.dynamic_stake.enabled)
+        self.assertEqual(2.0, tournament3.execution.dynamic_stake.max_multiplier)
+        self.assertEqual(10.0, tournament3.execution.dynamic_stake.max_stake)
+        self.assertFalse(tournament3.execution.martingale.enabled)
+        self.assertEqual(84, tournament3.execution.min_payout)
         tournament3.validate_for_mode()
+        lane = build_lane(tournament3.with_lane("DOTUSD_OTC"))
+        self.assertEqual("signal_v6", lane.engine)
+        self.assertEqual("trained", lane.calibration.mode)
+        self.assertTrue(lane.calibration.live_pilot)
+        self.assertEqual("insufficient_validation", lane.calibration.evidence_status)
+        self.assertFalse(lane.calibration.production_ready)
 
     def test_per_account_order_journals_and_ledgers_are_separate(self) -> None:
-        demo = load_settings("settings.json", account="demo", repo_root=ROOT)
-        live = load_settings("settings.json", account="live", repo_root=ROOT)
+        demo = load_settings(
+            "settings.json", account="demo", repo_root=ROOT, lane_set="non_otc"
+        )
+        live = load_settings(
+            "settings.json", account="live", repo_root=ROOT, lane_set="non_otc"
+        )
         tournament1 = load_settings(
-            "settings.json", account="tournament1", repo_root=ROOT
+            "settings.json", account="tournament1", repo_root=ROOT, lane_set="non_otc"
         )
         tournament2 = load_settings(
-            "settings.json", account="tournament2", repo_root=ROOT
+            "settings.json", account="tournament2", repo_root=ROOT, lane_set="non_otc"
         )
         tournament3 = load_settings(
-            "settings.json", account="tournament3", repo_root=ROOT
+            "settings.json", account="tournament3", repo_root=ROOT, lane_set="otc"
         )
         journal_names = {
             broker_journal_path(account).name
@@ -184,7 +238,11 @@ class AccountResolutionTest(unittest.TestCase):
     def test_paper_and_signal_only_modifiers_use_account_risk(self) -> None:
         live = load_settings("settings.json", account="live", repo_root=ROOT)
         paper = load_settings(
-            "settings.json", account="live", repo_root=ROOT, paper=True
+            "settings.json",
+            account="live",
+            repo_root=ROOT,
+            lane_set="non_otc",
+            paper=True,
         )
         signal_only = load_settings(
             "settings.json", account="live", repo_root=ROOT, signal_only=True
@@ -223,7 +281,11 @@ class AccountResolutionTest(unittest.TestCase):
 
     def test_live_paper_uses_manual_profile_calibration(self) -> None:
         paper = load_settings(
-            "settings.json", account="live", repo_root=ROOT, paper=True
+            "settings.json",
+            account="live",
+            repo_root=ROOT,
+            lane_set="non_otc",
+            paper=True,
         )
         lane = build_lane(paper.with_lane("US2000_N"))
         self.assertIsNone(lane.package)
@@ -238,7 +300,9 @@ class AccountResolutionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "settings.json"
             path.write_text(json.dumps(raw), encoding="utf-8")
-            settings = load_settings(path, account="demo", repo_root=ROOT)
+            settings = load_settings(
+                path, account="demo", repo_root=ROOT, lane_set="non_otc"
+            )
         self.assertEqual("manual", settings.signal_set_name)
         self.assertEqual("manual", settings.signal.mode)
         self.assertEqual(

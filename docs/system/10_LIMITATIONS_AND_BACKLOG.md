@@ -26,7 +26,7 @@ Status: Current
 | True bid/ask and volume are not captured yet | Tick store `bid`/`ask` currently equal `price`; no volume column; expanded v5 capture planned (OTC assets have no volume; `BTCUSD_op` is the only non-OTC asset without volume) |
 | v4 demo-watch branch is not validated | 17 assets / 127 families (39 watch, 88 excluded), `insufficient_validation`, `production_ready=false`, adjusted p=1.0 over 9,860 rules |
 | v5 Playbook + Scorecard is planning-only | No v5 playbook bundle/runtime; must beat v4 on matched untouched evidence first |
-| Signal Engine v6 is demo-watch ready, not an edge | `signal_v6` manual v4 parity and paper-scope native trained packages exist, but all packages are `insufficient_validation` and production/live remains fail-closed |
+| Signal Engine v6 is demo-watch ready and has a scoped tournament3 live pilot, not an edge | `signal_v6` manual v4 parity and paper-scope native trained packages exist, but all packages are `insufficient_validation`; only `live_pilot_accounts: ["tournament3"]` is allowed on live and unlisted accounts remain fail-closed |
 
 ---
 
@@ -47,7 +47,7 @@ Status: Current
 | Daily loss / session caps | medium | explicit risk decision |
 | Per-account manual/trained account matrix and automated selection | medium | config edits; signal sets are already per account |
 | Production verification of five simultaneous positions | medium | first five-lane demo/live session |
-| Signal Engine v6 production/live evidence | high | forward demo broker labels, payout verification, support/CI/AUC gates; current v4 bundle is insufficient and all v6 trained packages are paper-scope |
+| Signal Engine v6 production/live evidence | high | forward demo broker labels, payout verification, support/CI/AUC gates; current v4 bundle is insufficient and all v6 trained packages are paper-scope; tournament3 OTC live pilot is explicitly unvalidated |
 | V5 Playbook + Scorecard improvement branch | high | [V5 Playbook + Scorecard Context](../planning/v5-playbook-scorecard-context.md); must beat v4; v3 research branch iterates v3.1/v3.2 |
 | Expanded 2/3/5-minute expiries | deferred | explicitly tabled; separate owner decision + protocol/label/payout/simulation/versioning required |
 | Expanded v5 data capture: true bid/ask/spread + volume (availability-aware) | high | broker frame/field fixtures with hashes; OTC and `BTCUSD_op` volume unavailable; tick-store schema update; coverage reporting |

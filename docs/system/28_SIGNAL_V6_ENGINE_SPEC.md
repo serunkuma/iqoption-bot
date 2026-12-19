@@ -4,9 +4,10 @@ Status: Current
 
 > Shared Signal Engine v6 (`engine: signal_v6`) with pluggable playbook
 > adapters and static `manual` / `trained` decision heads. On `main` it runs
-> the frozen v4 price-only playbook + scorecard; production/live remains
-> fail-closed until evidence gates pass. This is engine/runtime readiness, not
-> a validated edge.
+> the frozen v4 price-only playbook + scorecard; live remains fail-closed
+> until evidence gates pass, except for the explicit owner-authorized
+> `live_pilot_accounts` override. This is engine/runtime readiness and a
+> scoped live pilot, not a validated edge.
 
 ---
 
@@ -29,8 +30,14 @@ Implemented:
   - `settings.py` accepts `signal_sets.<name>.engine: signal_v6` with
     `mode: manual|trained`
   - `runner.py` check/lane metadata shows v6 bundle/mode/package/families
+    plus `live_pilot`
   - `engines/execution/paper.py` and `blitz.py` preserve `engine`, `mode`,
-    `v4`, `model_receipt`, and `signal_v6` signal context
+    `live_pilot`, `v4`, `model_receipt`, `playbook_decision`, and `signal_v6`
+    signal context
+  - `engine: signal_v6` supports dynamic stake through a self-contained,
+    matcher-policy-compatible sizing decision (canonical v2 probability bands
+    and conviction components) while fixed and martingale remain available
+  - schema 5 accounts accept optional `min_payout` per account (percent)
 - Local demo sandbox `settings.test.json`:
   - `demo` account uses `signal_set: signal_v6`, mode `manual`, v4 bundle,
     `allow_watch_families: true`
@@ -43,15 +50,28 @@ Implemented:
   **All are `insufficient_validation`, `production_ready=false`,
   `promotion_scope=paper`** because the v4 playbook bundle itself is
   `insufficient_validation` and live support/evidence gates are not met.
+- OTC packages were regenerated and verified on 2026-12-19 with current ticks:
+  DOTUSD_OTC, LTCUSD_OTC, SOLUSD_OTC, ETHUSD_OTC, TRON_OTC, XPTUSD_OTC, and
+  COFFEE_OTC all remain paper-scope `insufficient_validation`; live sample sizes
+  are tiny (4-34 admitted setups) and COFFEE/SOL live AUC is below 0.55.
 
 Production/live status:
 
-- `settings.json` production accounts are unchanged (`manual` legacy
-  `event_driven` profiles).
-- `signal_v6` live accounts reject watch families and require a
-  `production_ready` playbook bundle (`holdout_positive`) plus, in trained mode,
-  a `production_ready` `holdout_positive` live-scope trained package.
-- No live/production promotion occurred.
+- `settings.json` now configures `tournament3` for an **owner-authorized live
+  pilot** on the 7 OTC lanes via `signal_sets.signal_v6_otc`
+  (`live_pilot_accounts: ["tournament3"]`), fixed watch opt-in, trained mode,
+  base $5 dynamic stake with max $10 / max 7 open trades, and account
+  `min_payout: 84`. The other accounts remain on legacy `event_driven` manual
+  profiles with the global 86% floor.
+- `live_pilot_accounts` is a deliberately narrow, auditable override for the
+  listed account names only; it permits watch families and paper-scope /
+  insufficient-validation bundle+package while still enforcing bundle hash
+  verification, package schema/asset/family checks, EV band admission,
+  dynamic-stake caps, kill switch, journal, and ledger. Unlisted live accounts
+  remain fail-closed and require a `production_ready` bundle (`holdout_positive`)
+  plus a `production_ready` `holdout_positive` live-scope package.
+- The live pilot is **not evidence of an edge** and did not change the package
+  evidence statuses (`insufficient_validation`, `production_ready=false`).
 
 Default engine identifier: **`signal_v6`**. Version labels are kept distinct:
 
@@ -141,6 +161,30 @@ V4 adapter responsibilities:
 
 ---
 
+## 2.1 Dynamic stake (signal_v6)
+
+When `execution.dynamic_stake.enabled` is true and `playbook.enabled` is in
+`shadow`/`enforce`, `signal_v6` emits a self-contained `playbook_decision` block
+into signal context (journaled by paper/Blitz). It uses the canonical v2
+probability bands from `config/playbooks/matcher-policy.json`:
+
+- `probability_used` = admitted model probability (trained) or playbook
+  probability (manual)
+- `band_cap` = canonical band cap (`edge_low_*` fixed-only cap 1.0;
+  `edge_moderate_*`/`edge_high_*` caps 1.25/1.5/1.75/2.0)
+- `conviction` = weighted blend (policy `conviction_weights`) of score margin,
+  axis strength, normalized probability edge over payout breakeven, and setup
+  alignment (1.0 for an admitted setup)
+- `RiskEngine` keeps base stake as the hard minimum, scales stake by
+  `base * (1 + (band_cap - 1) * conviction)`, and applies `max_multiplier`,
+  `max_stake`, balance, broker cap, and `stake_step` rounding.
+
+With base $5, `max_multiplier: 2.0`, `max_stake: 10.0`, stake ranges from $5
+(edge-low/fixed-only bands) to $10 (top band with full conviction). The sizing
+block is deterministic and causal and is recorded in `signal_context`.
+
+---
+
 ## 3. Configuration examples
 
 ### Manual v6 on demo sandbox
@@ -176,8 +220,27 @@ V4 adapter responsibilities:
 }
 ```
 
-For live accounts, `allow_watch_families` must be false/absent and both the
-playbook bundle and v6 trained package must carry production evidence.
+For normal live accounts, `allow_watch_families` must be false/absent and both
+the playbook bundle and v6 trained package must carry production evidence. The
+explicit owner-authorized exception is `live_pilot_accounts: ["<account>"]`
+(only valid with `mode: trained` and `allow_watch_families: true`):
+
+```json
+{
+  "engine": "signal_v6",
+  "mode": "trained",
+  "payout_floor": 0.84,
+  "signal_cooldown_seconds": 300.0,
+  "playbook_bundle": "config/playbooks/v4",
+  "allow_watch_families": true,
+  "enabled_families": [],
+  "disabled_families": [],
+  "live_pilot_accounts": ["tournament3"],
+  "packages": {
+    "DOTUSD_OTC": "data/models/DOTUSD_OTC/v6_trained.json"
+  }
+}
+```
 
 Rules:
 
@@ -185,8 +248,12 @@ Rules:
   or `reentry_chain`.
 - manual mode cannot combine `packages`; trained mode requires a package
   manifest for every non-collect-only lane in the run.
-- `dynamic_stake` is rejected for `signal_v6`.
-- Fixed or martingale account risk layers and all existing execution/guard/kill
+- `live_pilot_accounts` is restricted to `signal_v6` trained mode with watch
+  families enabled; other accounts/live runs remain fail-closed.
+- `dynamic_stake` is supported for `signal_v6` with matcher-policy probability
+  bands and conviction sizing: `base_stake` is the floor, band caps up to
+  `max_multiplier`, and explicit `max_stake`/broker/balance caps apply.
+- Fixed and martingale account risk layers and all existing execution/guard/kill
   switch/ledger safety remain unchanged.
 
 ---
@@ -241,8 +308,11 @@ Training/gates:
 
 - `config/playbooks/v4/` remains `insufficient_validation`,
   `production_ready=false`; the v6 engine does not change that.
-- No live/production account was migrated to `signal_v6`; legacy accounts stay
-  on event-driven manual profiles.
+- The only `signal_v6` live account is the explicit owner-authorized
+  `tournament3` OTC pilot (`live_pilot_accounts`); its packages remain
+  `insufficient_validation` and `production_ready=false`. There is no validated
+  edge across these assets and no automatic promotion path. All other accounts
+  stay on legacy event-driven manual profiles.
 - Expanded expiries (2/3/5 minutes) remain tabled and unimplemented; both modes
   use fixed 60-second Blitz.
 - Expanded data collection (true bid/ask/spread and volume, availability-aware;
@@ -273,12 +343,15 @@ Key tests:
   mismatch rejection
 - trained engine emits `V6_*` signal with model receipt, places demo order,
   and rejects bundle-mismatched packages
+- explicit live-pilot override allows the configured account only, still logs
+  `live_pilot=True`, and paper-runs dynamic stake with size capped at $10
 
-Demo checks:
+Demo and tournament3 checks:
 
 ```powershell
 .\.venv\Scripts\python.exe runner.py check demo --test --lane-set non_otc
 .\.venv\Scripts\python.exe runner.py check demo --test --lane-set otc
+.\.venv\Scripts\python.exe runner.py check tournament3 --lane-set otc
 ```
 
 ---

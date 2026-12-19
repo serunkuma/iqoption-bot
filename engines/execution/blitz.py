@@ -1402,6 +1402,7 @@ def _signal_context(
         "reentry_chain",
         "engine",
         "mode",
+        "live_pilot",
         "model_generation",
         "feature_schema_version",
         "model_receipt",

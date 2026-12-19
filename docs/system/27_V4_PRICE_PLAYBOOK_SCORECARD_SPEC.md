@@ -83,8 +83,9 @@ The bundle is **not** validated:
 - Payouts are mixed: several OTC assets have live payout logs; AXY, the index
   CFDs, and BTCUSD_op rely on model metadata or defaults and are not live-
   verified (`payout_verified_live=false`).
-- All 17 assets are `collect_only: true` in official `settings.json`; the
-  bundle's global `lane_tradable=false`.
+- The 7 OTC assets are non-`collect_only` for the explicit `tournament3`
+  `signal_v6` live pilot; the other 7 non-OTC lanes remain `collect_only: true`
+  in official `settings.json`, and the bundle's global `lane_tradable=false`.
 - Supplemental family selection was informed by the retrospective scan, so it
   is explicitly research/demo-watch evidence rather than an untouched holdout.
 - Synthetic ticks are OHLC-derived (broker candles), not independent real

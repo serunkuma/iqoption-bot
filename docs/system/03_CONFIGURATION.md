@@ -104,19 +104,20 @@ A v2 manual profile owns only the v2 fields: `calibration` (asset-specific `prob
 | `bridge_port` | Required 1..65535; bridge port for this account/Chrome profile |
 | `signal_set` | Required name declared in `signal_sets` |
 | `stake`, `stake_mode` | Positive stake and `fixed`/`martingale`/`dynamic` (must agree with risk blocks) |
+| `min_payout` | Optional account-level payout floor percent override (`1..99`; defaults to `execution.min_payout`) |
 | `max_open_trades`, `max_open_trades_per_asset` | `1..len(lanes)` and `<= max_open_trades` |
 | `journal_path`, `day_ledger_root` | Per-account broker order journal and persistent UTC-day ledger root |
 | `kill_switch_path` | Optional per-account kill file; global kill switch also checked |
 | `martingale` | Optional ladder: `enabled` (default false), `payout_rate` (0.86, must not exceed floor), `max_level` (>=1), `amounts` (`level_1..level_N`, strictly increasing; `level_1 == stake`), `on_bust` (`reset`/`halt`), `halt_scope` (`lane`/`account`), `scope` (`lane` default or `account` shared across all trading lanes; persisted key `{mode}:{account}:ACCOUNT`) |
-| `dynamic_stake` | Optional conviction sizing, mutually exclusive with martingale: `enabled`, `max_multiplier` (>=1, default 2.0), `max_stake` (>= stake), `max_stake_pct_balance` (0..1), `stake_step` (positive) |
+| `dynamic_stake` | Optional conviction sizing, mutually exclusive with martingale: `enabled`, `max_multiplier` (>=1, default 2.0), `max_stake` (>= stake), `max_stake_pct_balance` (0..1), `stake_step` (positive); supported by `event_driven` matcher signals and by `signal_v6` self-contained sizing decisions (not `price_v4`) |
 
-Committed accounts (all `signal_set: manual`, three trading lanes plus three collect-only lanes):
+Committed accounts (`live`, `tournament1`, `tournament2`, and `demo` use `signal_set: manual`; `tournament3` uses `signal_set: signal_v6_otc` for the explicit 7-OTC live pilot):
 
 - `demo` (PRACTICE ACCOUNT): kind `demo`, balance `108121381`, port `8777`, stake `1`, fixed, max open 4 (1 per asset), journal `data/trade/demo-orders.jsonl`, day ledger `data/trade/demo-ledger`.
 - `live` (REAL ACCOUNT): kind `live`, balance `12633665`, port `8766`, stake `1`, fixed, max open 1 (1 per asset), journal `data/trade/live-orders.jsonl`, day ledger `data/trade/live-ledger`.
 - `tournament1` (old live1 / New Year Global Tournament): kind `live`, balance `1178575504`, port `8767`, stake `1`, fixed, max open 2 (1 per asset), journal `data/trade/tournament1-orders.jsonl`, day ledger `data/trade/tournament1-ledger`.
 - `tournament2` (TOURNAMENT IQ LAUNCH): kind `live`, balance `1178610277`, port `8768`, account-level martingale `stake: 3`, ladder `$3/$7/$15/$33` (`max_level: 4`, `payout_rate: 0.86`, full exposure `$58`, `on_bust: reset`, `scope: account`), `dynamic_stake` disabled (mutually exclusive), max open 4 (1 per asset), journal `data/trade/tournament2-orders.jsonl`, day ledger `data/trade/tournament2-ledger`.
-- `tournament3` (TOURNAMENT WEEKEND TREAT): kind `live`, balance `1178610290`, port `8769`, stake `1`, fixed, max open 4 (1 per asset), journal `data/trade/tournament3-orders.jsonl`, day ledger `data/trade/tournament3-ledger`.
+- `tournament3` (TOURNAMENT WEEKEND TREAT): kind `live`, balance `1178610290`, port `8769`, `signal_set: signal_v6_otc` (trained, `live_pilot_accounts: ["tournament3"]`, all 7 OTC packages `insufficient_validation`), dynamic stake base `$5` with `max_multiplier: 2.0` / `max_stake: $10`, `max_open_trades: 7` (1 per asset), account `min_payout: 84`, journal `data/trade/tournament3-orders.jsonl`, day ledger `data/trade/tournament3-ledger`.
 
 DXY was removed from the active lanes because no feasible manual profile exists and manual accounts require a pinned profile for every lane.
 
