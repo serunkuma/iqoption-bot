@@ -201,15 +201,15 @@ Before touching v3/v5 runtimes:
 
 ### Clean-ground acceptance for this phase
 
-- [ ] Working tree clean; branches `main`, `v3-research`, `v5-playbook` share
+- [x] Working tree clean; branches `main`, `v3-research`, `v5-playbook` share
       the same clean starting commit.
-- [ ] Shared `data/` path verified (gitignored; worktree junction documented).
-- [ ] Branch policy + shared-engine architecture docs indexed and docs check
+- [x] Shared `data/` path verified (gitignored; worktree junction documented).
+- [x] Branch policy + shared-engine architecture docs indexed and docs check
       clean.
-- [ ] Baseline tests and bundle verification pass.
-- [ ] No frozen bundles changed; no runtime behavior changed yet.
-- [ ] Next implementation PR is scoped to shared v6 engine contract + v4 adapter
-      parity only.
+- [x] Baseline tests and bundle verification pass.
+- [x] No frozen bundles changed; no runtime behavior changed yet.
+- [ ] Next implementation slice is scoped to shared v6 engine contract + v4
+      adapter parity only (not started).
 
 ---
 
