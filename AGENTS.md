@@ -111,6 +111,7 @@ iqoption-bot/
 │   ├── events/                     # Event primitives
 │   ├── market/                     # Asset registry, subscription -> TickData feed
 │   ├── signal/                     # Calibration, package preflight, runtime, lanes
+│   │   └── v6/                     # Shared Signal Engine v6 (signal_v6): v4 adapter, manual/trained heads, native package schema 9, training
 │   ├── execution/                  # Protocol, paper engine, portfolio, guard, settlement
 │   ├── risk/                       # Fixed stake and payout-aware martingale ladder
 │   ├── runtime/                    # RunSession identity/journals/report, runner registry, daemon service/coordinator
@@ -126,6 +127,7 @@ iqoption-bot/
 │   ├── signal/                     # report | dataset | train | evaluate | inspect (no account)
 │   ├── playbook_v3/                # dataset | build | verify | explain | replay | simulate for V6 / v3 bundle
 │   ├── playbook_v4/                # build | verify | explain | simulate for price-only v4 bundle
+│   ├── signal_v6/                  # native v6 trained dataset | train | evaluate | verify-package on v4 candidates
 │   ├── trade/                      # Blitz orders: <account> balance | positions | quote | buy | watch | inspect
 │   ├── check_docs.py
 │   ├── install_hooks.py
@@ -284,6 +286,10 @@ Safety: pinned account balance, one position per asset, account max-open and sta
 .\.venv\Scripts\python.exe -m tools playbook_v4 verify
 .\.venv\Scripts\python.exe -m tools playbook_v4 explain --require-evidence
 .\.venv\Scripts\python.exe -m tools playbook_v4 simulate
+.\.venv\Scripts\python.exe -m tools signal_v6 dataset --asset AXY
+.\.venv\Scripts\python.exe -m tools signal_v6 train --asset AXY --dataset data\event_datasets\AXY\v6_trained.jsonl --write
+.\.venv\Scripts\python.exe -m tools signal_v6 evaluate --asset AXY --dataset data\event_datasets\AXY\v6_trained.jsonl --package data\models\AXY\v6_trained.json
+.\.venv\Scripts\python.exe -m tools signal_v6 verify-package --asset AXY --package data\models\AXY\v6_trained.json
 
 # V4 price-only demo watch trial (local settings.test.json sandbox; all 17 lanes)
 # Max 10 lanes per runner, so run non_otc (10) and otc (7) concurrently on the same demo daemon.
@@ -352,6 +358,16 @@ Safety: pinned account balance, one position per asset, account max-open and sta
   column exists. Missing volume must be stored as explicit/unavailable and
   never zero-filled or fabricated. Plan in
   `docs/planning/v5-playbook-scorecard-context.md` P7.
+
+- **Signal Engine v6 implemented on main:** `engine: signal_v6` with
+  `mode: manual|trained`, v4 playbook adapter, exact manual parity with legacy
+  `price_v4`, native v6 trained package schema 9.0.0
+  (`signal_v6_trained.1.0.0`), and `tools signal_v6` dataset/train/evaluate/
+  verify-package CLI. Manual v4 is switched in local `settings.test.json`
+  demo sandbox; native all-17 trained packages are paper-scope,
+  `insufficient_validation`, `production_ready=false`. Production/live v6 is
+  fail-closed until bundle + package evidence gates pass. Spec:
+  `docs/system/28_SIGNAL_V6_ENGINE_SPEC.md`.
 
 ### Tests and documentation
 
@@ -619,6 +635,9 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 
 | 2026-12-19 | Branching ground prepared for three branches: `main` = v4 trading/demo-watch + shared-engine integration; `v3-research` = v3 research/testing with frozen v3.x iterations; `v5-playbook` = v5 playbook+scorecard improvements. All share one physical `data/` folder (gitignored; parallel worktrees junction/symlink `data`) and one Signal Engine v6 code path with pluggable playbook adapters; only `main` may run trading/account state. Architecture/clean-ground plan at `docs/planning/v6-signal-engine-architecture.md`; first implementation slice scoped to shared v6 engine contract + v4 adapter parity, no runtime changes yet. | Owner requested branch separation (v3 research / main v4 trading / v5 improvements), shared data folder, shared Signal Engine v6, and a clean ground before building v6 engine for v4. |
 
+| 2026-12-19 | Finalized shared Signal Engine v6 (`engine: signal_v6`) with `manual` and `trained` modes: shared 5s/73-bar engine, v4 playbook adapter, manual v4 head with exact `price_v4` parity tests, native v6 trained package schema `9.0.0` / feature schema `signal_v6_trained.1.0.0` on v4 candidates, trained head with model probability + v4 setup/EV-band/evidence gates, and `tools signal_v6` dataset/train/evaluate/verify-package. All 17 local v6 trained packages generated as paper-scope `insufficient_validation`/`production_ready=false` (v4 bundle itself insufficient; live gates not met); production/live remains fail-closed and production `settings.json` accounts unchanged. Demo `settings.test.json` now uses `signal_v6` manual on v4 for all 17 lanes. | Owner chose Option A manual (v4 deterministic playbook) and Option A trained (native v6 package on v4 candidates), engine id `signal_v6`, for a clean shared engine. |
+| 2026-12-19 | Documented Signal Engine v6 implementation and branch clean ground: `docs/system/28_SIGNAL_V6_ENGINE_SPEC.md`, updated architecture/policy/index/tools docs; demo check passes for both lane sets on signal_v6 manual; focused tests added (`tests/test_signal_v6.py`). Legacy schema-8 v5 trained packages remain untouched/not loaded by v6. | Implementation closeout for v6 Signal Engine. |
+
 ### Known Limitations
 
 - History is **bars, not ticks**: no tick density, no real POC, no volume (`volume` is `0` on every frame).
@@ -650,6 +669,7 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 - Five simultaneous positions on one balance has never been observed, so the account-level exposure path is unproven in production.
 - The manual signal set is pinned to the four active-lane aggressive profiles on all five committed accounts; portfolio risk and live execution across four simultaneous lanes remain unproven in production.
 - **v4 trained route is legacy for the next phase.** Existing v4 packages remain for the committed accounts only; do not train/promote new v4 artifacts or use v4 trained mode as the first validation of rebuilt features. Build v5 packages next (see `docs/system/24_V5_MODEL_BUILD_PLAYBOOK.md` and `docs/planning/v5-next-run-context.md`).
+- **Signal Engine v6 is implemented and demo-watch ready, not an edge.** `engine: signal_v6` supports `manual` (v4 deterministic playbook/scorecard) and `trained` (native v6 trained package schema 9.0.0 on v4 candidates); manual parity is tested; all 17 local native trained packages are paper-scope `insufficient_validation`/`production_ready=false`; v4 bundle is `insufficient_validation`, so production/live signal_v6 remains fail-closed and no production account is migrated. Legacy v5 schema-8 trained packages are not loaded by v6. v3/v5 playbook adapters remain future branch work.
 - **V4 price-only playbook is a research watch candidate, not a validated edge, and has an explicit demo-only runtime adapter.** `config/playbooks/v4/` defines 17 asset layers with 127 families (39 `watch`, 88 `excluded`): six base templates per asset plus 25 supplemental templates for SOLUSD_OTC/TRON_OTC/HK33_N/COFFEE_OTC/EU50_N/GER30_N/BTCUSD_op selected from a retrospective 580-rule-per-asset price-only scan. Every asset has at least one watch family, but live admitted support per family is tiny, bootstrap CIs cross zero, multiplicity over 9,860 scanned rules is non-significant (all adjusted p=1.0), several payouts are not live-verified, and all 17 are `collect_only` in production `settings.json`. `engine: price_v4` in the local `settings.test.json` demo sandbox opts into `allow_watch_families: true` (demo-only; live rejects it) with empty family lists (all watch families per asset), builds 5s bars in `engines/signal/price_v4.py`, and places real demo Blitz orders for all 17 lanes via concurrent `--lane-set non_otc` (10) and `--lane-set otc` (7) runners sharing the demo daemon, journaling `signal_context.v4`. Production/live paths remain fail-closed. v4 is the only demo-tradeable watch branch; v3 remains the research/testing branch (future frozen v3.1, v3.2 iterations); the V5 Playbook + Scorecard context/gates/backlog live in `docs/planning/v5-playbook-scorecard-context.md`; expanded 2/3/5-minute expiries are tabled/not implemented (fixed 60s Blitz).
 
 See [Limitations and Backlog](docs/system/10_LIMITATIONS_AND_BACKLOG.md).
@@ -871,13 +891,23 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 
 | 2026-12-19 | Prepared three-branch clean ground (`main` v4 trading, `v3-research` v3 research, `v5-playbook` v5 improvements), shared `data/` rules, and shared Signal Engine v6 architecture/parity plan; branch policy and docs updated. | Owner will use branching with shared data and shared v6 Signal Engine. |
 
+| 2026-12-19 | Implemented Signal Engine v6 (`signal_v6`) manual/trained modes, v4 adapter, native v6 trained package schema 9 and dataset/training CLI, demo sandbox switch to v6 manual, tests/docs, and production/live fail-closed gates. | Owner approved Option A for both modes and all phases in one go. |
+
 ## 13. Last Updated
+
+**2026-12-19 — Signal Engine v6 implemented: shared `signal_v6` engine with v4 manual head and native trained package pipeline; demo sandbox switched; production/live still evidence-gated and fail-closed.**
+
+- **Engine:** `engines/signal/v6/` shared trigger with 5s bars, 73-bar warmup, schedule/quiet/cooldown, v4 adapter, manual and trained heads; `settings.py`/`calibration.py`/`lane.py`/`runner.py` integration; `signal_v6` engine identifier.
+- **Manual:** exact v4 playbook/scorecard parity with legacy `price_v4`; demo `settings.test.json` now uses `signal_v6` manual on v4 for all 17 lanes (backup `data/backups/settings.test.before-v6.json`).
+- **Trained:** native v6 trained package schema `9.0.0`, feature schema `signal_v6_trained.1.0.0`, `tools signal_v6 dataset|train|evaluate|verify-package`; all 17 local packages built as paper-scope `insufficient_validation`/`production_ready=false`; live scope refused until bundle+package gates pass.
+- **Safety:** production `settings.json` unchanged; live `signal_v6` requires production-ready bundle/package and rejects watch families; legacy schema-8 v5 trained packages untouched; fixed 60s expiry; expanded data capture still v5 research context.
+- **Verification:** `tests/test_signal_v6.py` manual parity/trained/runtime tests, `runner.py check demo --test --lane-set non_otc/otc` pass; docs check pass.
 
 **2026-12-19 — Three-branch clean ground documented: `main` (v4 trading), `v3-research` (v3 research), `v5-playbook` (v5 improvements); shared `data/` folder and shared Signal Engine v6 architecture defined.**
 
 - **Branches:** local branches created from the clean `main` baseline; branch policy updated in `docs/planning/playbook-branching-policy.md`.
 - **Shared data:** `/data/` stays gitignored and single physical root; worktree junction/symlink commands documented; `data/trade/` runtime state remains main-only; research/v5 use offline/replay/paper/isolated temp roots.
-- **Shared Signal Engine v6:** `docs/planning/v6-signal-engine-architecture.md` defines the adapter contract (`voice`/bundle identity, lane preparation, candidate evaluation, signal context, fail-closed behavior), branch merge rules, and first slice (shared engine contract + v4 adapter parity with zero behavior change before wiring).
+- **Shared Signal Engine v6:** `docs/planning/v6-signal-engine-architecture.md` defines the adapter contract (bundle identity, lane preparation, candidate evaluation, signal context, fail-closed behavior), branch merge rules, and first slice (shared engine contract + v4 adapter parity with zero behavior change before wiring).
 - **Clean-ground checks:** working tree clean baseline, docs check, baseline bundle verification; full v6 engine implementation intentionally deferred until after this setup.
 
 **2026-12-19 — Expanded data collection (true bid/ask/spread + volume, availability-aware) added to V5 Playbook + Scorecard research context.**

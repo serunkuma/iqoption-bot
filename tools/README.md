@@ -587,6 +587,22 @@ implemented; all playbook paths remain fixed 60-second Blitz. See
 [`docs/planning/playbook-branching-policy.md`](../docs/planning/playbook-branching-policy.md),
 and [`docs/planning/v5-playbook-scorecard-context.md`](../docs/planning/v5-playbook-scorecard-context.md).
 
+## signal_v6
+
+Native v6 trained dataset/package workflow on the v4 playbook candidates
+(engine `signal_v6`, modes `manual` and `trained`; package schema 9.0.0).
+
+```powershell
+.\.venv\Scripts\python.exe -m tools signal_v6 dataset --asset AXY
+.\.venv\Scripts\python.exe -m tools signal_v6 train --asset AXY --dataset data\event_datasets\AXY\v6_trained.jsonl --write
+.\.venv\Scripts\python.exe -m tools signal_v6 evaluate --asset AXY --dataset data\event_datasets\AXY\v6_trained.jsonl --package data\models\AXY\v6_trained.json
+.\.venv\Scripts\python.exe -m tools signal_v6 verify-package --asset AXY --package data\models\AXY\v6_trained.json
+```
+
+Packages default to `promotion_scope: paper`; live promotion is refused until
+production evidence gates pass. See
+[`docs/system/28_SIGNAL_V6_ENGINE_SPEC.md`](../docs/system/28_SIGNAL_V6_ENGINE_SPEC.md).
+
 ---
 
 ## Adding a tool

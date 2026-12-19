@@ -675,6 +675,37 @@ class Settings:
                         "price_v4 allow_watch_families is permitted only for demo accounts"
                     )
                 continue
+            if signal.engine == "signal_v6":
+                if signal.mode not in ("manual", "trained"):
+                    raise SettingsError(
+                        f"signal_v6 lane {lane.asset.symbol} requires mode "
+                        "'manual' or 'trained'"
+                    )
+                if signal.playbook_bundle is None:
+                    raise SettingsError(
+                        f"signal_v6 lane {lane.asset.symbol} requires playbook_bundle"
+                    )
+                bundle_path = self.resolve(signal.playbook_bundle)
+                if not bundle_path.is_dir():
+                    raise SettingsError(
+                        f"signal_v6 bundle is missing for {lane.asset.symbol}: {bundle_path}"
+                    )
+                if signal.allow_watch_families and self.account_kind != "demo":
+                    raise SettingsError(
+                        "signal_v6 allow_watch_families is permitted only for demo accounts"
+                    )
+                if signal.mode == "trained":
+                    if signal.trained_manifest is None:
+                        raise SettingsError(
+                            f"signal_v6 trained lane {lane.asset.symbol} has no package manifest"
+                        )
+                    manifest_path = self.resolve(signal.trained_manifest)
+                    if not manifest_path.is_file():
+                        raise SettingsError(
+                            f"signal_v6 trained package is missing for "
+                            f"{lane.asset.symbol}: {manifest_path}"
+                        )
+                continue
             if signal.mode == "trained":
                 if signal.calibration_path is not None:
                     calibration = self.resolve(signal.calibration_path)
@@ -732,12 +763,13 @@ class Settings:
                 "'shadow' or 'enforce'"
             )
         if self.execution.dynamic_stake.enabled and any(
-            lane.signal.engine == "price_v4"
+            lane.signal.engine in ("price_v4", "signal_v6")
             for lane in self.lanes
             if not bool(getattr(lane, "collect_only", False))
         ):
             raise SettingsError(
-                "dynamic_stake is not supported for price_v4 lanes; use fixed or martingale"
+                "dynamic_stake is not supported for price_v4/signal_v6 lanes; "
+                "use fixed or martingale"
             )
         if self.execution.martingale.enabled and self.execution.dynamic_stake.enabled:
             raise SettingsError(
@@ -918,15 +950,21 @@ def _parse_signal_set(
             f"unknown signal_sets.{name} keys: {sorted(unknown)}"
         )
     engine = str(raw.get("engine", "event_driven")).strip()
-    if engine not in ("event_driven", "cycle_driven", "price_v4"):
+    if engine not in ("event_driven", "cycle_driven", "price_v4", "signal_v6"):
         raise SettingsError(
-            "signal_sets.engine must be 'event_driven', 'cycle_driven', or 'price_v4'"
+            "signal_sets.engine must be 'event_driven', 'cycle_driven', "
+            "'price_v4', or 'signal_v6'"
         )
     mode = str(raw.get("mode", "manual")).strip()
     if engine == "price_v4":
         if mode != "v4":
             raise SettingsError(
                 f"price_v4 signal set {name!r} requires mode='v4'"
+            )
+    elif engine == "signal_v6":
+        if mode not in ("manual", "trained"):
+            raise SettingsError(
+                f"signal_v6 signal set {name!r} requires mode='manual' or 'trained'"
             )
     elif mode not in ("manual", "trained", "rule"):
         raise SettingsError(
@@ -970,13 +1008,17 @@ def _parse_signal_set(
         if cal_raw is None or not str(cal_raw).strip()
         else storage_path_like(str(cal_raw).strip(), root)
     )
-    if mode == "trained" and engine == "event_driven" and calibration_path is None:
+    if mode == "trained" and engine in ("event_driven", "signal_v6") and calibration_path is None:
         missing = [symbol for symbol in lane_symbols if symbol not in packages]
         if missing:
             raise SettingsError(
                 f"trained signal set {name!r} is missing package manifests for: "
                 f"{', '.join(missing)}"
             )
+    if engine == "signal_v6" and mode == "manual" and packages:
+        raise SettingsError(
+            f"signal_v6 manual signal set {name!r} cannot combine packages"
+        )
     profiles_raw = raw.get("profiles")
     profiles: dict[str, Path] = {}
     if profiles_raw is not None:
@@ -1076,11 +1118,33 @@ def _parse_signal_set(
             raise SettingsError(
                 f"price_v4 signal set {name!r} does not support reentry_chain"
             )
+    elif engine == "signal_v6":
+        if playbook_bundle is None:
+            raise SettingsError(
+                f"signal_v6 signal set {name!r} requires playbook_bundle"
+            )
+        if profiles or risk_profiles or calibration_path is not None:
+            raise SettingsError(
+                f"signal_v6 signal set {name!r} cannot combine profiles, "
+                "risk_profiles, or calibration_path"
+            )
+        if mode == "manual" and packages:
+            raise SettingsError(
+                f"signal_v6 manual signal set {name!r} cannot combine packages"
+            )
+        if mode == "trained" and not packages:
+            raise SettingsError(
+                f"signal_v6 trained signal set {name!r} requires packages"
+            )
+        if reentry_chain is not None:
+            raise SettingsError(
+                f"signal_v6 signal set {name!r} does not support reentry_chain"
+            )
     else:
         if playbook_bundle is not None or allow_watch or enabled_families or disabled_families:
             raise SettingsError(
                 f"signal set {name!r}: playbook_bundle, allow_watch_families, and "
-                "family lists are only valid for engine='price_v4'"
+                "family lists are only valid for engine='price_v4' or 'signal_v6'"
             )
     return SignalSetSettings(
         name=name,
@@ -1495,6 +1559,25 @@ def _resolved_signal_settings(
             mode="v4",
             payout_floor=signal_set.payout_floor,
             signal_cooldown_seconds=signal_set.signal_cooldown_seconds,
+            signal_set=signal_set.name,
+            playbook_bundle=signal_set.playbook_bundle,
+            allow_watch_families=signal_set.allow_watch_families,
+            enabled_families=signal_set.enabled_families,
+            disabled_families=signal_set.disabled_families,
+        )
+    if signal_set.engine == "signal_v6":
+        trained_manifest = (
+            signal_set.packages.get(lane.symbol)
+            if signal_set.mode == "trained"
+            else None
+        )
+        return SignalSettings(
+            engine="signal_v6",
+            calibration_path=None,
+            mode=signal_set.mode,
+            payout_floor=signal_set.payout_floor,
+            signal_cooldown_seconds=signal_set.signal_cooldown_seconds,
+            trained_manifest=trained_manifest,
             signal_set=signal_set.name,
             playbook_bundle=signal_set.playbook_bundle,
             allow_watch_families=signal_set.allow_watch_families,

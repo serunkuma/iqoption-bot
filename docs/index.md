@@ -67,6 +67,7 @@ Status: Current
 - [V5 Trained Mode Operator Manual](system/25_V5_TRAINED_MODE_OPERATOR_MANUAL.md) - How v5 trained mode works, record map, and trade-review questions with `eval_trade`
 - [V6 V3 Playbook and Scorecard Spec](system/26_V6_V3_PLAYBOOK_SCORECARD_SPEC.md) - Broker-primary labels, event-level dataset, causal v6 features, discovery/validation gates, frozen v3 bundle, handoff contracts
 - [V4 Price-Only Playbook and Scorecard Spec](system/27_V4_PRICE_PLAYBOOK_SCORECARD_SPEC.md) - Asset-specific 5s price-only playbook/scorecard, exact 60s Blitz simulation, 17-asset research watch layers, fail-closed gates
+- [Signal Engine v6 Specification](system/28_SIGNAL_V6_ENGINE_SPEC.md) - Shared `signal_v6` engine with v4 playbook adapter, manual/trained modes, native v6 trained package schema 9, dataset/training CLI, and fail-closed gates
 - [IQ Option API](system/19_IQ_OPTION_API.md) - Blitz order placement through the extension bridge, with the captured frame shape and safety limits
 - [IQ Model Ownership](system/20_IQ_MODEL_OWNERSHIP.md) — Planned: schemas, labels, splits, calibration, manifests
 - [Signal Router](system/13_SIGNAL_ROUTER.md) — Historical: the removed EV router

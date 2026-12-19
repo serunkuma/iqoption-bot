@@ -559,6 +559,11 @@ def _build_plans(settings: Settings) -> list[LanePlan]:
 def _observation_grid(plan: LanePlan) -> str:
     package = plan.lane.package
     if package is None:
+        trigger_grid = getattr(
+            getattr(plan.lane, "trigger", None), "observation_grid", None
+        )
+        if trigger_grid:
+            return str(trigger_grid)
         return "tick"
     return str(getattr(package, "observation_grid", "tick"))
 
@@ -2195,15 +2200,24 @@ def _run_check(settings: Settings) -> int:
         calibration = plan.calibration
         asset = plan.symbol
         package = lane.package
-        if package is None and lane.engine == "price_v4":
+        if package is None and lane.engine in ("price_v4", "signal_v6"):
             active_families = list(
                 getattr(getattr(lane, "trigger", None), "last_family_ids", ()) or ()
             ) or list(getattr(calibration, "enabled_families", ()) or ()) or ["all"]
+            package_text = ""
+            if lane.engine == "signal_v6":
+                package_text = (
+                    f" mode={getattr(calibration, 'mode', None)}"
+                    f" package={getattr(calibration, 'trained_package_id', None) or 'none'}"
+                    f" package_scope={getattr(calibration, 'trained_package_promotion_scope', None) or 'n/a'}"
+                    f" package_evidence={getattr(calibration, 'trained_package_evidence_status', None) or 'n/a'} "
+                )
             details = (
                 f"bundle={getattr(calibration, 'bundle_id', None)} "
                 f"evidence={getattr(calibration, 'evidence_status', None)} "
                 f"production_ready={getattr(calibration, 'production_ready', None)} "
                 f"allow_watch={getattr(calibration, 'allow_watch_families', None)} "
+                f"{package_text}"
                 f"families={active_families} "
                 "grid=5s_in_trigger"
             )

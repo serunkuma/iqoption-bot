@@ -30,6 +30,7 @@ COMMANDS: dict[str, str] = {
     "report": "tools.report.cli",
     "runner": "tools.runner.cli",
     "signal": "tools.signal.cli",
+    "signal_v6": "tools.signal_v6.cli",
     "trade": "tools.trade.cli",
 }
 
@@ -46,6 +47,7 @@ DESCRIPTIONS: dict[str, str] = {
     "report": "Summarise a run and reconcile it with the broker journal",
     "runner": "Inspect active runners and request graceful shutdown",
     "signal": "Build bars-only signal reports and inspect the rule gate",
+    "signal_v6": "Build/evaluate native v6 trained datasets and packages on v4 candidates",
     "trade": "Place and inspect Blitz orders on a named account",
 }
 

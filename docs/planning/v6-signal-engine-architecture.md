@@ -176,6 +176,31 @@ A `PlaybookAdapter` must expose at least:
 
 ---
 
+## 4.1 Implementation status (2026-12-19)
+
+The clean-ground slice and the first implementation are now in the tree:
+
+- `engines/signal/v6/` package created with contracts, v4 adapter, manual head,
+  native trained head/package schema 9.0.0, shared engine trigger, and
+  dataset/training/evaluation pipeline.
+- `engine: signal_v6` is accepted by settings/lane/calibration/runtime with
+  modes `manual` and `trained`; `settings.test.json` demo sandbox now uses
+  `signal_v6` manual on the v4 bundle for all 17 lanes.
+- Manual mode passes exact parity tests against legacy `price_v4`.
+- Native trained mode works end-to-end with a paper-scope schema-9 package;
+  all 17 local trained packages were generated as `insufficient_validation` /
+  `production_ready=false` and remain paper-only.
+- Production `settings.json` accounts remain on legacy `event_driven` manual
+  profiles; live/production `signal_v6` remains fail-closed because the v4
+  bundle is `insufficient_validation` and no artifact has passed production
+  evidence gates.
+
+See [Signal Engine v6 Specification](../system/28_SIGNAL_V6_ENGINE_SPEC.md).
+The planned v3/v5 adapter implementations, native expansion of production
+evidence, and any future promotion remain work after this slice.
+
+---
+
 ## 5. First implementation slice: v6 engine + v4 playbook on `main`
 
 Before touching v3/v5 runtimes:
@@ -208,8 +233,10 @@ Before touching v3/v5 runtimes:
       clean.
 - [x] Baseline tests and bundle verification pass.
 - [x] No frozen bundles changed; no runtime behavior changed yet.
-- [ ] Next implementation slice is scoped to shared v6 engine contract + v4
-      adapter parity only (not started).
+- [x] First implementation slice (shared v6 engine contract + v4 adapter
+      parity + manual/trained modes + native v6 trained package pipeline)
+      implemented and verified; production/live evidence gate remains closed
+      by design.
 
 ---
 

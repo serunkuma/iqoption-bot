@@ -1400,11 +1400,14 @@ def _signal_context(
         "reading",
         "candidate_policy",
         "reentry_chain",
+        "engine",
+        "mode",
         "model_generation",
         "feature_schema_version",
         "model_receipt",
         "playbook_decision",
         "v4",
+        "signal_v6",
     ):
         if key in snapshot:
             context[key] = snapshot[key]

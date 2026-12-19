@@ -26,6 +26,8 @@ from engines.signal.price_v4 import (
     PRICE_V4_MODE,
     PriceV4Calibration,
 )
+from engines.signal.v6.calibration import SignalV6Calibration
+from engines.signal.v6.contracts import SIGNAL_V6_ENGINE, SIGNAL_V6_MODES
 from engines.signal.event_driven.calibration import (
     DEFAULT_CALIBRATION_PATH,
     EventDrivenCalibration,
@@ -37,15 +39,164 @@ Calibration = Union[
     EventDrivenCalibration,
     CycleDrivenCalibration,
     PriceV4Calibration,
+    SignalV6Calibration,
 ]
 
 
 def resolve_calibration(settings: Settings) -> Calibration:
+    if settings.signal.engine == SIGNAL_V6_ENGINE:
+        return _resolve_signal_v6(settings)
     if settings.signal.engine == PRICE_V4_ENGINE:
         return _resolve_price_v4(settings)
     if settings.signal.engine == "event_driven":
         return _resolve_event(settings)
     return _resolve_cycle(settings)
+
+
+def _resolve_signal_v6(settings: Settings) -> SignalV6Calibration:
+    signal = settings.signal
+    mode = str(getattr(signal, "mode", "manual") or "manual").strip().lower()
+    if mode not in SIGNAL_V6_MODES:
+        raise SettingsError(
+            f"signal_v6 mode must be one of {SIGNAL_V6_MODES}; got {mode!r}"
+        )
+    if signal.playbook_bundle is None:
+        raise SettingsError(
+            f"signal_v6 signal set {signal.signal_set!r} requires playbook_bundle"
+        )
+    bundle_dir = settings.resolve(signal.playbook_bundle)
+    if not bundle_dir.is_dir():
+        raise SettingsError(f"signal_v6 bundle directory is missing: {bundle_dir}")
+    from engines.signal.event_driven.playbook_v4 import (
+        PRICE_FEATURE_SCHEMA_VERSION,
+        load_bundle,
+        verify_bundle,
+    )
+    from engines.signal.v6.package import load_v6_trained_package
+
+    verification = verify_bundle(bundle_dir)
+    if not verification.get("ok"):
+        raise SettingsError(
+            f"signal_v6 bundle failed verification at {bundle_dir}: "
+            + "; ".join(verification.get("issues") or [])
+        )
+    bundle = load_bundle(bundle_dir)
+    manifest = bundle.get("manifest") or {}
+    asset = settings.asset
+    min_tick = asset.min_tick_size
+    if min_tick is None or float(min_tick) <= 0:
+        raise SettingsError(
+            f"signal_v6 lane {asset.symbol!r} requires min_tick_size in settings lanes"
+        )
+    pip = asset.pip_size if asset.pip_size is not None else min_tick
+    allow_watch = bool(getattr(signal, "allow_watch_families", False))
+    account_kind = str(getattr(settings, "account_kind", "") or "")
+    if allow_watch and account_kind != "demo":
+        raise SettingsError(
+            "signal_v6 allow_watch_families is permitted only for demo accounts; "
+            "live accounts require production_ready evidence"
+        )
+    bundle_files = {
+        str(k): str(v) for k, v in (manifest.get("files") or {}).items()
+    }
+    sources = tuple(
+        str(bundle_dir / name)
+        for name in (
+            "playbook.json",
+            "scorecard.json",
+            "bands.json",
+            "manifest.json",
+            "examples/worked_example.json",
+        )
+        if (bundle_dir / name).is_file()
+    )
+    package = None
+    package_path = None
+    feature_schema_version = PRICE_FEATURE_SCHEMA_VERSION
+    if mode == "trained":
+        if signal.trained_manifest is None:
+            raise SettingsError(
+                f"signal_v6 trained lane {asset.symbol!r} requires a package manifest"
+            )
+        package_path = settings.resolve(signal.trained_manifest)
+        try:
+            package = load_v6_trained_package(
+                package_path, expected_asset=asset.symbol, bundle=bundle
+            )
+        except (OSError, ValueError) as exc:
+            raise SettingsError(
+                f"invalid signal_v6 trained package for {asset.symbol}: {exc}"
+            ) from exc
+        if not set(package.family_ids).intersection(
+            {
+                str(item.get("family_id") or "")
+                for item in (bundle.get("playbook") or {}).get("families") or []
+                if str(item.get("asset") or "") == asset.symbol
+            }
+        ):
+            raise SettingsError(
+                f"signal_v6 trained package for {asset.symbol} covers no bundle families"
+            )
+        sources = sources + (str(package_path),)
+        feature_schema_version = package.feature_schema_version
+        if account_kind != "demo":
+            if (
+                not bool(manifest.get("production_ready"))
+                or not package.production_ready
+                or package.evidence_status != "holdout_positive"
+                or package.promotion_scope != "live"
+            ):
+                raise SettingsError(
+                    "signal_v6 live accounts require production_ready playbook and "
+                    "holdout_positive live-scope trained package"
+                )
+    else:
+        if account_kind != "demo" and not bool(manifest.get("production_ready")):
+            raise SettingsError(
+                "signal_v6 live accounts require a production_ready playbook bundle"
+            )
+    return SignalV6Calibration(
+        mode=mode,
+        bundle_dir=str(bundle_dir),
+        bundle_id=str(manifest.get("bundle_id") or ""),
+        bundle_schema_version=str(manifest.get("schema_version") or ""),
+        evidence_status=str(manifest.get("evidence_status") or ""),
+        production_ready=bool(manifest.get("production_ready")),
+        payout_floor=float(getattr(signal, "payout_floor", 0.84) or 0.84),
+        signal_valid_for_seconds=8,
+        signal_cooldown_seconds=float(
+            getattr(signal, "signal_cooldown_seconds", None) or 300.0
+        ),
+        allow_watch_families=allow_watch,
+        enabled_families=tuple(getattr(signal, "enabled_families", ()) or ()),
+        disabled_families=tuple(getattr(signal, "disabled_families", ()) or ()),
+        min_tick_sizes={asset.symbol: float(min_tick)},
+        pip_sizes={asset.symbol: float(pip)},
+        sources=sources,
+        profile_id=(
+            package.package_id
+            if package is not None
+            else str(manifest.get("bundle_id") or "") or None
+        ),
+        trained_package_path=str(package_path) if package_path is not None else None,
+        trained_package_id=package.package_id if package is not None else None,
+        trained_package_schema_version=(
+            str(package.payload.get("schema_version"))
+            if package is not None
+            else None
+        ),
+        trained_package_evidence_status=(
+            package.evidence_status if package is not None else None
+        ),
+        trained_package_production_ready=(
+            bool(package.production_ready) if package is not None else False
+        ),
+        trained_package_promotion_scope=(
+            package.promotion_scope if package is not None else None
+        ),
+        feature_schema_version=feature_schema_version,
+        package_sha256=package.package_sha256 if package is not None else None,
+    )
 
 
 def _resolve_price_v4(settings: Settings) -> PriceV4Calibration:
