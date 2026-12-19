@@ -309,21 +309,36 @@ Safety: pinned account balance, one position per asset, account max-open and sta
 - **Playbook shadow is order-neutral**: it logs `playbook_decision`; only `enforce` uses scorecard ranking/conflict gates.
 - Signal-only execution tracks hypothetical 60s settlements so fixed/martingale/dynamic risk sequences advance without orders.
 
-### Playbook branches and v5 playbook/scorecard context
+### Playbook branches, shared data, and shared Signal Engine v6
 
-- **v3 = research/testing branch.** `config/playbooks/v3/` is the frozen v3.0
-  baseline (`validation_failed`, no trading runtime). Improvements are frozen as
-  separate research iterations (`v3.1`, `v3.2`, ... under
-  `config/playbooks/v3.1/`, `v3.2/`, ...), never by editing v3.0 in place.
-- **v4 = demo-watch tradeable branch.** `config/playbooks/v4/` (17 assets, 127
-  families: 39 watch / 88 excluded, `production_ready=false`) is the only
-  playbook branch wired to place orders, and only in `settings.test.json` demo
-  watch mode (`allow_watch_families: true`). Production/live remain fail-closed.
-  Keep it stable; unvalidated experiments do not go into the demo branch.
-- **v5 Playbook + Scorecard = next candidate branch.** Documented in
+- **Three branches:** `main` = **v4 price-only trading branch** (currently
+  demo-watch only; production/live fail-closed); `v3-research` = **v3
+  event/context research/testing branch** (no trading runtime); `v5-playbook` =
+  **v5 playbook+scorecard improvements branch** (candidate evaluation only; must
+  beat v4 before promotion). See `docs/planning/playbook-branching-policy.md`.
+- **Shared data folder:** all branches share the same physical `data/` folder
+  (ignored by git). Switching branches in one checkout keeps it; parallel
+  worktrees must junction/symlink `data` to the primary `data` folder. Only
+  `main` may run demo/live trading state (`data/trade/`); research/v5 branches
+  use offline/replay/paper/isolated temp roots and never compete for account
+  state or daemon ports with trading.
+- **Shared Signal Engine v6:** one shared engine code path with pluggable
+  playbook adapters (`v4` on `main`, `v3` on `v3-research`, `v5` on
+  `v5-playbook`). Shared engine changes land on `main` first and merge to the
+  other branches; do not fork the engine per branch. Architecture/clean-ground
+  plan: `docs/planning/v6-signal-engine-architecture.md`.
+- **v3 research branch:** `config/playbooks/v3/` is the frozen v3.0 baseline
+  (`validation_failed`, no trading runtime). Improvements freeze separately as
+  `v3.1`, `v3.2`, ... (`config/playbooks/v3.1/`, ...), never editing v3.0.
+- **v4 trading branch:** `config/playbooks/v4/` (17 assets, 127 families: 39
+  watch / 88 excluded, `production_ready=false`) is the only playbook bundle
+  wired to place orders, only in `settings.test.json` demo watch mode
+  (`allow_watch_families: true`). Keep it stable; unvalidated experiments do
+  not go into `main`.
+- **v5 Playbook + Scorecard:** documented in
   `docs/planning/v5-playbook-scorecard-context.md`; must beat v4 on matched
-  untouched evidence before any demo promotion. This is distinct from the
-  existing **V5 trained model packages** (schema 8, docs 24/25).
+  untouched evidence before demo promotion. Distinct from **V5 trained model
+  packages** (schema 8, docs 24/25).
 - **Expanded expiries (2/3/5 minutes) are tabled and NOT implemented.** All
   event/v6/v4/v5 playbook paths are fixed 60-second Blitz
   (`EVENT_EXPIRY_SECONDS=60`, `v6_labels.EXPIRY_SECONDS=60.0`,
@@ -336,10 +351,7 @@ Safety: pinned account balance, one position per asset, account max-open and sta
   has `bid`/`ask` columns but they currently fall back to `price`; no `volume`
   column exists. Missing volume must be stored as explicit/unavailable and
   never zero-filled or fabricated. Plan in
-  `docs/planning/v5-playbook-scorecard-context.md`.
-- Branch/version rules: `docs/planning/playbook-branching-policy.md`.
-  V5 Playbook + Scorecard baseline, gates, and backlog:
-  `docs/planning/v5-playbook-scorecard-context.md`.
+  `docs/planning/v5-playbook-scorecard-context.md` P7.
 
 ### Tests and documentation
 
@@ -605,6 +617,8 @@ Payload `volume` is not verified traded volume. The broker `at` field is never p
 
 | 2026-12-19 | Expanded data collection added to v5 research context: capture true bid/ask/spread plus volume where available, with fixture/hash verification before use. Coverage rule: OTC assets have no volume; `BTCUSD_op` is the only non-OTC asset without volume. Current state: tick-store `bid`/`ask` columns fall back to `price`, no volume capture/storage; missing volume must be explicit/unavailable, never zero-filled. Documented in v5 context, tick-store contract, limitations, v4 spec, and AGENTS. | Owner requested expanded data collection (bid, ask, volume) in v5 research context; avoid treating missing volume as zero and preserve asset-specific availability. |
 
+| 2026-12-19 | Branching ground prepared for three branches: `main` = v4 trading/demo-watch + shared-engine integration; `v3-research` = v3 research/testing with frozen v3.x iterations; `v5-playbook` = v5 playbook+scorecard improvements. All share one physical `data/` folder (gitignored; parallel worktrees junction/symlink `data`) and one Signal Engine v6 code path with pluggable playbook adapters; only `main` may run trading/account state. Architecture/clean-ground plan at `docs/planning/v6-signal-engine-architecture.md`; first implementation slice scoped to shared v6 engine contract + v4 adapter parity, no runtime changes yet. | Owner requested branch separation (v3 research / main v4 trading / v5 improvements), shared data folder, shared Signal Engine v6, and a clean ground before building v6 engine for v4. |
+
 ### Known Limitations
 
 - History is **bars, not ticks**: no tick density, no real POC, no volume (`volume` is `0` on every frame).
@@ -855,7 +869,16 @@ Deleted 2026-12-14: `components/` (the duplicate 8765 receiver and its tests), `
 
 | 2026-12-19 | V5 research expanded-data capture documented: true bid/ask/spread + volume where available; OTC assets have no volume; BTCUSD_op is the only non-OTC asset without volume; current bid/ask equals price and volume not stored; availability-aware schema/capture plan added to context and data/limitations docs. | Owner requested expanded data collection in v5 context. |
 
+| 2026-12-19 | Prepared three-branch clean ground (`main` v4 trading, `v3-research` v3 research, `v5-playbook` v5 improvements), shared `data/` rules, and shared Signal Engine v6 architecture/parity plan; branch policy and docs updated. | Owner will use branching with shared data and shared v6 Signal Engine. |
+
 ## 13. Last Updated
+
+**2026-12-19 — Three-branch clean ground documented: `main` (v4 trading), `v3-research` (v3 research), `v5-playbook` (v5 improvements); shared `data/` folder and shared Signal Engine v6 architecture defined.**
+
+- **Branches:** local branches created from the clean `main` baseline; branch policy updated in `docs/planning/playbook-branching-policy.md`.
+- **Shared data:** `/data/` stays gitignored and single physical root; worktree junction/symlink commands documented; `data/trade/` runtime state remains main-only; research/v5 use offline/replay/paper/isolated temp roots.
+- **Shared Signal Engine v6:** `docs/planning/v6-signal-engine-architecture.md` defines the adapter contract (`voice`/bundle identity, lane preparation, candidate evaluation, signal context, fail-closed behavior), branch merge rules, and first slice (shared engine contract + v4 adapter parity with zero behavior change before wiring).
+- **Clean-ground checks:** working tree clean baseline, docs check, baseline bundle verification; full v6 engine implementation intentionally deferred until after this setup.
 
 **2026-12-19 — Expanded data collection (true bid/ask/spread + volume, availability-aware) added to V5 Playbook + Scorecard research context.**
 

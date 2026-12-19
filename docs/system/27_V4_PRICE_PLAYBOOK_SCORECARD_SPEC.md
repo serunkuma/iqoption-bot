@@ -20,7 +20,8 @@ frozen versioned bundles (`v3.1`, `v3.2`, ...). The next playbook + scorecard
 candidate is the **V5 Playbook + Scorecard**, which must beat v4 on matched
 untouched evidence before any demo promotion. See
 [Playbook Branching and Versioning Policy](../planning/playbook-branching-policy.md)
-and [V5 Playbook + Scorecard Context](../planning/v5-playbook-scorecard-context.md).
+and [V5 Playbook + Scorecard Context](../planning/v5-playbook-scorecard-context.md) and
+[V6 Signal Engine Architecture](../planning/v6-signal-engine-architecture.md).
 
 **Expiry scope:** expanded 2/3/5-minute expiries were tabled and are **not**
 implemented; v4, v3, and the v5 playbook/scorecard plan remain on fixed

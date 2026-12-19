@@ -46,11 +46,15 @@ and forward demo evidence.
 
 ## 2. Branch roles and operating model
 
-| Track | Purpose | Current state |
+| Branch / track | Purpose | Current state |
 |---|---|---|
-| **v4 price-only** | Demo-tradeable watch branch; collect forward demo outcomes and execution failures | Frozen `config/playbooks/v4/`; demo sandbox wired across all 17 lanes; production/live fail-closed |
-| **v3 event/context** | Research/testing ground; improvements become frozen v3.1, v3.2, ... | Frozen `config/playbooks/v3/` baseline; `validation_failed`; no trading runtime |
-| **v5 playbook/scorecard** | Next candidate branch; must beat v4 on matched out-of-sample evidence | Planning only; no runtime wiring yet |
+| `main` — **v4 price-only** | Demo-tradeable watch branch; collect forward demo outcomes and execution failures | Frozen `config/playbooks/v4/`; demo sandbox wired across all 17 lanes; production/live fail-closed |
+| `v3-research` — **v3 event/context** | Research/testing ground; improvements become frozen v3.1, v3.2, ... | Frozen `config/playbooks/v3/` baseline; `validation_failed`; no trading runtime |
+| `v5-playbook` — **v5 playbook/scorecard** | Next candidate branch; must beat v4 on matched out-of-sample evidence | Planning only; no runtime wiring yet |
+
+All three branches share the same physical `data/` folder and one shared
+Signal Engine v6 code path; see
+[V6 Signal Engine Architecture](v6-signal-engine-architecture.md).
 
 Branch rules and the v3.x iteration log live in
 [Playbook Branching and Versioning Policy](playbook-branching-policy.md).
@@ -383,6 +387,7 @@ below the gate, it is not "better than v4"; it stays a research result.
 ## Related Documentation
 
 - [Playbook Branching and Versioning Policy](playbook-branching-policy.md)
+- [V6 Signal Engine Architecture](v6-signal-engine-architecture.md)
 - [V4 Price-Only Playbook and Scorecard Spec](../system/27_V4_PRICE_PLAYBOOK_SCORECARD_SPEC.md)
 - [V6 V3 Playbook and Scorecard Spec](../system/26_V6_V3_PLAYBOOK_SCORECARD_SPEC.md)
 - [V5 Next-Run Context](v5-next-run-context.md) — existing trained-package v5 context

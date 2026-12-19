@@ -20,7 +20,8 @@ feed the future V5 Playbook + Scorecard; unproven ideas stay documented research
 results.
 
 See [Playbook Branching and Versioning Policy](../planning/playbook-branching-policy.md)
-and [V5 Playbook + Scorecard Context](../planning/v5-playbook-scorecard-context.md).
+and [V5 Playbook + Scorecard Context](../planning/v5-playbook-scorecard-context.md) and
+[V6 Signal Engine Architecture](../planning/v6-signal-engine-architecture.md).
 
 ---
 

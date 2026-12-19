@@ -3,27 +3,39 @@
 Status: Current
 
 > Operating rule for the playbook + scorecard work after the v4 all-17 build:
-> keep **one demo-tradeable branch (v4)** and **one research/testing branch
-> (v3, iterating as v3.1, v3.2, ...)**, and make the next candidate (v5) prove
-> it is better than v4 before any promotion.
+> keep **three branches** - `main` for v4 trading, `v3-research` for v3
+> research/testing, and `v5-playbook` for v5 improvements. All branches share
+> one `data/` folder and one Signal Engine v6 code path.
 
 ---
 
-## 1. Two-branch rule
+## 1. Three-branch rule
 
-| Branch | Current version | Role | Runtime status | Mutable? |
+| Branch | Playbook + scorecard | Role | Runtime status | Mutable? |
 |---|---|---|---|---|
-| **v4 price-only** | v4.0 | Demo-tradeable, forward data-collection branch across all 17 assets | `engine: price_v4` on the local demo sandbox with `allow_watch_families: true`; production/live fail-closed | Frozen bundle; no in-place edits |
-| **v3 event/context** | v3.0 (3.0.0) | Research and testing ground for richer event/context/calibration ideas | Research/evaluation only; no trading runtime | Frozen baseline; improvements become new v3.x bundles |
+| `main` | **v4 price-only** (`config/playbooks/v4/`, v4.0) | Trading branch; demo-watch forward data collection; shared-engine integration | `engine: price_v4` on local demo sandbox with `allow_watch_families: true`; production/live fail-closed | Frozen bundle; no in-place edits |
+| `v3-research` | **v3 event/context** (`config/playbooks/v3/`, v3.0; future `v3.1`, `v3.2`, ...) | Research and testing ground for richer event/context/calibration ideas | Research/evaluation only; no trading runtime | Frozen baseline; improvements become new v3.x bundles |
+| `v5-playbook` | **v5 playbook + scorecard** (future) | Improvement branch; must beat v4 before promotion | Candidate evaluation only; no trading runtime until gates pass | Separate frozen v5 bundle(s); no runtime cutover |
 
-The two branches are intentionally different, not competing copies of the same
-thing:
+Rules:
 
-- **v4 is the only branch wired to place orders**, and only as a **demo watch**
-  experiment. It is not a validated edge and is not live-tradeable.
-- **v3 is the experimentation branch.** New modelling ideas are tried there as
-  `v3.1`, `v3.2`, etc.; they do not touch the demo-trading branch until an idea
-  is proven and then folded into a future v5 candidate.
+- **`main` is the only branch where trading happens** (currently demo watch
+  only; live/production remain fail-closed). It is also the integration branch
+  for shared Signal Engine v6 changes.
+- **`v3-research` is the experimentation branch.** New modelling ideas are
+  tried there as frozen `v3.1`, `v3.2`, ... bundles; they do not touch `main`
+  until proven and promoted into a future candidate.
+- **`v5-playbook` is the improvement branch.** It develops the next playbook +
+  scorecard and must beat v4 on matched untouched evidence before any promotion
+  to `main`.
+- Shared engine changes land on `main` first, then merge into `v3-research`
+  and `v5-playbook`; use `git merge main` (or rebase) to pick them up. Never
+  duplicate the signal engine per branch.
+- All branches share the same physical `data/` folder (ignored by git). See
+  section 2.
+
+See [V6 Signal Engine Architecture](v6-signal-engine-architecture.md) for the
+shared-engine contract and clean-ground plan.
 
 ### v3.x iteration convention
 
@@ -55,6 +67,26 @@ thing:
 - The demo watchdog remains explicit: `allow_watch_families: true` is
   demo-account-only; live accounts reject it and require `holdout_positive`
   evidence.
+
+---
+
+## 1.1 Shared data folder and shared Signal Engine v6
+
+- **Shared data:** `data/` is gitignored and lives once at the repo's primary
+  checkout path. Switching branches in the same checkout keeps it automatically.
+  For parallel worktrees, junction/symlink each worktree's `data` to the primary
+  `data` folder; commands and ownership rules are in
+  [V6 Signal Engine Architecture](v6-signal-engine-architecture.md#2-shared-data-folder).
+- **Shared engine:** Signal Engine v6 is one code path with pluggable playbook
+  adapters (`v4` on `main`, `v3` on `v3-research`, `v5` on `v5-playbook`).
+  Shared engine code lives on `main` and propagates to the other branches; no
+  branch gets its own forked engine copy.
+- **Trading-state safety:** only `main` may run demo/live order placement.
+  `v3-research` and `v5-playbook` must not touch `data/trade/` runtime
+  state/accounts/daemons or place orders; they use offline/replay/paper/isolated
+  temp data roots while reading shared datasets.
+- **Branch-specific outputs:** use version-prefixed report/artifact names per
+  branch to avoid overwriting shared `data/analysis/` files.
 
 ---
 
@@ -110,7 +142,7 @@ for that experiment.
 
 ## 4. Current branch snapshots (2026-12-19)
 
-### v4 price-only demo-watch branch
+### v4 price-only demo-watch branch (`main`)
 
 - Bundle: `config/playbooks/v4/` (`iq-price-playbook-v4`, schema 4.0.0).
 - Coverage: **17 assets**, **127 families** = 6 base templates per asset
@@ -125,7 +157,7 @@ for that experiment.
   one position per asset; run as two concurrent lane-set runners (`non_otc`
   10 lanes, `otc` 7 lanes) on the same demo daemon.
 
-### v3 event/context research branch
+### v3 event/context research branch (`v3-research`)
 
 - Baseline bundle: `config/playbooks/v3/` (`iq-event-playbook-v3`, schema
   3.0.0), still frozen.
@@ -154,20 +186,21 @@ it is a record of what was tested and what the untouched validation said.
 
 ## 6. Relationship to v5 and promotion
 
-- **v5 Playbook + Scorecard** is the next candidate branch, documented in
-  [`v5-playbook-scorecard-context.md`](v5-playbook-scorecard-context.md).
-- v3.x is where hypotheses are tested; v4 is where only the current proven
-  demo-watch configuration trades.
+- **v5 Playbook + Scorecard** is developed on branch `v5-playbook`; context and
+  gates are in [`v5-playbook-scorecard-context.md`](v5-playbook-scorecard-context.md).
+- v3.x is developed on branch `v3-research`; v4 trades only from branch `main`.
 - v5 must beat v4 on matched out-of-sample evidence before it can become
-  demo-tradeable; live/production still require all existing gates, including
-  production-ready evidence and live-verified payout.
-- Until then, the demo branch remains v4 watch-only and production remains
+  demo-tradeable; promotion means moving the proven frozen artifacts/change to
+  `main` (or making `v5` the new main playbook) only after all gates pass.
+- Live/production still require production-ready evidence and live-verified
+  payout. Until then, `main` remains v4 watch-only and production remains
   fail-closed.
 
 ---
 
 ## Related Documentation
 
+- [V6 Signal Engine Architecture and Branch Ground Rules](v6-signal-engine-architecture.md)
 - [V5 Playbook + Scorecard Context](v5-playbook-scorecard-context.md)
 - [V4 Price-Only Playbook and Scorecard Spec](../system/27_V4_PRICE_PLAYBOOK_SCORECARD_SPEC.md)
 - [V6 V3 Playbook and Scorecard Spec](../system/26_V6_V3_PLAYBOOK_SCORECARD_SPEC.md)

@@ -80,8 +80,9 @@ Status: Current
 ## Planning — How We’re Building It
 
 - [Active Build Plan](planning/active-build-plan.md) - The single active plan: history harvesting, dataset export, IQ-owned models
-- [Playbook Branching and Versioning Policy](planning/playbook-branching-policy.md) - Two-branch rule: v4 demo-watch tradeable branch + v3 research/testing branch iterating v3.1/v3.2; expiry scope; v5 naming
-- [V5 Playbook + Scorecard Context](planning/v5-playbook-scorecard-context.md) - Baseline numbers, improvement pillars, "better than v4" gates, and backlog for the next playbook/scorecard iteration
+- [Playbook Branching and Versioning Policy](planning/playbook-branching-policy.md) - Three-branch rule: `main` v4 trading, `v3-research` research/testing (v3.1/v3.2), `v5-playbook` improvements; shared data/engine rules; expiry scope
+- [V6 Signal Engine Architecture](planning/v6-signal-engine-architecture.md) - Clean ground for shared Signal Engine v6 with pluggable v4/v3/v5 playbook adapters, shared `data/`, and first v4 parity slice
+- [V5 Playbook + Scorecard Context](planning/v5-playbook-scorecard-context.md) - Baseline numbers, improvement pillars, "better than v4" gates, expanded data capture, and backlog
 - [V5 Next-Run Context](planning/v5-next-run-context.md) - One-page handoff for the next trained model-building run (schema 8)
 - [Historical: Phase 3 ML Pipeline](planning/phase-3-ml-pipeline-and-validation.md) — Superseded IQ training plan; IQ now owns training
 - [Historical: ML Runtime and Signal Selection](planning/ml-runtime-and-signal-selection.md) — Superseded router design; the event filter concept survives
