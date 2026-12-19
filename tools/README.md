@@ -508,6 +508,87 @@ vetoes, matcher policy, sizing bands, and calibration details.
 
 ---
 
+## playbook_v3
+
+Build the Signal Engine v6 event-level dataset and outcome-derived v3
+playbook/scorecard bundle (broker-primary labels, causal v6 features,
+discovery-only calibration, untouched validation, EV bands). The frozen bundle
+lives at `config/playbooks/v3/`; reports go to `data/analysis/v6/`.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools playbook_v3 dataset
+.\.venv\Scripts\python.exe -m tools playbook_v3 build
+.\.venv\Scripts\python.exe -m tools playbook_v3 verify
+.\.venv\Scripts\python.exe -m tools playbook_v3 explain --event-index 0 --require-evidence
+
+# All live + all synthetic tick replay and stub simulation (all 17 active assets)
+.\.venv\Scripts\python.exe -m tools playbook_v3 replay --workers 8
+.\.venv\Scripts\python.exe -m tools playbook_v3 simulate
+```
+
+The current real-data bundle is `validation_failed` / `production_ready=false`
+and admission is fail-closed until forward validation passes. See
+[`docs/system/26_V6_V3_PLAYBOOK_SCORECARD_SPEC.md`](../docs/system/26_V6_V3_PLAYBOOK_SCORECARD_SPEC.md)
+for the label contract, feature blocks, gates, bundle hashes, and handoff
+contracts.
+
+---
+
+## playbook_v4
+
+Price-only, asset-specific v4 playbook/scorecard for fixed 60-second Blitz:
+5-second price bars, causal price-only features, exact tick simulation,
+discovery-only calibration, and fail-closed EV/evidence admission. The frozen
+bundle lives at `config/playbooks/v4/` and covers **all 17 catalog assets**
+with **127 setup families** (39 `watch`, 88 `excluded`); reports go to
+`data/analysis/v6/`. Every asset has at least one `watch` family for explicit
+demo watch trading, and the bundle remains `insufficient_validation` /
+`production_ready=false`.
+
+```powershell
+# Default build covers every lane in settings.json; --asset/--assets build subsets
+.\.venv\Scripts\python.exe -m tools playbook_v4 build
+.\.venv\Scripts\python.exe -m tools playbook_v4 build --asset AXY
+.\.venv\Scripts\python.exe -m tools playbook_v4 verify
+.\.venv\Scripts\python.exe -m tools playbook_v4 explain
+.\.venv\Scripts\python.exe -m tools playbook_v4 explain --require-evidence
+.\.venv\Scripts\python.exe -m tools playbook_v4 simulate
+```
+
+The six base templates (fresh `ret_24`, fast `ret_12`, EMA and RSI overbought
+PUT fades; EMA and RSI oversold CALL bounces) are applied to every asset; 25
+supplemental price-only families cover the seven assets whose base templates
+produced no watch family (selected from a retrospective 580-rule-per-asset
+scan, still discovery-fit and demo-watch only). Live support is tiny, bootstrap
+CIs cross zero, multiplicity over 9,860 scanned rules is non-significant, and
+several payouts are not live-verified.
+
+The local gitignored `settings.test.json` sandbox enables all 17 lanes for the
+`demo` account in **demo watch mode** via the `price_v4` engine (fixed $3,
+`max_open_trades: 17`, one position per asset; empty `enabled_families` selects
+all watch families per asset). The catalog exceeds the 10-lane per-runner limit,
+so run the two static lane sets concurrently on the same demo daemon:
+
+```powershell
+.\.venv\Scripts\python.exe -m tools bridge start demo --test
+.\.venv\Scripts\python.exe runner.py check demo --test --lane-set non_otc
+.\.venv\Scripts\python.exe runner.py check demo --test --lane-set otc
+.\.venv\Scripts\python.exe runner.py demo --test --lane-set non_otc
+.\.venv\Scripts\python.exe runner.py demo --test --lane-set otc
+```
+
+Live accounts reject `allow_watch_families`; enable/disable named asset-scoped
+families with `enabled_families` / `disabled_families` in the `price_v4` signal
+set. v4 is the demo-watch tradeable branch; v3 is the research/testing branch
+(iterating as `v3.1`, `v3.2`, ...) and v5 is the planned next playbook +
+scorecard candidate. Expanded 2/3/5-minute expiries are tabled and **not**
+implemented; all playbook paths remain fixed 60-second Blitz. See
+[`docs/system/27_V4_PRICE_PLAYBOOK_SCORECARD_SPEC.md`](../docs/system/27_V4_PRICE_PLAYBOOK_SCORECARD_SPEC.md),
+[`docs/planning/playbook-branching-policy.md`](../docs/planning/playbook-branching-policy.md),
+and [`docs/planning/v5-playbook-scorecard-context.md`](../docs/planning/v5-playbook-scorecard-context.md).
+
+---
+
 ## Adding a tool
 
 1. `tools/<name>/` with `__init__.py`, `cli.py`, `README.md`.
@@ -516,4 +597,4 @@ vetoes, matcher policy, sizing bands, and calibration details.
 
 ---
 
-*Last updated: 2026-12-16*
+*Last updated: 2026-12-18*

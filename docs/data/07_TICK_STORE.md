@@ -58,6 +58,13 @@ The header is written once per file. An exact repeated
 `(received_at_ms, price, bid, ask)` fingerprint inside a run is skipped and
 counted; a changed price at the same millisecond is kept.
 
+**Current capture status:** `bid` and `ask` currently fall back to `price`
+because the live ingress does not yet extract true broker bid/ask. Expanded
+data capture for true bid/ask/spread and volume is planned in the v5 research
+context; OTC assets have no volume and `BTCUSD_op` is the only non-OTC asset
+without volume. Missing volume must be stored as unavailable, never
+zero-filled.
+
 Broker 5s bars are **not** in this store. The event dataset route can build from
 the stored bar corpus instead (`provenance.source=broker_5s`, grid
 `synthetic_5s` in `data/history/assets/US2000_N/synthetic-5s-ticks.csv`; those rows are structure, not observations, and never carry
@@ -93,7 +100,8 @@ the stored bar corpus instead (`provenance.source=broker_5s`, grid
 | Gap | Consequence |
 |-----|-------------|
 | No session table | Reconnects and gaps have no explicit session identity; only `sequence` ordering inside a run |
-| No volume | The payload `volume` field is not verified traded volume and is not stored |
+| No volume | The payload `volume` field is not verified traded volume and is not stored; OTC assets have no volume and `BTCUSD_op` is the only non-OTC asset without volume |
+| True bid/ask/spread not captured | `bid`/`ask` columns exist but currently equal `price`; true broker bid/ask capture is planned v5 expanded-data work |
 | UTC-day split | A run crossing midnight UTC opens a second file |
 | Single instrument | Each lane writes the configured asset only |
 

@@ -22,6 +22,10 @@ Status: Current
 | Tick sizes are lane facts | A new lane's `min_tick_size`/`pip_size` must be measured from its own live ticks; a wrong value quietly distorts tick profiles |
 | Frame semantics partly unverified | Tick cadence and completeness are approximate; payload `volume` is not verified traded volume |
 | No demonstrated edge | Every metric so far is a baseline or a wiring check |
+| Expanded expiries are tabled, not implemented | 2/3/5-minute expiries do not exist in event/v6/v4/v5 playbook paths; fixed 60-second Blitz only |
+| True bid/ask and volume are not captured yet | Tick store `bid`/`ask` currently equal `price`; no volume column; expanded v5 capture planned (OTC assets have no volume; `BTCUSD_op` is the only non-OTC asset without volume) |
+| v4 demo-watch branch is not validated | 17 assets / 127 families (39 watch, 88 excluded), `insufficient_validation`, `production_ready=false`, adjusted p=1.0 over 9,860 rules |
+| v5 Playbook + Scorecard is planning-only | No v5 playbook bundle/runtime; must beat v4 on matched untouched evidence first |
 
 ---
 
@@ -42,6 +46,9 @@ Status: Current
 | Daily loss / session caps | medium | explicit risk decision |
 | Per-account manual/trained account matrix and automated selection | medium | config edits; signal sets are already per account |
 | Production verification of five simultaneous positions | medium | first five-lane demo/live session |
+| V5 Playbook + Scorecard improvement branch | high | [V5 Playbook + Scorecard Context](../planning/v5-playbook-scorecard-context.md); must beat v4; v3 research branch iterates v3.1/v3.2 |
+| Expanded 2/3/5-minute expiries | deferred | explicitly tabled; separate owner decision + protocol/label/payout/simulation/versioning required |
+| Expanded v5 data capture: true bid/ask/spread + volume (availability-aware) | high | broker frame/field fixtures with hashes; OTC and `BTCUSD_op` volume unavailable; tick-store schema update; coverage reporting |
 
 ---
 
@@ -80,7 +87,9 @@ Fix data integrity before signal quality, and signal quality before execution sp
 - [Model Validation](09_MODEL_VALIDATION.md)
 - [Configuration](03_CONFIGURATION.md)
 - [Broker History](../data/10_BROKER_HISTORY.md)
+- [Playbook Branching and Versioning Policy](../planning/playbook-branching-policy.md)
+- [V5 Playbook + Scorecard Context](../planning/v5-playbook-scorecard-context.md)
 
 ---
 
-*Last updated: 2026-12-16*
+*Last updated: 2026-12-19*

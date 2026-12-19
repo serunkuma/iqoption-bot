@@ -1,0 +1,2964 @@
+{
+  "axes": [],
+  "calibration": {
+    "base_win_rate": 0.5,
+    "fit_split": "discovery",
+    "method": "asset_weighted_beta_shrunk_pava_total_score",
+    "note": "Probability is decisive-win probability; EV applies payout and draw neutrality.",
+    "prior_strength": 20.0,
+    "probability_clip": [
+      0.02,
+      0.98
+    ],
+    "total_to_probability": {
+      "0": 0.5
+    }
+  },
+  "evaluation": {
+    "discovery": {
+      "arms_total": 294536,
+      "band_counts": {
+        "ev_negative": 294536
+      },
+      "band_metrics": {
+        "ev_negative": {
+          "arms": 293972,
+          "draws": 736,
+          "ev_mean": -0.073138,
+          "events": 146986,
+          "losses": 146618,
+          "win_rate": 0.5,
+          "wins": 146618
+        }
+      },
+      "base_arms": {
+        "arms": 293972,
+        "auc": 0.5,
+        "brier": 0.25,
+        "calibration_bins": [
+          {
+            "bin": 0,
+            "mean_predicted_probability": 0.5,
+            "n": 58647,
+            "realized_win_rate": 0.500009
+          },
+          {
+            "bin": 1,
+            "mean_predicted_probability": 0.5,
+            "n": 58647,
+            "realized_win_rate": 0.499991
+          },
+          {
+            "bin": 2,
+            "mean_predicted_probability": 0.5,
+            "n": 58647,
+            "realized_win_rate": 0.500009
+          },
+          {
+            "bin": 3,
+            "mean_predicted_probability": 0.5,
+            "n": 58647,
+            "realized_win_rate": 0.499991
+          },
+          {
+            "bin": 4,
+            "mean_predicted_probability": 0.5,
+            "n": 58648,
+            "realized_win_rate": 0.5
+          }
+        ],
+        "draws": 736,
+        "ev_lower": -0.073196,
+        "ev_mean": -0.073138,
+        "ev_upper": -0.073077,
+        "events": 146986,
+        "losses": 146618,
+        "win_rate": 0.5,
+        "wins": 146618
+      },
+      "baselines": {
+        "always_call_ev_mean": -0.082044,
+        "always_put_ev_mean": -0.064232,
+        "random_arm_ev_mean": -0.073138,
+        "selected_ev_mean": null,
+        "take_all_arms_ev_mean": -0.073138
+      },
+      "by_asset": {
+        "AXY": {
+          "active_catalog": true,
+          "arms_labelled": 13830,
+          "asset": "AXY",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 13830,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 2765,
+                "realized_win_rate": 0.500181
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 2766,
+                "realized_win_rate": 0.499638
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 2765,
+                "realized_win_rate": 0.500181
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 2766,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 2766,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 2,
+            "ev_lower": -0.075,
+            "ev_mean": -0.074989,
+            "ev_upper": -0.074967,
+            "events": 6915,
+            "losses": 6914,
+            "win_rate": 0.5,
+            "wins": 6914
+          },
+          "brier": 0.25,
+          "complete_events": 6915,
+          "events_total": 6922,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "BTCUSD_op": {
+          "active_catalog": true,
+          "arms_labelled": 7868,
+          "asset": "BTCUSD_op",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 7868,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 1573,
+                "realized_win_rate": 0.499682
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 1574,
+                "realized_win_rate": 0.500635
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 1573,
+                "realized_win_rate": 0.499682
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 1574,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 1574,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 0,
+            "ev_lower": -0.07,
+            "ev_mean": -0.07,
+            "ev_upper": -0.07,
+            "events": 3934,
+            "losses": 3934,
+            "win_rate": 0.5,
+            "wins": 3934
+          },
+          "brier": 0.25,
+          "complete_events": 3934,
+          "events_total": 3967,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "COFFEE_OTC": {
+          "active_catalog": true,
+          "arms_labelled": 20136,
+          "asset": "COFFEE_OTC",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 20136,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 4027,
+                "realized_win_rate": 0.500124
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 4027,
+                "realized_win_rate": 0.499876
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 4027,
+                "realized_win_rate": 0.500124
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 4027,
+                "realized_win_rate": 0.499876
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 4028,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 0,
+            "ev_lower": -0.075,
+            "ev_mean": -0.075,
+            "ev_upper": -0.075,
+            "events": 10068,
+            "losses": 10068,
+            "win_rate": 0.5,
+            "wins": 10068
+          },
+          "brier": 0.25,
+          "complete_events": 10068,
+          "events_total": 10072,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "DOTUSD_OTC": {
+          "active_catalog": true,
+          "arms_labelled": 20104,
+          "asset": "DOTUSD_OTC",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 20104,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 4010,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 4010,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 4010,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 4010,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 4010,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 54,
+            "ev_lower": -0.074867,
+            "ev_mean": -0.074799,
+            "ev_upper": -0.074725,
+            "events": 10052,
+            "losses": 10025,
+            "win_rate": 0.5,
+            "wins": 10025
+          },
+          "brier": 0.25,
+          "complete_events": 10052,
+          "events_total": 10064,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "DXY": {
+          "active_catalog": false,
+          "arms_labelled": 14430,
+          "asset": "DXY",
+          "auc": 0.5,
+          "auxiliary": true,
+          "base": {
+            "arms": 14430,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 2881,
+                "realized_win_rate": 0.499826
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 2882,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 2881,
+                "realized_win_rate": 0.500174
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 2882,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 2882,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 22,
+            "ev_lower": -0.069942,
+            "ev_mean": -0.069893,
+            "ev_upper": -0.069834,
+            "events": 7215,
+            "losses": 7204,
+            "win_rate": 0.5,
+            "wins": 7204
+          },
+          "brier": 0.25,
+          "complete_events": 7215,
+          "events_total": 7252,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "ETHUSD_OTC": {
+          "active_catalog": true,
+          "arms_labelled": 20116,
+          "asset": "ETHUSD_OTC",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 20116,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 4021,
+                "realized_win_rate": 0.499876
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 4021,
+                "realized_win_rate": 0.500124
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 4021,
+                "realized_win_rate": 0.500124
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 4021,
+                "realized_win_rate": 0.499876
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 4022,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 10,
+            "ev_lower": -0.079984,
+            "ev_mean": -0.07996,
+            "ev_upper": -0.07992,
+            "events": 10058,
+            "losses": 10053,
+            "win_rate": 0.5,
+            "wins": 10053
+          },
+          "brier": 0.25,
+          "complete_events": 10058,
+          "events_total": 10063,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "EU50_N": {
+          "active_catalog": true,
+          "arms_labelled": 8016,
+          "asset": "EU50_N",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 8016,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 1591,
+                "realized_win_rate": 0.500314
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 1591,
+                "realized_win_rate": 0.499686
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 1591,
+                "realized_win_rate": 0.499686
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 1591,
+                "realized_win_rate": 0.500314
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 1592,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 60,
+            "ev_lower": -0.06961,
+            "ev_mean": -0.069476,
+            "ev_upper": -0.069312,
+            "events": 4008,
+            "losses": 3978,
+            "win_rate": 0.5,
+            "wins": 3978
+          },
+          "brier": 0.25,
+          "complete_events": 4008,
+          "events_total": 4016,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "FR40_N": {
+          "active_catalog": true,
+          "arms_labelled": 8010,
+          "asset": "FR40_N",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 8010,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 1595,
+                "realized_win_rate": 0.500313
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 1596,
+                "realized_win_rate": 0.499373
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 1595,
+                "realized_win_rate": 0.500313
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 1596,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 1596,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 32,
+            "ev_lower": -0.069827,
+            "ev_mean": -0.06972,
+            "ev_upper": -0.069594,
+            "events": 4005,
+            "losses": 3989,
+            "win_rate": 0.5,
+            "wins": 3989
+          },
+          "brier": 0.25,
+          "complete_events": 4005,
+          "events_total": 4015,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "GER30_N": {
+          "active_catalog": true,
+          "arms_labelled": 8010,
+          "asset": "GER30_N",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 8010,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 1595,
+                "realized_win_rate": 0.500313
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 1596,
+                "realized_win_rate": 0.499373
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 1595,
+                "realized_win_rate": 0.500313
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 1596,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 1596,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 32,
+            "ev_lower": -0.069808,
+            "ev_mean": -0.06972,
+            "ev_upper": -0.069616,
+            "events": 4005,
+            "losses": 3989,
+            "win_rate": 0.5,
+            "wins": 3989
+          },
+          "brier": 0.25,
+          "complete_events": 4005,
+          "events_total": 4014,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "HK33_N": {
+          "active_catalog": true,
+          "arms_labelled": 6780,
+          "asset": "HK33_N",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 6780,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 1354,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 1354,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 1354,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 1354,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 1354,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 10,
+            "ev_lower": -0.069979,
+            "ev_mean": -0.069897,
+            "ev_upper": -0.069815,
+            "events": 3390,
+            "losses": 3385,
+            "win_rate": 0.5,
+            "wins": 3385
+          },
+          "brier": 0.25,
+          "complete_events": 3390,
+          "events_total": 3403,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "LTCUSD_OTC": {
+          "active_catalog": true,
+          "arms_labelled": 20138,
+          "asset": "LTCUSD_OTC",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 20138,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 4027,
+                "realized_win_rate": 0.500124
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 4028,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 4027,
+                "realized_win_rate": 0.499876
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 4028,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 4028,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 0,
+            "ev_lower": -0.075,
+            "ev_mean": -0.075,
+            "ev_upper": -0.075,
+            "events": 10069,
+            "losses": 10069,
+            "win_rate": 0.5,
+            "wins": 10069
+          },
+          "brier": 0.25,
+          "complete_events": 10069,
+          "events_total": 10074,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "SOLUSD_OTC": {
+          "active_catalog": true,
+          "arms_labelled": 20098,
+          "asset": "SOLUSD_OTC",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 20098,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 4019,
+                "realized_win_rate": 0.499876
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 4020,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 4019,
+                "realized_win_rate": 0.500124
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 4020,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 4020,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 0,
+            "ev_lower": -0.075,
+            "ev_mean": -0.075,
+            "ev_upper": -0.075,
+            "events": 10049,
+            "losses": 10049,
+            "win_rate": 0.5,
+            "wins": 10049
+          },
+          "brier": 0.25,
+          "complete_events": 10049,
+          "events_total": 10061,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "TRON_OTC": {
+          "active_catalog": true,
+          "arms_labelled": 20122,
+          "asset": "TRON_OTC",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 20122,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 4020,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 4020,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 4021,
+                "realized_win_rate": 0.500124
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 4020,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 4021,
+                "realized_win_rate": 0.499876
+              }
+            ],
+            "draws": 20,
+            "ev_lower": -0.079953,
+            "ev_mean": -0.07992,
+            "ev_upper": -0.079888,
+            "events": 10061,
+            "losses": 10051,
+            "win_rate": 0.5,
+            "wins": 10051
+          },
+          "brier": 0.25,
+          "complete_events": 10061,
+          "events_total": 10072,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "UK100_N": {
+          "active_catalog": true,
+          "arms_labelled": 8020,
+          "asset": "UK100_N",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 8020,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 1600,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 1600,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 1601,
+                "realized_win_rate": 0.499688
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 1600,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 1601,
+                "realized_win_rate": 0.500312
+              }
+            ],
+            "draws": 18,
+            "ev_lower": -0.06993,
+            "ev_mean": -0.069843,
+            "ev_upper": -0.069768,
+            "events": 4010,
+            "losses": 4001,
+            "win_rate": 0.5,
+            "wins": 4001
+          },
+          "brier": 0.25,
+          "complete_events": 4010,
+          "events_total": 4018,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "US2000_N": {
+          "active_catalog": true,
+          "arms_labelled": 22808,
+          "asset": "US2000_N",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 22808,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 4520,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 4520,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 4520,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 4520,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 4520,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 208,
+            "ev_lower": -0.06945,
+            "ev_mean": -0.069362,
+            "ev_upper": -0.069271,
+            "events": 11404,
+            "losses": 11300,
+            "win_rate": 0.5,
+            "wins": 11300
+          },
+          "brier": 0.25,
+          "complete_events": 11404,
+          "events_total": 11436,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "USOUSD_op": {
+          "active_catalog": true,
+          "arms_labelled": 19508,
+          "asset": "USOUSD_op",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 19508,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 3869,
+                "realized_win_rate": 0.500129
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 3870,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 3869,
+                "realized_win_rate": 0.499871
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 3870,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 3870,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 160,
+            "ev_lower": -0.069519,
+            "ev_mean": -0.069426,
+            "ev_upper": -0.069348,
+            "events": 9754,
+            "losses": 9674,
+            "win_rate": 0.5,
+            "wins": 9674
+          },
+          "brier": 0.25,
+          "complete_events": 9754,
+          "events_total": 9792,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "USSPX500_N": {
+          "active_catalog": false,
+          "arms_labelled": 13842,
+          "asset": "USSPX500_N",
+          "auc": 0.5,
+          "auxiliary": true,
+          "base": {
+            "arms": 13842,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 2754,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 2754,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 2755,
+                "realized_win_rate": 0.499819
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 2754,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 2755,
+                "realized_win_rate": 0.500181
+              }
+            ],
+            "draws": 70,
+            "ev_lower": -0.069727,
+            "ev_mean": -0.069646,
+            "ev_upper": -0.069528,
+            "events": 6921,
+            "losses": 6886,
+            "win_rate": 0.5,
+            "wins": 6886
+          },
+          "brier": 0.25,
+          "complete_events": 6921,
+          "events_total": 6935,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "XAUUSD_op": {
+          "active_catalog": true,
+          "arms_labelled": 22016,
+          "asset": "XAUUSD_op",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 22016,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 4396,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 4396,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 4396,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 4396,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 4396,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 36,
+            "ev_lower": -0.06993,
+            "ev_mean": -0.069886,
+            "ev_upper": -0.069841,
+            "events": 11008,
+            "losses": 10990,
+            "win_rate": 0.5,
+            "wins": 10990
+          },
+          "brier": 0.25,
+          "complete_events": 11008,
+          "events_total": 11029,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "XPTUSD_OTC": {
+          "active_catalog": true,
+          "arms_labelled": 20120,
+          "asset": "XPTUSD_OTC",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 20120,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 4023,
+                "realized_win_rate": 0.500124
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 4024,
+                "realized_win_rate": 0.499751
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 4023,
+                "realized_win_rate": 0.500124
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 4024,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 4024,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 2,
+            "ev_lower": -0.075,
+            "ev_mean": -0.074993,
+            "ev_upper": -0.074978,
+            "events": 10060,
+            "losses": 10059,
+            "win_rate": 0.5,
+            "wins": 10059
+          },
+          "brier": 0.25,
+          "complete_events": 10060,
+          "events_total": 10063,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        }
+      },
+      "complete_events": 146986,
+      "events_total": 147268,
+      "label": "discovery_in_sample",
+      "labelled_arms": 293972,
+      "macro": {
+        "active_assets": 17,
+        "all_active": {
+          "assets": 17,
+          "assets_positive_ci": 0,
+          "assets_positive_ev": 0,
+          "assets_with_selected_events": 0,
+          "macro_auc": 0.5,
+          "macro_base_ev_mean": -0.072764,
+          "macro_selected_ev_mean": null
+        },
+        "insufficient_assets": [],
+        "sufficient": {
+          "assets": 17,
+          "assets_positive_ci": 0,
+          "assets_positive_ev": 0,
+          "assets_with_selected_events": 0,
+          "macro_auc": 0.5,
+          "macro_base_ev_mean": -0.072764,
+          "macro_selected_ev_mean": null
+        },
+        "sufficient_assets": 17
+      },
+      "selected_events": 0,
+      "selected_per_event": {
+        "arms": 0,
+        "auc": null,
+        "brier": null,
+        "calibration_bins": [],
+        "draws": 0,
+        "ev_lower": null,
+        "ev_mean": null,
+        "ev_upper": null,
+        "events": 0,
+        "losses": 0,
+        "win_rate": null,
+        "wins": 0
+      },
+      "selection_rate": 0.0
+    },
+    "validation": {
+      "arms_total": 9826,
+      "band_counts": {
+        "ev_negative": 9826
+      },
+      "band_metrics": {
+        "ev_negative": {
+          "arms": 9768,
+          "draws": 20,
+          "ev_mean": -0.073215,
+          "events": 4884,
+          "losses": 4874,
+          "win_rate": 0.5,
+          "wins": 4874
+        }
+      },
+      "base_arms": {
+        "arms": 9768,
+        "auc": 0.5,
+        "brier": 0.25,
+        "calibration_bins": [
+          {
+            "bin": 0,
+            "mean_predicted_probability": 0.5,
+            "n": 1949,
+            "realized_win_rate": 0.500257
+          },
+          {
+            "bin": 1,
+            "mean_predicted_probability": 0.5,
+            "n": 1950,
+            "realized_win_rate": 0.5
+          },
+          {
+            "bin": 2,
+            "mean_predicted_probability": 0.5,
+            "n": 1949,
+            "realized_win_rate": 0.499743
+          },
+          {
+            "bin": 3,
+            "mean_predicted_probability": 0.5,
+            "n": 1950,
+            "realized_win_rate": 0.5
+          },
+          {
+            "bin": 4,
+            "mean_predicted_probability": 0.5,
+            "n": 1950,
+            "realized_win_rate": 0.5
+          }
+        ],
+        "draws": 20,
+        "ev_lower": -0.073467,
+        "ev_mean": -0.073215,
+        "ev_upper": -0.073001,
+        "events": 4884,
+        "losses": 4874,
+        "win_rate": 0.5,
+        "wins": 4874
+      },
+      "baselines": {
+        "always_call_ev_mean": -0.048495,
+        "always_put_ev_mean": -0.097934,
+        "random_arm_ev_mean": -0.073215,
+        "selected_ev_mean": null,
+        "take_all_arms_ev_mean": -0.073215
+      },
+      "by_asset": {
+        "AXY": {
+          "active_catalog": true,
+          "arms_labelled": 878,
+          "asset": "AXY",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 878,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 175,
+                "realized_win_rate": 0.502857
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 176,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 175,
+                "realized_win_rate": 0.497143
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 176,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 176,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 0,
+            "ev_lower": -0.075,
+            "ev_mean": -0.075,
+            "ev_upper": -0.075,
+            "events": 439,
+            "losses": 439,
+            "win_rate": 0.5,
+            "wins": 439
+          },
+          "brier": 0.25,
+          "complete_events": 439,
+          "events_total": 441,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "COFFEE_OTC": {
+          "active_catalog": true,
+          "arms_labelled": 650,
+          "asset": "COFFEE_OTC",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 650,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 130,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 130,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 130,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 130,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 130,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 0,
+            "ev_lower": -0.075,
+            "ev_mean": -0.075,
+            "ev_upper": -0.075,
+            "events": 325,
+            "losses": 325,
+            "win_rate": 0.5,
+            "wins": 325
+          },
+          "brier": 0.25,
+          "complete_events": 325,
+          "events_total": 328,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "DOTUSD_OTC": {
+          "active_catalog": true,
+          "arms_labelled": 628,
+          "asset": "DOTUSD_OTC",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 628,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 125,
+                "realized_win_rate": 0.496
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 125,
+                "realized_win_rate": 0.504
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 125,
+                "realized_win_rate": 0.504
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 125,
+                "realized_win_rate": 0.496
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 126,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 2,
+            "ev_lower": -0.075,
+            "ev_mean": -0.074761,
+            "ev_upper": -0.074496,
+            "events": 314,
+            "losses": 313,
+            "win_rate": 0.5,
+            "wins": 313
+          },
+          "brier": 0.25,
+          "complete_events": 314,
+          "events_total": 317,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "ETHUSD_OTC": {
+          "active_catalog": true,
+          "arms_labelled": 630,
+          "asset": "ETHUSD_OTC",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 630,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 126,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 126,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 126,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 126,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 126,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 0,
+            "ev_lower": -0.08,
+            "ev_mean": -0.08,
+            "ev_upper": -0.08,
+            "events": 315,
+            "losses": 315,
+            "win_rate": 0.5,
+            "wins": 315
+          },
+          "brier": 0.25,
+          "complete_events": 315,
+          "events_total": 318,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "EU50_N": {
+          "active_catalog": true,
+          "arms_labelled": 474,
+          "asset": "EU50_N",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 474,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 94,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 94,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 95,
+                "realized_win_rate": 0.494737
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 94,
+                "realized_win_rate": 0.510638
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 95,
+                "realized_win_rate": 0.494737
+              }
+            ],
+            "draws": 2,
+            "ev_lower": -0.07,
+            "ev_mean": -0.069705,
+            "ev_upper": -0.069128,
+            "events": 237,
+            "losses": 236,
+            "win_rate": 0.5,
+            "wins": 236
+          },
+          "brier": 0.25,
+          "complete_events": 237,
+          "events_total": 237,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "FR40_N": {
+          "active_catalog": true,
+          "arms_labelled": 468,
+          "asset": "FR40_N",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 468,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 93,
+                "realized_win_rate": 0.494624
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 93,
+                "realized_win_rate": 0.505376
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 93,
+                "realized_win_rate": 0.505376
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 93,
+                "realized_win_rate": 0.494624
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 94,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 2,
+            "ev_lower": -0.07,
+            "ev_mean": -0.069701,
+            "ev_upper": -0.069121,
+            "events": 234,
+            "losses": 233,
+            "win_rate": 0.5,
+            "wins": 233
+          },
+          "brier": 0.25,
+          "complete_events": 234,
+          "events_total": 235,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "GER30_N": {
+          "active_catalog": true,
+          "arms_labelled": 472,
+          "asset": "GER30_N",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 472,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 94,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 94,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 95,
+                "realized_win_rate": 0.505263
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 94,
+                "realized_win_rate": 0.489362
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 95,
+                "realized_win_rate": 0.505263
+              }
+            ],
+            "draws": 0,
+            "ev_lower": -0.07,
+            "ev_mean": -0.07,
+            "ev_upper": -0.07,
+            "events": 236,
+            "losses": 236,
+            "win_rate": 0.5,
+            "wins": 236
+          },
+          "brier": 0.25,
+          "complete_events": 236,
+          "events_total": 237,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "HK33_N": {
+          "active_catalog": true,
+          "arms_labelled": 128,
+          "asset": "HK33_N",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 128,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 25,
+                "realized_win_rate": 0.52
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 25,
+                "realized_win_rate": 0.48
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 25,
+                "realized_win_rate": 0.48
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 25,
+                "realized_win_rate": 0.52
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 26,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 2,
+            "ev_lower": -0.07,
+            "ev_mean": -0.068906,
+            "ev_upper": -0.066863,
+            "events": 64,
+            "losses": 63,
+            "win_rate": 0.5,
+            "wins": 63
+          },
+          "brier": 0.25,
+          "complete_events": 64,
+          "events_total": 65,
+          "sample_status": "insufficient_sample",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "LTCUSD_OTC": {
+          "active_catalog": true,
+          "arms_labelled": 600,
+          "asset": "LTCUSD_OTC",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 600,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 120,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 120,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 120,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 120,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 120,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 0,
+            "ev_lower": -0.075,
+            "ev_mean": -0.075,
+            "ev_upper": -0.075,
+            "events": 300,
+            "losses": 300,
+            "win_rate": 0.5,
+            "wins": 300
+          },
+          "brier": 0.25,
+          "complete_events": 300,
+          "events_total": 301,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "SOLUSD_OTC": {
+          "active_catalog": true,
+          "arms_labelled": 646,
+          "asset": "SOLUSD_OTC",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 646,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 129,
+                "realized_win_rate": 0.496124
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 129,
+                "realized_win_rate": 0.503876
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 129,
+                "realized_win_rate": 0.496124
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 129,
+                "realized_win_rate": 0.503876
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 130,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 0,
+            "ev_lower": -0.075,
+            "ev_mean": -0.075,
+            "ev_upper": -0.075,
+            "events": 323,
+            "losses": 323,
+            "win_rate": 0.5,
+            "wins": 323
+          },
+          "brier": 0.25,
+          "complete_events": 323,
+          "events_total": 327,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "TRON_OTC": {
+          "active_catalog": true,
+          "arms_labelled": 636,
+          "asset": "TRON_OTC",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 636,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 127,
+                "realized_win_rate": 0.503937
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 127,
+                "realized_win_rate": 0.496063
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 127,
+                "realized_win_rate": 0.503937
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 127,
+                "realized_win_rate": 0.496063
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 128,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 0,
+            "ev_lower": -0.08,
+            "ev_mean": -0.08,
+            "ev_upper": -0.08,
+            "events": 318,
+            "losses": 318,
+            "win_rate": 0.5,
+            "wins": 318
+          },
+          "brier": 0.25,
+          "complete_events": 318,
+          "events_total": 320,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "UK100_N": {
+          "active_catalog": true,
+          "arms_labelled": 466,
+          "asset": "UK100_N",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 466,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 93,
+                "realized_win_rate": 0.505376
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 93,
+                "realized_win_rate": 0.494624
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 93,
+                "realized_win_rate": 0.494624
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 93,
+                "realized_win_rate": 0.505376
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 94,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 0,
+            "ev_lower": -0.07,
+            "ev_mean": -0.07,
+            "ev_upper": -0.07,
+            "events": 233,
+            "losses": 233,
+            "win_rate": 0.5,
+            "wins": 233
+          },
+          "brier": 0.25,
+          "complete_events": 233,
+          "events_total": 234,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "US2000_N": {
+          "active_catalog": true,
+          "arms_labelled": 732,
+          "asset": "US2000_N",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 732,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 146,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 146,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 146,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 146,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 146,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 2,
+            "ev_lower": -0.07,
+            "ev_mean": -0.069809,
+            "ev_upper": -0.06945,
+            "events": 366,
+            "losses": 365,
+            "win_rate": 0.5,
+            "wins": 365
+          },
+          "brier": 0.25,
+          "complete_events": 366,
+          "events_total": 369,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "USOUSD_op": {
+          "active_catalog": true,
+          "arms_labelled": 862,
+          "asset": "USOUSD_op",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 862,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 170,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 170,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 171,
+                "realized_win_rate": 0.502924
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 170,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 171,
+                "realized_win_rate": 0.497076
+              }
+            ],
+            "draws": 10,
+            "ev_lower": -0.069672,
+            "ev_mean": -0.069188,
+            "ev_upper": -0.068684,
+            "events": 431,
+            "losses": 426,
+            "win_rate": 0.5,
+            "wins": 426
+          },
+          "brier": 0.25,
+          "complete_events": 431,
+          "events_total": 432,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "XAUUSD_op": {
+          "active_catalog": true,
+          "arms_labelled": 870,
+          "asset": "XAUUSD_op",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 870,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 174,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 174,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 174,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 174,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 174,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 0,
+            "ev_lower": -0.07,
+            "ev_mean": -0.07,
+            "ev_upper": -0.07,
+            "events": 435,
+            "losses": 435,
+            "win_rate": 0.5,
+            "wins": 435
+          },
+          "brier": 0.25,
+          "complete_events": 435,
+          "events_total": 436,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        },
+        "XPTUSD_OTC": {
+          "active_catalog": true,
+          "arms_labelled": 628,
+          "asset": "XPTUSD_OTC",
+          "auc": 0.5,
+          "auxiliary": false,
+          "base": {
+            "arms": 628,
+            "auc": 0.5,
+            "brier": 0.25,
+            "calibration_bins": [
+              {
+                "bin": 0,
+                "mean_predicted_probability": 0.5,
+                "n": 125,
+                "realized_win_rate": 0.504
+              },
+              {
+                "bin": 1,
+                "mean_predicted_probability": 0.5,
+                "n": 126,
+                "realized_win_rate": 0.492063
+              },
+              {
+                "bin": 2,
+                "mean_predicted_probability": 0.5,
+                "n": 125,
+                "realized_win_rate": 0.504
+              },
+              {
+                "bin": 3,
+                "mean_predicted_probability": 0.5,
+                "n": 126,
+                "realized_win_rate": 0.5
+              },
+              {
+                "bin": 4,
+                "mean_predicted_probability": 0.5,
+                "n": 126,
+                "realized_win_rate": 0.5
+              }
+            ],
+            "draws": 0,
+            "ev_lower": -0.075,
+            "ev_mean": -0.075,
+            "ev_upper": -0.075,
+            "events": 314,
+            "losses": 314,
+            "win_rate": 0.5,
+            "wins": 314
+          },
+          "brier": 0.25,
+          "complete_events": 314,
+          "events_total": 316,
+          "sample_status": "sufficient",
+          "selected": {
+            "arms": 0,
+            "auc": null,
+            "brier": null,
+            "calibration_bins": [],
+            "draws": 0,
+            "ev_lower": null,
+            "ev_mean": null,
+            "ev_upper": null,
+            "events": 0,
+            "losses": 0,
+            "win_rate": null,
+            "wins": 0
+          },
+          "selected_arms": 0,
+          "selected_ev_lower": null,
+          "selected_ev_mean": null,
+          "selected_ev_upper": null,
+          "selected_events": 0,
+          "selected_lower_positive": false,
+          "selected_positive": false
+        }
+      },
+      "complete_events": 4884,
+      "events_total": 4913,
+      "label": "live_primary_dec18_active",
+      "labelled_arms": 9768,
+      "macro": {
+        "active_assets": 16,
+        "all_active": {
+          "assets": 16,
+          "assets_positive_ci": 0,
+          "assets_positive_ev": 0,
+          "assets_with_selected_events": 0,
+          "macro_auc": 0.5,
+          "macro_base_ev_mean": -0.072942,
+          "macro_selected_ev_mean": null
+        },
+        "insufficient_assets": [
+          "HK33_N"
+        ],
+        "sufficient": {
+          "assets": 15,
+          "assets_positive_ci": 0,
+          "assets_positive_ev": 0,
+          "assets_with_selected_events": 0,
+          "macro_auc": 0.5,
+          "macro_base_ev_mean": -0.073211,
+          "macro_selected_ev_mean": null
+        },
+        "sufficient_assets": 15
+      },
+      "selected_events": 0,
+      "selected_per_event": {
+        "arms": 0,
+        "auc": null,
+        "brier": null,
+        "calibration_bins": [],
+        "draws": 0,
+        "ev_lower": null,
+        "ev_mean": null,
+        "ev_upper": null,
+        "events": 0,
+        "losses": 0,
+        "win_rate": null,
+        "wins": 0
+      },
+      "selection_rate": 0.0
+    }
+  },
+  "evidence_status": "validation_failed",
+  "feature_schema_version": "v6.0.0",
+  "missing_value_policy": "zero_axis_points",
+  "schema_version": "3.0.0",
+  "scorecard_id": "iq-event-playbook-v3-stub-allpre-scorecard",
+  "signal_generation": "v6",
+  "source_dataset": {
+    "discovery_rows": 294536,
+    "feature_schema_version": "v6.0.0",
+    "label_contract_version": "v6.0.0",
+    "provenance_counts": {
+      "live": 19334,
+      "synthetic_5s": 285028
+    },
+    "replay_dir": "C:\\Users\\sirer\\Desktop\\iqoption-bot\\data\\event_datasets\\_v6_stub",
+    "replay_rows": 304362,
+    "validation_primary_rows": 9826,
+    "variant": "B"
+  },
+  "total_max_points": 0
+}

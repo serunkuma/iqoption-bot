@@ -65,6 +65,8 @@ Status: Current
 - [Manual Mode and Decision Journal](system/23_MANUAL_MODE_AND_DECISION_JOURNAL.md) - Shadow/replay/signal-only manual workflows, reason codes, profiles, candidate competition, and operator commands
 - [V5 Model Build Playbook](system/24_V5_MODEL_BUILD_PLAYBOOK.md) - Next-run checklist from feature selection through paper/live packaging
 - [V5 Trained Mode Operator Manual](system/25_V5_TRAINED_MODE_OPERATOR_MANUAL.md) - How v5 trained mode works, record map, and trade-review questions with `eval_trade`
+- [V6 V3 Playbook and Scorecard Spec](system/26_V6_V3_PLAYBOOK_SCORECARD_SPEC.md) - Broker-primary labels, event-level dataset, causal v6 features, discovery/validation gates, frozen v3 bundle, handoff contracts
+- [V4 Price-Only Playbook and Scorecard Spec](system/27_V4_PRICE_PLAYBOOK_SCORECARD_SPEC.md) - Asset-specific 5s price-only playbook/scorecard, exact 60s Blitz simulation, 17-asset research watch layers, fail-closed gates
 - [IQ Option API](system/19_IQ_OPTION_API.md) - Blitz order placement through the extension bridge, with the captured frame shape and safety limits
 - [IQ Model Ownership](system/20_IQ_MODEL_OWNERSHIP.md) — Planned: schemas, labels, splits, calibration, manifests
 - [Signal Router](system/13_SIGNAL_ROUTER.md) — Historical: the removed EV router
@@ -78,7 +80,9 @@ Status: Current
 ## Planning — How We’re Building It
 
 - [Active Build Plan](planning/active-build-plan.md) - The single active plan: history harvesting, dataset export, IQ-owned models
-- [V5 Next-Run Context](planning/v5-next-run-context.md) - One-page handoff for the next model-building run
+- [Playbook Branching and Versioning Policy](planning/playbook-branching-policy.md) - Two-branch rule: v4 demo-watch tradeable branch + v3 research/testing branch iterating v3.1/v3.2; expiry scope; v5 naming
+- [V5 Playbook + Scorecard Context](planning/v5-playbook-scorecard-context.md) - Baseline numbers, improvement pillars, "better than v4" gates, and backlog for the next playbook/scorecard iteration
+- [V5 Next-Run Context](planning/v5-next-run-context.md) - One-page handoff for the next trained model-building run (schema 8)
 - [Historical: Phase 3 ML Pipeline](planning/phase-3-ml-pipeline-and-validation.md) — Superseded IQ training plan; IQ now owns training
 - [Historical: ML Runtime and Signal Selection](planning/ml-runtime-and-signal-selection.md) — Superseded router design; the event filter concept survives
 - [Historical: Phase 1 Tick Capture](planning/phase-1-tick-capture-hardening.md) — Former receiver/store plan
@@ -148,6 +152,8 @@ A `Current` doc must not reference removed code. The checker enforces this.
 | What to improve first | [system/10_LIMITATIONS_AND_BACKLOG.md](system/10_LIMITATIONS_AND_BACKLOG.md) |
 | Operating the system | [../RUNBOOK.md](../RUNBOOK.md) |
 | Reviewing a trade or candidate | [system/25_V5_TRAINED_MODE_OPERATOR_MANUAL.md](system/25_V5_TRAINED_MODE_OPERATOR_MANUAL.md) |
+| V6 / v3 playbook and scorecard | [system/26_V6_V3_PLAYBOOK_SCORECARD_SPEC.md](system/26_V6_V3_PLAYBOOK_SCORECARD_SPEC.md) |
+| V4 price-only playbook and scorecard | [system/27_V4_PRICE_PLAYBOOK_SCORECARD_SPEC.md](system/27_V4_PRICE_PLAYBOOK_SCORECARD_SPEC.md) |
 
 ---
 

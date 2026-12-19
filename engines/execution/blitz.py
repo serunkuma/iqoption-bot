@@ -736,6 +736,20 @@ class BlitzExecutionEngine:
             return None
 
         self._sequence += 1
+        raw_order = dict(order.raw)
+        created_ms_raw = raw_order.get("created_millisecond")
+        created_ms = (
+            int(created_ms_raw)
+            if isinstance(created_ms_raw, (int, float))
+            and not isinstance(created_ms_raw, bool)
+            else None
+        )
+        broker_accepted_at = (
+            float(created_ms) / 1000.0
+            if created_ms is not None
+            else float(order.created)
+        )
+        signal_timestamp = float(signal.timestamp)
         trade = TradeRecord(
             trade_id=f"{self.run_id}-{'demo' if self.demo else 'live'}-{order.option_id}",
             mode="demo" if self.demo else "live",
@@ -744,6 +758,10 @@ class BlitzExecutionEngine:
             signal_entry_price=float(signal.entry_price),
             entry_price=float(order.open_price),
             entry_time=float(tick_time),
+            signal_timestamp=signal_timestamp,
+            broker_created_ms=created_ms,
+            broker_accepted_at=broker_accepted_at,
+            fill_latency_seconds=broker_accepted_at - signal_timestamp,
             expiry_time=float(order.expiry),
             stake=float(order.stake),
             payout=float(payout_percent) / 100.0,
@@ -754,7 +772,7 @@ class BlitzExecutionEngine:
             broker_created=int(order.created),
             broker_expiry=int(order.expiry),
             payout_percent=int(payout_percent),
-            raw=dict(order.raw),
+            raw=raw_order,
             martingale_level=level,
             signal_context=_signal_context(
                 signal,
@@ -1386,6 +1404,7 @@ def _signal_context(
         "feature_schema_version",
         "model_receipt",
         "playbook_decision",
+        "v4",
     ):
         if key in snapshot:
             context[key] = snapshot[key]

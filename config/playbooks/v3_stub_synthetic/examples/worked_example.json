@@ -1,0 +1,24 @@
+{
+  "arm": {
+    "candidate_id": "stub:live:AXY:1797552360:CALL",
+    "direction": "CALL",
+    "family_id": "stub-inside-ranged",
+    "outcome": "win",
+    "payout_rate": 0.85,
+    "trigger_level": "poc_3"
+  },
+  "asset": "AXY",
+  "axis_features": {},
+  "event_group_id": "stub:live:AXY:1797552360",
+  "example_split": "validation_primary",
+  "note": "Worked example uses causal replay features; no outcome is used by scoring.",
+  "schema_version": 1,
+  "score": {
+    "admission": "deny",
+    "band": "ev_negative",
+    "expected_value": -0.07500000000000001,
+    "max_score": 0,
+    "probability": 0.5,
+    "score": 0
+  }
+}

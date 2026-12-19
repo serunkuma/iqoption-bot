@@ -1,0 +1,193 @@
+{
+  "bundle_id": "iq-event-playbook-v3",
+  "counts": {
+    "axes": 5,
+    "discovery_arms": 21556,
+    "discovery_events": 10778,
+    "features_screened": 183,
+    "stable_features": 105,
+    "validation_arms": 13041,
+    "validation_events": 6521
+  },
+  "created_at": "2026-12-18T16:34:13.312657+00:00",
+  "evidence_status": "validation_failed",
+  "feature_schema_version": "v6.0.0",
+  "files": {
+    "bands.json": "abf1c54c3b4c7ef5c10352afcee9b11fa57f2bf64bd4473f2963224fd9c7fdd0",
+    "examples/worked_example.json": "b051d090653b8da64ef821228ea7a8ba508972a1bdcc519bfd676c14a9eb736a",
+    "playbook.json": "3f662f81ec8a6a2527527685297ad495e4e9b9760f6acafcf696d543dae60eae",
+    "scorecard.json": "6dbfc38e4158b29f38df2127ac0b7c6d17336d3c40b02a6262f37d20dcf3356a"
+  },
+  "gates": {
+    "discovery_days": 1,
+    "discovery_present": true,
+    "fdr_screened_features": 105,
+    "selected_validation_events_gate": true,
+    "validation_auc_gate": false,
+    "validation_days": 1,
+    "validation_events_gate": true,
+    "validation_present": true,
+    "validation_selected_ev_lower_positive": false,
+    "validation_selected_ev_positive": false
+  },
+  "label_contract_version": "v6.0.0",
+  "production_ready": false,
+  "promotion": {
+    "note": "Production activation requires untouched forward validation with positive EV lower bound; this bundle is not auto-activated.",
+    "status": "rejected"
+  },
+  "schema_version": "3.0.0",
+  "signal_generation": "v6",
+  "source_dataset": {
+    "dataset_path": "C:\\Users\\sirer\\Desktop\\iqoption-bot\\data\\event_datasets\\_v6\\event_level.jsonl",
+    "dataset_schema_version": 1,
+    "dataset_sha256": "0c3d43bb2725bf0f4a9164ef8e30856b2b16a3e3f346f1eb6890c80581910e94",
+    "feature_schema_version": "v6.0.0",
+    "label_contract_version": "v6.0.0",
+    "split": {
+      "discovery_days": [
+        "2026-12-17"
+      ],
+      "validation_days": [
+        "2026-12-18"
+      ]
+    }
+  },
+  "split": {
+    "discovery_days": [
+      "2026-12-17"
+    ],
+    "validation_days": [
+      "2026-12-18"
+    ]
+  },
+  "tool_version": "v3-build-1",
+  "validation": {
+    "discovery": {
+      "arm_ev": {
+        "effective_events": 10778,
+        "lower": -0.081499,
+        "mean": -0.073655,
+        "upper": -0.064749
+      },
+      "arms": 21556,
+      "auc": 0.5241,
+      "band_counts": {
+        "ev_negative": 17729,
+        "ev_positive_low": 3827
+      },
+      "brier": 0.249409,
+      "calibration_bins": [
+        {
+          "bin": 0,
+          "mean_predicted_probability": 0.482867,
+          "n": 4304,
+          "realized_win_rate": 0.483736
+        },
+        {
+          "bin": 1,
+          "mean_predicted_probability": 0.482867,
+          "n": 4304,
+          "realized_win_rate": 0.477463
+        },
+        {
+          "bin": 2,
+          "mean_predicted_probability": 0.487177,
+          "n": 4305,
+          "realized_win_rate": 0.499419
+        },
+        {
+          "bin": 3,
+          "mean_predicted_probability": 0.506012,
+          "n": 4304,
+          "realized_win_rate": 0.503717
+        },
+        {
+          "bin": 4,
+          "mean_predicted_probability": 0.544268,
+          "n": 4305,
+          "realized_win_rate": 0.538908
+        }
+      ],
+      "draws": 34,
+      "events": 10778,
+      "losses": 10747,
+      "selected_per_event": {
+        "arms_taken": 2903,
+        "draws": 6,
+        "ev_lower": -0.016142,
+        "ev_mean": 0.010413,
+        "ev_upper": 0.037988,
+        "events_taken": 2903,
+        "losses": 1316,
+        "wins": 1581
+      },
+      "split": "discovery",
+      "win_rate": 0.50065,
+      "wins": 10775
+    },
+    "validation": {
+      "arm_ev": {
+        "effective_events": 6521,
+        "lower": -0.081164,
+        "mean": -0.070475,
+        "upper": -0.058728
+      },
+      "arms": 13041,
+      "auc": 0.519499,
+      "band_counts": {
+        "ev_negative": 10424,
+        "ev_positive_low": 2617
+      },
+      "brier": 0.249919,
+      "calibration_bins": [
+        {
+          "bin": 0,
+          "mean_predicted_probability": 0.482867,
+          "n": 2606,
+          "realized_win_rate": 0.490023
+        },
+        {
+          "bin": 1,
+          "mean_predicted_probability": 0.482867,
+          "n": 2607,
+          "realized_win_rate": 0.47219
+        },
+        {
+          "bin": 2,
+          "mean_predicted_probability": 0.491541,
+          "n": 2606,
+          "realized_win_rate": 0.510744
+        },
+        {
+          "bin": 3,
+          "mean_predicted_probability": 0.512532,
+          "n": 2607,
+          "realized_win_rate": 0.542002
+        },
+        {
+          "bin": 4,
+          "mean_predicted_probability": 0.54519,
+          "n": 2607,
+          "realized_win_rate": 0.500959
+        }
+      ],
+      "draws": 8,
+      "events": 6521,
+      "losses": 6475,
+      "selected_per_event": {
+        "arms_taken": 1975,
+        "draws": 2,
+        "ev_lower": -0.087595,
+        "ev_mean": -0.050714,
+        "ev_upper": -0.016516,
+        "events_taken": 1975,
+        "losses": 960,
+        "wins": 1013
+      },
+      "split": "validation",
+      "win_rate": 0.503184,
+      "wins": 6558
+    }
+  }
+}

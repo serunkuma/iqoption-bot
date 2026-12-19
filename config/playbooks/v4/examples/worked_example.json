@@ -1,0 +1,92 @@
+{
+  "asset": "ETHUSD_OTC",
+  "bundle_id": "iq-price-playbook-v4",
+  "evaluation": {
+    "admission": "allow",
+    "asset": "ETHUSD_OTC",
+    "axes": [
+      {
+        "axis": "overextension",
+        "direction": "high",
+        "feature": "rsi_72",
+        "max_points": 2,
+        "points": 2,
+        "value": 68.066394644071
+      },
+      {
+        "axis": "momentum_stretch",
+        "direction": "high",
+        "feature": "ema_diff_12_72",
+        "max_points": 1,
+        "points": 1,
+        "value": 478.015113279627
+      }
+    ],
+    "band_cap": 1.5,
+    "band_id": "ev_positive_high",
+    "bundle_id": "iq-price-playbook-v4",
+    "evidence_status": "insufficient_validation",
+    "expected_value": 0.495,
+    "family_id": "v4-ethusd_otc-rsi-overbought-fade",
+    "max_score": 3,
+    "payout_rate": 0.84,
+    "probability": 0.8125,
+    "production_ready": false,
+    "reasons": [],
+    "require_production_evidence": false,
+    "score": 3,
+    "setup_feature": "rsi_72",
+    "setup_value": 68.066394644071,
+    "side": "PUT"
+  },
+  "example_id": "v4-ethusd_otc-rsi-overbought-fade-1797263080.0",
+  "family_id": "v4-ethusd_otc-rsi-overbought-fade",
+  "features": {
+    "atr_12": 0.084409722222,
+    "atr_36": 0.02749691358,
+    "atr_72": 0.013987268519,
+    "ema_diff_12_72": 478.015113279627,
+    "mom_v72": 0.000253999356,
+    "ret_12": 0.005295315262,
+    "ret_120": 0.011011176818,
+    "ret_144": 0.013441932743,
+    "ret_180": 0.013198893103,
+    "ret_2": 0.000468815072,
+    "ret_24": 0.005170197412,
+    "ret_288": 0.009728323242,
+    "ret_3": 0.000620846549,
+    "ret_36": 0.009186691,
+    "ret_48": 0.009412474723,
+    "ret_6": 0.001140979057,
+    "ret_60": 0.010179778721,
+    "ret_72": 0.012636696365,
+    "ret_96": 0.008630328622,
+    "rsi_12": 90.887850467324,
+    "rsi_36": 75.74784257576,
+    "rsi_72": 68.066394644071,
+    "vol_12": 4.080363545525,
+    "vol_24": 6.224864024515,
+    "vol_36": 5.760444092006,
+    "vol_72": 5.863199713652,
+    "zclose_288": 3.418726307644,
+    "zclose_36": 1.915490238801,
+    "zclose_72": 2.100486053723
+  },
+  "payout_rate": 0.84,
+  "recorded": {
+    "entry_price": 1461.8975,
+    "exit_price": 1461.8815,
+    "feature_value": 68.066394644071,
+    "net_return": 0.84,
+    "outcome": "win",
+    "session_day": "2026-12-14"
+  },
+  "schema_version": "4.0.0",
+  "source": "synthetic_discovery_setup_trade",
+  "state": {
+    "entry_allowed": true,
+    "last_entry_timestamp": null,
+    "last_extreme_timestamp": 1797257730.0,
+    "signal_timestamp": 1797263080.0
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "bands": [
+    {
+      "admission": "deny",
+      "cap": 1.0,
+      "description": "Negative or unproven EV; do not take.",
+      "id": "ev_negative",
+      "min_expected_value": -1.0
+    },
+    {
+      "admission": "allow",
+      "cap": 1.0,
+      "description": "EV at or above zero; fixed base stake only.",
+      "id": "ev_positive_low",
+      "min_expected_value": 0.0
+    },
+    {
+      "admission": "allow",
+      "cap": 1.25,
+      "description": "Positive EV with moderate margin; capped dynamic sizing allowed later.",
+      "id": "ev_positive_mid",
+      "min_expected_value": 0.03
+    },
+    {
+      "admission": "allow",
+      "cap": 1.5,
+      "description": "Strong positive EV margin; capped sizing allowed later.",
+      "id": "ev_positive_high",
+      "min_expected_value": 0.06
+    }
+  ],
+  "bands_id": "iq-ev-bands-v3",
+  "note": "EV bands use EV per unit stake; admission requires positive EV.",
+  "reference_payout": 0.86,
+  "schema_version": "3.0.0"
+}

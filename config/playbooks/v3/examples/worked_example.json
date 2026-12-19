@@ -1,0 +1,85 @@
+{
+  "arm": {
+    "candidate_id": "demo-20261218T030646990303Z-demo-DOTUSD_OTC-00000002",
+    "direction": "CALL",
+    "family_id": "pb-e2-continuation",
+    "label_source": "tick_proxy",
+    "outcome": "win",
+    "payout_rate": 0.85,
+    "reading": "continuation",
+    "trigger_level": "val_3"
+  },
+  "asset": "LTCUSD_OTC",
+  "axis_features": {
+    "cc_auction_evidence_roc_7": -0.203855399,
+    "cc_structure_poc_migration_3v7": -0.8,
+    "cc_volatility_state_contracting": 0.0,
+    "evt_event_missing_control_z_1h": 1.0,
+    "walk_against_side": 1.0
+  },
+  "event_group_id": "11062e40e86b5cd5",
+  "example_split": "validation",
+  "note": "Worked example uses the causal features of one recorded arm; no outcome is used by scoring.",
+  "schema_version": 1,
+  "score": {
+    "admission": "allow",
+    "axes": [
+      {
+        "axis": "context",
+        "bin": 1,
+        "bin_support": 5386,
+        "feature": "cc_auction_evidence_roc_7",
+        "missing": false,
+        "points": 1,
+        "value": -0.203855399
+      },
+      {
+        "axis": "trigger",
+        "bin": 1,
+        "bin_support": 3066,
+        "feature": "evt_event_missing_control_z_1h",
+        "missing": false,
+        "points": 1,
+        "value": 1.0
+      },
+      {
+        "axis": "structure",
+        "bin": 0,
+        "bin_support": 5614,
+        "feature": "cc_structure_poc_migration_3v7",
+        "missing": false,
+        "points": 1,
+        "value": -0.8
+      },
+      {
+        "axis": "volatility_session",
+        "bin": 0,
+        "bin_support": 15856,
+        "feature": "cc_volatility_state_contracting",
+        "missing": false,
+        "points": 0,
+        "value": 0.0
+      },
+      {
+        "axis": "path_180s",
+        "bin": 1,
+        "bin_support": 12289,
+        "feature": "walk_against_side",
+        "missing": false,
+        "points": 2,
+        "value": 1.0
+      }
+    ],
+    "band": "ev_positive_low",
+    "band_cap": 1.0,
+    "expected_value": 0.0228,
+    "governance_admission": "deny",
+    "max_score": 6,
+    "payout_rate": 0.85,
+    "probability": 0.552865,
+    "score": 5,
+    "setup_rules_matched": [],
+    "veto_rules_matched": [],
+    "vetoed": false
+  }
+}

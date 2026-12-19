@@ -62,6 +62,10 @@ class SignalRuntime:
             run_source=settings.mode,
         )
         self.state.min_candles_required = 2
+        if getattr(trigger, "requires_minute_candles", True) is False:
+            # Price-only v4 bars are 5 seconds and owned by the trigger; do not
+            # wait for two completed 1-minute Data Engine candles.
+            self.state.min_candles_required = 0
         self.state.payout_rate = float(settings.execution.payout or 0.0)
         if candidate_ledger is not None:
             self.state.candidate_sink = candidate_ledger.record
@@ -85,6 +89,28 @@ class SignalRuntime:
 
     def warmup_status(self, *, now: Optional[float] = None) -> dict[str, Any]:
         """Current warm-up progress and readiness for operator telemetry."""
+
+        trigger_warmup = getattr(self.trigger, "warmup_payload", None)
+        if callable(trigger_warmup):
+            try:
+                payload = dict(trigger_warmup(now=now))
+            except Exception:
+                payload = {}
+            if payload:
+                payload.update(
+                    {
+                        "snapshot_ready": bool(payload.get("snapshot_ready", False)),
+                        "market_ready": bool(payload.get("market_ready", False)),
+                        "tick_profiles_ready": bool(payload.get("tick_profiles_ready", False)),
+                        "structure_ready": bool(payload.get("structure_ready", False)),
+                        "candles_ready": bool(payload.get("candles_ready", False)),
+                        "hour_control_ready": bool(payload.get("hour_control_ready", False)),
+                        "hour_edges_ready": bool(payload.get("hour_edges_ready", False)),
+                        "warmup_reason": payload.get("warmup_reason", ""),
+                        "last_error": payload.get("last_error", ""),
+                    }
+                )
+                return payload
 
         progress_fn = getattr(self.data_engine, "progress", None)
         progress = (

@@ -21,6 +21,11 @@ from typing import Union
 
 from engines.risk.condition import load_risk_profile
 from engines.signal.cycle_driven.calibration import CycleDrivenCalibration
+from engines.signal.price_v4 import (
+    PRICE_V4_ENGINE,
+    PRICE_V4_MODE,
+    PriceV4Calibration,
+)
 from engines.signal.event_driven.calibration import (
     DEFAULT_CALIBRATION_PATH,
     EventDrivenCalibration,
@@ -28,13 +33,77 @@ from engines.signal.event_driven.calibration import (
 
 from settings import Settings, SettingsError, SignalSettings
 
-Calibration = Union[EventDrivenCalibration, CycleDrivenCalibration]
+Calibration = Union[
+    EventDrivenCalibration,
+    CycleDrivenCalibration,
+    PriceV4Calibration,
+]
 
 
 def resolve_calibration(settings: Settings) -> Calibration:
+    if settings.signal.engine == PRICE_V4_ENGINE:
+        return _resolve_price_v4(settings)
     if settings.signal.engine == "event_driven":
         return _resolve_event(settings)
     return _resolve_cycle(settings)
+
+
+def _resolve_price_v4(settings: Settings) -> PriceV4Calibration:
+    signal = settings.signal
+    if signal.playbook_bundle is None:
+        raise SettingsError(
+            f"price_v4 signal set {signal.signal_set!r} requires playbook_bundle"
+        )
+    bundle_dir = settings.resolve(signal.playbook_bundle)
+    if not bundle_dir.is_dir():
+        raise SettingsError(f"price_v4 bundle directory is missing: {bundle_dir}")
+    from engines.signal.event_driven.playbook_v4 import load_bundle, verify_bundle
+
+    verification = verify_bundle(bundle_dir)
+    if not verification.get("ok"):
+        raise SettingsError(
+            f"price_v4 bundle failed verification at {bundle_dir}: "
+            + "; ".join(verification.get("issues") or [])
+        )
+    bundle = load_bundle(bundle_dir)
+    manifest = bundle.get("manifest") or {}
+    asset = settings.asset
+    min_tick = asset.min_tick_size
+    if min_tick is None or float(min_tick) <= 0:
+        raise SettingsError(
+            f"price_v4 lane {asset.symbol!r} requires min_tick_size in settings lanes"
+        )
+    pip = asset.pip_size if asset.pip_size is not None else min_tick
+    allow_watch = bool(getattr(signal, "allow_watch_families", False))
+    if allow_watch and str(getattr(settings, "account_kind", "") or "") != "demo":
+        raise SettingsError(
+            "price_v4 allow_watch_families is permitted only for demo accounts; "
+            "live accounts require production_ready evidence"
+        )
+    sources = tuple(
+        str(bundle_dir / name)
+        for name in ("playbook.json", "scorecard.json", "bands.json", "manifest.json")
+        if (bundle_dir / name).is_file()
+    )
+    return PriceV4Calibration(
+        mode=PRICE_V4_MODE,
+        bundle_dir=str(bundle_dir),
+        bundle_id=str(manifest.get("bundle_id") or ""),
+        evidence_status=str(manifest.get("evidence_status") or ""),
+        production_ready=bool(manifest.get("production_ready")),
+        payout_floor=float(getattr(signal, "payout_floor", 0.84) or 0.84),
+        signal_valid_for_seconds=8,
+        signal_cooldown_seconds=float(
+            getattr(signal, "signal_cooldown_seconds", None) or 300.0
+        ),
+        allow_watch_families=allow_watch,
+        enabled_families=tuple(getattr(signal, "enabled_families", ()) or ()),
+        disabled_families=tuple(getattr(signal, "disabled_families", ()) or ()),
+        min_tick_sizes={asset.symbol: float(min_tick)},
+        pip_sizes={asset.symbol: float(pip)},
+        sources=sources,
+        profile_id=str(manifest.get("bundle_id") or "") or None,
+    )
 
 
 def _resolve_event(settings: Settings) -> EventDrivenCalibration:

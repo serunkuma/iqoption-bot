@@ -2195,15 +2195,28 @@ def _run_check(settings: Settings) -> int:
         calibration = plan.calibration
         asset = plan.symbol
         package = lane.package
-        details = (
-            f"package={package.version}/{package.promotion_scope} "
-            f"generation={getattr(package, 'model_generation', '') or 'v4'} "
-            f"schema={getattr(package, 'artifact_schema_version', None)} "
-            f"feature_schema={getattr(package, 'feature_schema_version', '') or 'n/a'} "
-            f"grid={getattr(package, 'observation_grid', 'tick')}"
-            if package is not None
-            else "package=none (rule/manual mode) grid=tick"
-        )
+        if package is None and lane.engine == "price_v4":
+            active_families = list(
+                getattr(getattr(lane, "trigger", None), "last_family_ids", ()) or ()
+            ) or list(getattr(calibration, "enabled_families", ()) or ()) or ["all"]
+            details = (
+                f"bundle={getattr(calibration, 'bundle_id', None)} "
+                f"evidence={getattr(calibration, 'evidence_status', None)} "
+                f"production_ready={getattr(calibration, 'production_ready', None)} "
+                f"allow_watch={getattr(calibration, 'allow_watch_families', None)} "
+                f"families={active_families} "
+                "grid=5s_in_trigger"
+            )
+        else:
+            details = (
+                f"package={package.version}/{package.promotion_scope} "
+                f"generation={getattr(package, 'model_generation', '') or 'v4'} "
+                f"schema={getattr(package, 'artifact_schema_version', None)} "
+                f"feature_schema={getattr(package, 'feature_schema_version', '') or 'n/a'} "
+                f"grid={getattr(package, 'observation_grid', 'tick')}"
+                if package is not None
+                else "package=none (rule/manual mode) grid=tick"
+            )
         floor = getattr(calibration, "payout_floor", None)
         floor_text = f" floor={float(floor):.4f}" if floor is not None else ""
         tier = getattr(calibration, "trained_tier", None)

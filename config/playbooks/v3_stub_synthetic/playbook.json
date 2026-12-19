@@ -1,0 +1,135 @@
+{
+  "created_at": "2026-12-18T17:56:22.239647+00:00",
+  "evidence_status": "validation_failed",
+  "families": [
+    {
+      "discovery": {
+        "arms": 122206,
+        "ev_mean": -0.073239,
+        "events": 61103
+      },
+      "family_id": "stub-inside-directional",
+      "status": "excluded",
+      "validation": {
+        "arms": 4054,
+        "auc": null,
+        "brier": null,
+        "calibration_bins": [],
+        "draws": 0,
+        "ev_lower": -0.07378,
+        "ev_mean": -0.073498,
+        "ev_upper": -0.073217,
+        "events": 2027,
+        "losses": 2027,
+        "win_rate": 0.5,
+        "wins": 2027
+      }
+    },
+    {
+      "discovery": {
+        "arms": 29148,
+        "ev_mean": -0.073179,
+        "events": 14574
+      },
+      "family_id": "stub-inside-ranged",
+      "status": "excluded",
+      "validation": {
+        "arms": 882,
+        "auc": null,
+        "brier": null,
+        "calibration_bins": [],
+        "draws": 0,
+        "ev_lower": -0.073655,
+        "ev_mean": -0.073367,
+        "ev_upper": -0.073104,
+        "events": 441,
+        "losses": 441,
+        "win_rate": 0.5,
+        "wins": 441
+      }
+    },
+    {
+      "discovery": {
+        "arms": 120884,
+        "ev_mean": -0.0734,
+        "events": 60442
+      },
+      "family_id": "stub-outside-directional",
+      "status": "excluded",
+      "validation": {
+        "arms": 4422,
+        "auc": null,
+        "brier": null,
+        "calibration_bins": [],
+        "draws": 0,
+        "ev_lower": -0.073543,
+        "ev_mean": -0.073265,
+        "ev_upper": -0.073059,
+        "events": 2211,
+        "losses": 2211,
+        "win_rate": 0.5,
+        "wins": 2211
+      }
+    },
+    {
+      "discovery": {
+        "arms": 11710,
+        "ev_mean": -0.073344,
+        "events": 5855
+      },
+      "family_id": "stub-outside-ranged",
+      "status": "excluded",
+      "validation": {
+        "arms": 390,
+        "auc": null,
+        "brier": null,
+        "calibration_bins": [],
+        "draws": 0,
+        "ev_lower": -0.073624,
+        "ev_mean": -0.073103,
+        "ev_upper": -0.07266,
+        "events": 195,
+        "losses": 195,
+        "win_rate": 0.5,
+        "wins": 195
+      }
+    }
+  ],
+  "feature_schema_version": "v6.0.0",
+  "gates": {
+    "discovery_present": true,
+    "positive_assets_gate": false,
+    "selected_validation_events_gate": false,
+    "sufficient_assets_gate": true,
+    "validation_auc_gate": false,
+    "validation_events_gate": true,
+    "validation_present": true,
+    "validation_selected_ev_lower_positive": false,
+    "validation_selected_ev_positive": false
+  },
+  "label_contract_version": "v6.0.0",
+  "notes": [
+    "Derived from the 60-second asset-neutral stub tick replay.",
+    "Synthetic ticks are discovery data; live Dec 18 is the untouched gate day.",
+    "Features are causal v6 features; provenance and asset identity are not inputs."
+  ],
+  "playbook_id": "iq-event-playbook-v3-stub-synthetic",
+  "production_ready": false,
+  "schema_version": "3.0.0",
+  "setup_rules": [],
+  "signal_generation": "v6",
+  "source_dataset": {
+    "discovery_rows": 285028,
+    "feature_schema_version": "v6.0.0",
+    "label_contract_version": "v6.0.0",
+    "provenance_counts": {
+      "live": 19334,
+      "synthetic_5s": 285028
+    },
+    "replay_dir": "C:\\Users\\sirer\\Desktop\\iqoption-bot\\data\\event_datasets\\_v6_stub",
+    "replay_rows": 304362,
+    "validation_primary_rows": 9826,
+    "variant": "A"
+  },
+  "veto_rules": []
+}

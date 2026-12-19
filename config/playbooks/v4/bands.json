@@ -1,0 +1,34 @@
+{
+  "EV_definition": "EV = p_win * payout - (1 - p_win), draws neutral",
+  "bands": [
+    {
+      "admission": "deny",
+      "cap": 1.0,
+      "description": "Negative or unverified EV; stay out.",
+      "id": "ev_negative",
+      "min_expected_value": -1.0
+    },
+    {
+      "admission": "allow",
+      "cap": 1.0,
+      "description": "EV at or above payout breakeven; fixed base stake only.",
+      "id": "ev_positive_low",
+      "min_expected_value": 0.0
+    },
+    {
+      "admission": "allow",
+      "cap": 1.25,
+      "description": "Positive EV with moderate margin; capped sizing allowed later.",
+      "id": "ev_positive_mid",
+      "min_expected_value": 0.05
+    },
+    {
+      "admission": "allow",
+      "cap": 1.5,
+      "description": "Strong positive EV margin; capped sizing allowed later.",
+      "id": "ev_positive_high",
+      "min_expected_value": 0.1
+    }
+  ],
+  "schema_version": "4.0.0"
+}

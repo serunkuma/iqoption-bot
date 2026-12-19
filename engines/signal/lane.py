@@ -16,7 +16,7 @@ from engines.signal.packages import TrainedPackageInfo, resolve_trained_package
 
 from settings import Settings, SettingsError
 
-ENGINES = ("event_driven", "cycle_driven")
+ENGINES = ("event_driven", "cycle_driven", "price_v4")
 
 
 @dataclass(frozen=True)
@@ -38,6 +38,12 @@ class SignalLane:
             )
 
             return FEATURE_SCHEMA_VERSION
+        if self.engine == "price_v4":
+            from engines.signal.event_driven.playbook_v4 import (
+                PRICE_FEATURE_SCHEMA_VERSION,
+            )
+
+            return PRICE_FEATURE_SCHEMA_VERSION
         from engines.signal.cycle_driven.features import FEATURE_SCHEMA_VERSION
 
         return FEATURE_SCHEMA_VERSION
@@ -49,6 +55,16 @@ def build_lane(settings: Settings) -> SignalLane:
             f"signal.engine must be one of {ENGINES}; got {settings.signal.engine!r}"
         )
     calibration = resolve_calibration(settings)
+    if settings.signal.engine == "price_v4":
+        package = None
+        _validate_payout(settings, calibration)
+        trigger = _build_trigger(settings, calibration)
+        return SignalLane(
+            engine=settings.signal.engine,
+            calibration=calibration,
+            trigger=trigger,
+            package=package,
+        )
     package = resolve_trained_package(settings, calibration)
     _validate_payout(settings, calibration)
     _validate_trained_tier(settings, calibration, package)
@@ -62,6 +78,13 @@ def build_lane(settings: Settings) -> SignalLane:
 
 
 def _build_trigger(settings: Settings, calibration: Calibration) -> Any:
+    if settings.signal.engine == "price_v4":
+        from engines.signal.price_v4 import PriceV4Trigger
+
+        try:
+            return PriceV4Trigger(settings=settings, calibration=calibration)
+        except ValueError as exc:
+            raise SettingsError(str(exc)) from exc
     if settings.signal.engine == "event_driven":
         from engines.signal.event_driven.trigger import TriggerEngine
 

@@ -1,0 +1,898 @@
+{
+  "axes": [
+    {
+      "axis": "context",
+      "bins": [
+        {
+          "bin": 0,
+          "losses": 2666,
+          "monotonic_probability": 0.504997,
+          "points": 1,
+          "raw_win_rate": 0.505013,
+          "smoothed_probability": 0.504997,
+          "support": 5386,
+          "wins": 2720
+        },
+        {
+          "bin": 1,
+          "losses": 2682,
+          "monotonic_probability": 0.502037,
+          "points": 1,
+          "raw_win_rate": 0.502042,
+          "smoothed_probability": 0.502037,
+          "support": 5386,
+          "wins": 2704
+        },
+        {
+          "bin": 2,
+          "losses": 2693,
+          "monotonic_probability": 0.49889,
+          "points": 0,
+          "raw_win_rate": 0.498884,
+          "smoothed_probability": 0.49889,
+          "support": 5374,
+          "wins": 2681
+        },
+        {
+          "bin": 3,
+          "losses": 2706,
+          "monotonic_probability": 0.496667,
+          "points": 0,
+          "raw_win_rate": 0.496652,
+          "smoothed_probability": 0.496667,
+          "support": 5376,
+          "wins": 2670
+        }
+      ],
+      "feature": "cc_auction_evidence_roc_7",
+      "feature_block": "auction_location",
+      "higher_is_better": false,
+      "max_points": 1,
+      "missing_points": 0,
+      "orientation": "lower_is_better",
+      "screening": {
+        "auc": 0.496038,
+        "effect_size": -0.007924,
+        "n": 21522,
+        "p_value": 0.31406854,
+        "q_value": 1.0,
+        "same_sign_blocks": 2
+      },
+      "thresholds": [
+        -0.2120621615,
+        0.0022041353,
+        0.1924320633
+      ]
+    },
+    {
+      "axis": "trigger",
+      "bins": [
+        {
+          "bin": 0,
+          "losses": 6945,
+          "monotonic_probability": 0.496307,
+          "points": 0,
+          "raw_win_rate": 0.496301,
+          "smoothed_probability": 0.496307,
+          "support": 13788,
+          "wins": 6843
+        },
+        {
+          "bin": 1,
+          "losses": 1493,
+          "monotonic_probability": 0.512966,
+          "points": 1,
+          "raw_win_rate": 0.513046,
+          "smoothed_probability": 0.512966,
+          "support": 3066,
+          "wins": 1573
+        }
+      ],
+      "feature": "evt_event_missing_control_z_1h",
+      "feature_block": "identity",
+      "higher_is_better": true,
+      "max_points": 1,
+      "missing_points": 0,
+      "orientation": "higher_is_better",
+      "screening": {
+        "auc": 0.504984,
+        "effect_size": 0.009968,
+        "n": 16854,
+        "p_value": 0.26241825,
+        "q_value": 1.0,
+        "same_sign_blocks": 2
+      },
+      "thresholds": [
+        0.5
+      ]
+    },
+    {
+      "axis": "structure",
+      "bins": [
+        {
+          "bin": 0,
+          "losses": 2746,
+          "monotonic_probability": 0.510829,
+          "points": 1,
+          "raw_win_rate": 0.510866,
+          "smoothed_probability": 0.510829,
+          "support": 5614,
+          "wins": 2868
+        },
+        {
+          "bin": 1,
+          "losses": 4303,
+          "monotonic_probability": 0.497058,
+          "points": 0,
+          "raw_win_rate": 0.496136,
+          "smoothed_probability": 0.496146,
+          "support": 8540,
+          "wins": 4237
+        },
+        {
+          "bin": 2,
+          "losses": 1049,
+          "monotonic_probability": 0.497058,
+          "points": 0,
+          "raw_win_rate": 0.497124,
+          "smoothed_probability": 0.497157,
+          "support": 2086,
+          "wins": 1037
+        },
+        {
+          "bin": 3,
+          "losses": 2649,
+          "monotonic_probability": 0.497058,
+          "points": 0,
+          "raw_win_rate": 0.498485,
+          "smoothed_probability": 0.498494,
+          "support": 5282,
+          "wins": 2633
+        }
+      ],
+      "feature": "cc_structure_poc_migration_3v7",
+      "feature_block": "structure",
+      "higher_is_better": false,
+      "max_points": 1,
+      "missing_points": 0,
+      "orientation": "lower_is_better",
+      "screening": {
+        "auc": 0.496373,
+        "effect_size": -0.007254,
+        "n": 21522,
+        "p_value": 0.35671438,
+        "q_value": 1.0,
+        "same_sign_blocks": 2
+      },
+      "thresholds": [
+        -0.175,
+        0.025,
+        0.275
+      ]
+    },
+    {
+      "axis": "volatility_session",
+      "bins": [
+        {
+          "bin": 0,
+          "losses": 7983,
+          "monotonic_probability": 0.496536,
+          "points": 0,
+          "raw_win_rate": 0.496531,
+          "smoothed_probability": 0.496536,
+          "support": 15856,
+          "wins": 7873
+        },
+        {
+          "bin": 1,
+          "losses": 2764,
+          "monotonic_probability": 0.512137,
+          "points": 1,
+          "raw_win_rate": 0.512178,
+          "smoothed_probability": 0.512137,
+          "support": 5666,
+          "wins": 2902
+        }
+      ],
+      "feature": "cc_volatility_state_contracting",
+      "feature_block": "volatility_session",
+      "higher_is_better": true,
+      "max_points": 1,
+      "missing_points": 0,
+      "orientation": "higher_is_better",
+      "screening": {
+        "auc": 0.50607,
+        "effect_size": 0.012139,
+        "n": 21522,
+        "p_value": 0.12301892,
+        "q_value": 0.97880268,
+        "same_sign_blocks": 3
+      },
+      "thresholds": [
+        0.5
+      ]
+    },
+    {
+      "axis": "path_180s",
+      "bins": [
+        {
+          "bin": 0,
+          "losses": 4802,
+          "monotonic_probability": 0.479954,
+          "points": 0,
+          "raw_win_rate": 0.479909,
+          "smoothed_probability": 0.479954,
+          "support": 9233,
+          "wins": 4431
+        },
+        {
+          "bin": 1,
+          "losses": 5945,
+          "monotonic_probability": 0.516209,
+          "points": 2,
+          "raw_win_rate": 0.516234,
+          "smoothed_probability": 0.516209,
+          "support": 12289,
+          "wins": 6344
+        }
+      ],
+      "feature": "walk_against_side",
+      "feature_block": "path_180s",
+      "higher_is_better": true,
+      "max_points": 2,
+      "missing_points": 0,
+      "orientation": "higher_is_better",
+      "screening": {
+        "auc": 0.517796,
+        "effect_size": 0.035593,
+        "n": 21522,
+        "p_value": 6.13e-06,
+        "q_value": 0.00056197,
+        "same_sign_blocks": 3
+      },
+      "thresholds": [
+        0.5
+      ]
+    }
+  ],
+  "calibration": {
+    "base_win_rate": 0.50065,
+    "fit_split": "discovery",
+    "method": "beta_shrunk_pava_total_score",
+    "note": "Probability is decisive-win probability (draws excluded from fit); EV applies payout and draw neutrality.",
+    "prior_strength": 20.0,
+    "probability_clip": [
+      0.02,
+      0.98
+    ],
+    "total_to_probability": {
+      "0": 0.482867,
+      "1": 0.482867,
+      "2": 0.482867,
+      "3": 0.503738,
+      "4": 0.541385,
+      "5": 0.552865,
+      "6": 0.552865
+    }
+  },
+  "evaluation": {
+    "discovery": {
+      "arm_ev": {
+        "effective_events": 10778,
+        "lower": -0.081499,
+        "mean": -0.073655,
+        "upper": -0.064749
+      },
+      "arms": 21556,
+      "auc": 0.5241,
+      "band_counts": {
+        "ev_negative": 17729,
+        "ev_positive_low": 3827
+      },
+      "brier": 0.249409,
+      "calibration_bins": [
+        {
+          "bin": 0,
+          "mean_predicted_probability": 0.482867,
+          "n": 4304,
+          "realized_win_rate": 0.483736
+        },
+        {
+          "bin": 1,
+          "mean_predicted_probability": 0.482867,
+          "n": 4304,
+          "realized_win_rate": 0.477463
+        },
+        {
+          "bin": 2,
+          "mean_predicted_probability": 0.487177,
+          "n": 4305,
+          "realized_win_rate": 0.499419
+        },
+        {
+          "bin": 3,
+          "mean_predicted_probability": 0.506012,
+          "n": 4304,
+          "realized_win_rate": 0.503717
+        },
+        {
+          "bin": 4,
+          "mean_predicted_probability": 0.544268,
+          "n": 4305,
+          "realized_win_rate": 0.538908
+        }
+      ],
+      "draws": 34,
+      "events": 10778,
+      "losses": 10747,
+      "selected_per_event": {
+        "arms_taken": 2903,
+        "draws": 6,
+        "ev_lower": -0.016142,
+        "ev_mean": 0.010413,
+        "ev_upper": 0.037988,
+        "events_taken": 2903,
+        "losses": 1316,
+        "wins": 1581
+      },
+      "split": "discovery",
+      "win_rate": 0.50065,
+      "wins": 10775
+    },
+    "discovery_screening_count": 183,
+    "discovery_screening_top": [
+      {
+        "auc": 0.517796,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.508026,
+          "1": 0.532785,
+          "2": 0.512722
+        },
+        "considered_blocks": 3,
+        "effect_size": 0.035593,
+        "feature": "walk_against_side",
+        "higher_is_better": true,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 6.13e-06,
+        "q_value": 0.00056197,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": 4.5219
+      },
+      {
+        "auc": 0.482205,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.492008,
+          "1": 0.467218,
+          "2": 0.487278
+        },
+        "considered_blocks": 3,
+        "effect_size": -0.035589,
+        "feature": "walk_aligned_with_side",
+        "higher_is_better": false,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 6.14e-06,
+        "q_value": 0.00056197,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": -4.5215
+      },
+      {
+        "auc": 0.488468,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.504586,
+          "1": 0.478417,
+          "2": 0.481848
+        },
+        "considered_blocks": 3,
+        "effect_size": -0.023063,
+        "feature": "walk_max_adverse_excursion_atr3",
+        "higher_is_better": false,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.00338872,
+        "q_value": 0.20671219,
+        "same_sign_blocks": 2,
+        "stable": true,
+        "wins": 10775,
+        "z": -2.9301
+      },
+      {
+        "auc": 0.510982,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.521525,
+          "1": 0.508971,
+          "2": 0.502374
+        },
+        "considered_blocks": 3,
+        "effect_size": 0.021964,
+        "feature": "cc_path_path_favorable_2_atr3",
+        "higher_is_better": true,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.00526361,
+        "q_value": 0.21646828,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": 2.7904
+      },
+      {
+        "auc": 0.510441,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.518397,
+          "1": 0.506588,
+          "2": 0.505705
+        },
+        "considered_blocks": 3,
+        "effect_size": 0.020882,
+        "feature": "cc_path_path_favorable_1_atr3",
+        "higher_is_better": true,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.00797803,
+        "q_value": 0.21646828,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": 2.653
+      },
+      {
+        "auc": 0.510441,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.518397,
+          "1": 0.506588,
+          "2": 0.505705
+        },
+        "considered_blocks": 3,
+        "effect_size": 0.020882,
+        "feature": "cc_path_path_last_tick_impulse_atr3",
+        "higher_is_better": true,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.00797803,
+        "q_value": 0.21646828,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": 2.653
+      },
+      {
+        "auc": 0.489608,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.503827,
+          "1": 0.47904,
+          "2": 0.485444
+        },
+        "considered_blocks": 3,
+        "effect_size": -0.020783,
+        "feature": "walk_max_favorable_excursion_atr3",
+        "higher_is_better": false,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.00828021,
+        "q_value": 0.21646828,
+        "same_sign_blocks": 2,
+        "stable": true,
+        "wins": 10775,
+        "z": -2.6404
+      },
+      {
+        "auc": 0.509893,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.518645,
+          "1": 0.51009,
+          "2": 0.500757
+        },
+        "considered_blocks": 3,
+        "effect_size": 0.019785,
+        "feature": "cc_path_path_favorable_3_atr3",
+        "higher_is_better": true,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.01194823,
+        "q_value": 0.24555308,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": 2.5137
+      },
+      {
+        "auc": 0.509858,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.518726,
+          "1": 0.509785,
+          "2": 0.500838
+        },
+        "considered_blocks": 3,
+        "effect_size": 0.019716,
+        "feature": "cc_path_path_favorable_velocity_3_atr3_s",
+        "higher_is_better": true,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.01224863,
+        "q_value": 0.24555308,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": 2.5049
+      },
+      {
+        "auc": 0.509731,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.519629,
+          "1": 0.509311,
+          "2": 0.500136
+        },
+        "considered_blocks": 3,
+        "effect_size": 0.019461,
+        "feature": "cc_path_path_favorable_3_range3",
+        "higher_is_better": true,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.0134182,
+        "q_value": 0.24555308,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": 2.4725
+      },
+      {
+        "auc": 0.509329,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.518177,
+          "1": 0.509197,
+          "2": 0.500421
+        },
+        "considered_blocks": 3,
+        "effect_size": 0.018658,
+        "feature": "cc_path_path_favorable_3_atr7",
+        "higher_is_better": true,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.01776557,
+        "q_value": 0.29495419,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": 2.3705
+      },
+      {
+        "auc": 0.509205,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.516442,
+          "1": 0.509865,
+          "2": 0.501503
+        },
+        "considered_blocks": 3,
+        "effect_size": 0.01841,
+        "feature": "cc_path_path_grade_sum_favorable",
+        "higher_is_better": true,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.01934126,
+        "q_value": 0.29495419,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": 2.3389
+      },
+      {
+        "auc": 0.5084,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.514533,
+          "1": 0.508353,
+          "2": 0.50206
+        },
+        "considered_blocks": 3,
+        "effect_size": 0.0168,
+        "feature": "cc_path_path_jerk_3_atr7",
+        "higher_is_better": true,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.03281333,
+        "q_value": 0.45442284,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": 2.1344
+      },
+      {
+        "auc": 0.508308,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.513629,
+          "1": 0.508321,
+          "2": 0.502817
+        },
+        "considered_blocks": 3,
+        "effect_size": 0.016617,
+        "feature": "cc_path_path_jerk_3_atr3",
+        "higher_is_better": true,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.03476459,
+        "q_value": 0.45442284,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": 2.1111
+      },
+      {
+        "auc": 0.492101,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.487011,
+          "1": 0.493979,
+          "2": 0.494917
+        },
+        "considered_blocks": 3,
+        "effect_size": -0.015798,
+        "feature": "cc_path_path_efficiency_approach",
+        "higher_is_better": false,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.04474301,
+        "q_value": 0.51174821,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": -2.0071
+      },
+      {
+        "auc": 0.492101,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.487011,
+          "1": 0.493979,
+          "2": 0.494917
+        },
+        "considered_blocks": 3,
+        "effect_size": -0.015798,
+        "feature": "cc_path_path_efficiency_favorable",
+        "higher_is_better": false,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.04474301,
+        "q_value": 0.51174821,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": -2.0071
+      },
+      {
+        "auc": 0.507192,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.515898,
+          "1": 0.504646,
+          "2": 0.500816
+        },
+        "considered_blocks": 3,
+        "effect_size": 0.014384,
+        "feature": "cc_path_path_acceleration_3_atr7",
+        "higher_is_better": true,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.06763022,
+        "q_value": 0.72648626,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": 1.8275
+      },
+      {
+        "auc": 0.507094,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.515626,
+          "1": 0.504307,
+          "2": 0.50114
+        },
+        "considered_blocks": 3,
+        "effect_size": 0.014188,
+        "feature": "cc_path_path_acceleration_3_atr3",
+        "higher_is_better": true,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.07145766,
+        "q_value": 0.72648626,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": 1.8026
+      },
+      {
+        "auc": 0.506881,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.510573,
+          "1": 0.500029,
+          "2": 0.509945
+        },
+        "considered_blocks": 3,
+        "effect_size": 0.013763,
+        "feature": "cc_path_path_approach_1_atr3",
+        "higher_is_better": true,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.08037553,
+        "q_value": 0.7741433,
+        "same_sign_blocks": 3,
+        "stable": true,
+        "wins": 10775,
+        "z": 1.7485
+      },
+      {
+        "auc": 0.493408,
+        "axis": "path_180s",
+        "block": "path_180s",
+        "block_aucs": {
+          "0": 0.507661,
+          "1": 0.482176,
+          "2": 0.493555
+        },
+        "considered_blocks": 3,
+        "effect_size": -0.013184,
+        "feature": "walk_max_adverse_excursion_points",
+        "higher_is_better": false,
+        "losses": 10747,
+        "n": 21522,
+        "p_value": 0.09394555,
+        "q_value": 0.85960177,
+        "same_sign_blocks": 2,
+        "stable": true,
+        "wins": 10775,
+        "z": -1.6749
+      }
+    ],
+    "selected_axes": [
+      {
+        "axis": "context",
+        "feature": "cc_auction_evidence_roc_7",
+        "max_points": 1
+      },
+      {
+        "axis": "trigger",
+        "feature": "evt_event_missing_control_z_1h",
+        "max_points": 1
+      },
+      {
+        "axis": "structure",
+        "feature": "cc_structure_poc_migration_3v7",
+        "max_points": 1
+      },
+      {
+        "axis": "volatility_session",
+        "feature": "cc_volatility_state_contracting",
+        "max_points": 1
+      },
+      {
+        "axis": "path_180s",
+        "feature": "walk_against_side",
+        "max_points": 2
+      }
+    ],
+    "validation": {
+      "arm_ev": {
+        "effective_events": 6521,
+        "lower": -0.081164,
+        "mean": -0.070475,
+        "upper": -0.058728
+      },
+      "arms": 13041,
+      "auc": 0.519499,
+      "band_counts": {
+        "ev_negative": 10424,
+        "ev_positive_low": 2617
+      },
+      "brier": 0.249919,
+      "calibration_bins": [
+        {
+          "bin": 0,
+          "mean_predicted_probability": 0.482867,
+          "n": 2606,
+          "realized_win_rate": 0.490023
+        },
+        {
+          "bin": 1,
+          "mean_predicted_probability": 0.482867,
+          "n": 2607,
+          "realized_win_rate": 0.47219
+        },
+        {
+          "bin": 2,
+          "mean_predicted_probability": 0.491541,
+          "n": 2606,
+          "realized_win_rate": 0.510744
+        },
+        {
+          "bin": 3,
+          "mean_predicted_probability": 0.512532,
+          "n": 2607,
+          "realized_win_rate": 0.542002
+        },
+        {
+          "bin": 4,
+          "mean_predicted_probability": 0.54519,
+          "n": 2607,
+          "realized_win_rate": 0.500959
+        }
+      ],
+      "draws": 8,
+      "events": 6521,
+      "losses": 6475,
+      "selected_per_event": {
+        "arms_taken": 1975,
+        "draws": 2,
+        "ev_lower": -0.087595,
+        "ev_mean": -0.050714,
+        "ev_upper": -0.016516,
+        "events_taken": 1975,
+        "losses": 960,
+        "wins": 1013
+      },
+      "split": "validation",
+      "win_rate": 0.503184,
+      "wins": 6558
+    }
+  },
+  "evidence_status": "validation_failed",
+  "feature_schema_version": "v6.0.0",
+  "missing_value_policy": "zero_axis_points",
+  "schema_version": "3.0.0",
+  "scorecard_id": "iq-scorecard-v3",
+  "signal_generation": "v6",
+  "source_dataset": {
+    "dataset_path": "C:\\Users\\sirer\\Desktop\\iqoption-bot\\data\\event_datasets\\_v6\\event_level.jsonl",
+    "dataset_schema_version": 1,
+    "dataset_sha256": "0c3d43bb2725bf0f4a9164ef8e30856b2b16a3e3f346f1eb6890c80581910e94",
+    "feature_schema_version": "v6.0.0",
+    "label_contract_version": "v6.0.0",
+    "split": {
+      "discovery_days": [
+        "2026-12-17"
+      ],
+      "validation_days": [
+        "2026-12-18"
+      ]
+    }
+  },
+  "total_max_points": 6
+}

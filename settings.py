@@ -218,7 +218,7 @@ class AssetSettings:
 class SignalSettings:
     engine: str
     calibration_path: Optional[Path] = None
-    #: manual | trained | rule (empty when a legacy file decides)
+    #: manual | trained | rule | v4
     mode: str = "manual"
     payout_floor: float = 0.86
     reentry_chain: Optional[str] = None
@@ -227,6 +227,13 @@ class SignalSettings:
     #: Pinned static risk profile for trained event-driven lanes.
     risk_profile_path: Optional[Path] = None
     signal_set: str = ""
+    #: Frozen v4 price-only playbook bundle directory (price_v4 engine only).
+    playbook_bundle: Optional[Path] = None
+    #: Explicit demo-only research opt-in for watch families.
+    allow_watch_families: bool = False
+    #: Optional per-signal-set family allow/deny lists for price_v4.
+    enabled_families: Tuple[str, ...] = ()
+    disabled_families: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -448,6 +455,13 @@ class SignalSetSettings:
     #: Trained risk profiles pinned per asset symbol (condition_risk envelopes).
     risk_profiles: Mapping[str, Path] = field(default_factory=dict)
     calibration_path: Optional[Path] = None
+    #: Frozen v4 price-only bundle directory for engine=price_v4.
+    playbook_bundle: Optional[Path] = None
+    #: Demo-only explicit opt-in to watch families (unvalidated).
+    allow_watch_families: bool = False
+    #: Optional runtime family allow/deny lists for price_v4.
+    enabled_families: Tuple[str, ...] = ()
+    disabled_families: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -642,6 +656,25 @@ class Settings:
             if bool(getattr(lane, "collect_only", False)):
                 continue
             signal = lane.signal
+            if signal.engine == "price_v4":
+                if signal.mode != "v4":
+                    raise SettingsError(
+                        f"price_v4 lane {lane.asset.symbol} requires mode='v4'"
+                    )
+                if signal.playbook_bundle is None:
+                    raise SettingsError(
+                        f"price_v4 lane {lane.asset.symbol} requires playbook_bundle"
+                    )
+                bundle_path = self.resolve(signal.playbook_bundle)
+                if not bundle_path.is_dir():
+                    raise SettingsError(
+                        f"price_v4 bundle is missing for {lane.asset.symbol}: {bundle_path}"
+                    )
+                if signal.allow_watch_families and self.account_kind != "demo":
+                    raise SettingsError(
+                        "price_v4 allow_watch_families is permitted only for demo accounts"
+                    )
+                continue
             if signal.mode == "trained":
                 if signal.calibration_path is not None:
                     calibration = self.resolve(signal.calibration_path)
@@ -697,6 +730,14 @@ class Settings:
             raise SettingsError(
                 "dynamic_stake requires playbook.enabled with playbook.mode "
                 "'shadow' or 'enforce'"
+            )
+        if self.execution.dynamic_stake.enabled and any(
+            lane.signal.engine == "price_v4"
+            for lane in self.lanes
+            if not bool(getattr(lane, "collect_only", False))
+        ):
+            raise SettingsError(
+                "dynamic_stake is not supported for price_v4 lanes; use fixed or martingale"
             )
         if self.execution.martingale.enabled and self.execution.dynamic_stake.enabled:
             raise SettingsError(
@@ -866,6 +907,10 @@ def _parse_signal_set(
         "profiles",
         "risk_profiles",
         "calibration_path",
+        "playbook_bundle",
+        "allow_watch_families",
+        "enabled_families",
+        "disabled_families",
     }
     unknown = set(raw) - allowed
     if unknown:
@@ -873,12 +918,17 @@ def _parse_signal_set(
             f"unknown signal_sets.{name} keys: {sorted(unknown)}"
         )
     engine = str(raw.get("engine", "event_driven")).strip()
-    if engine not in ("event_driven", "cycle_driven"):
+    if engine not in ("event_driven", "cycle_driven", "price_v4"):
         raise SettingsError(
-            "signal_sets.engine must be 'event_driven' or 'cycle_driven'"
+            "signal_sets.engine must be 'event_driven', 'cycle_driven', or 'price_v4'"
         )
     mode = str(raw.get("mode", "manual")).strip()
-    if mode not in ("manual", "trained", "rule"):
+    if engine == "price_v4":
+        if mode != "v4":
+            raise SettingsError(
+                f"price_v4 signal set {name!r} requires mode='v4'"
+            )
+    elif mode not in ("manual", "trained", "rule"):
         raise SettingsError(
             "signal_sets.mode must be 'manual', 'trained', or 'rule'"
         )
@@ -970,6 +1020,68 @@ def _parse_signal_set(
         raise SettingsError(
             f"trained signal set {name!r} requires packages"
         )
+    bundle_raw = raw.get("playbook_bundle")
+    playbook_bundle = (
+        None
+        if bundle_raw is None or not str(bundle_raw).strip()
+        else storage_path_like(str(bundle_raw).strip(), root)
+    )
+    allow_watch = raw.get("allow_watch_families", False)
+    if not isinstance(allow_watch, bool):
+        raise SettingsError(
+            f"signal_sets.{name}.allow_watch_families must be a boolean"
+        )
+
+    def _family_list(key: str) -> Tuple[str, ...]:
+        value = raw.get(key)
+        if value is None:
+            return ()
+        if not isinstance(value, (list, tuple)):
+            raise SettingsError(
+                f"signal_sets.{name}.{key} must be a list of family ids"
+            )
+        cleaned: list[str] = []
+        for item in value:
+            text = str(item or "").strip()
+            if not text:
+                raise SettingsError(
+                    f"signal_sets.{name}.{key} contains an empty family id"
+                )
+            if text in cleaned:
+                raise SettingsError(
+                    f"signal_sets.{name}.{key} contains duplicate family id {text!r}"
+                )
+            cleaned.append(text)
+        return tuple(cleaned)
+
+    enabled_families = _family_list("enabled_families")
+    disabled_families = _family_list("disabled_families")
+    overlap = set(enabled_families) & set(disabled_families)
+    if overlap:
+        raise SettingsError(
+            f"signal_sets.{name} enabled_families and disabled_families overlap: "
+            f"{sorted(overlap)}"
+        )
+    if engine == "price_v4":
+        if playbook_bundle is None:
+            raise SettingsError(
+                f"price_v4 signal set {name!r} requires playbook_bundle"
+            )
+        if packages or profiles or risk_profiles or calibration_path is not None:
+            raise SettingsError(
+                f"price_v4 signal set {name!r} cannot combine packages, profiles, "
+                "risk_profiles, or calibration_path"
+            )
+        if reentry_chain is not None:
+            raise SettingsError(
+                f"price_v4 signal set {name!r} does not support reentry_chain"
+            )
+    else:
+        if playbook_bundle is not None or allow_watch or enabled_families or disabled_families:
+            raise SettingsError(
+                f"signal set {name!r}: playbook_bundle, allow_watch_families, and "
+                "family lists are only valid for engine='price_v4'"
+            )
     return SignalSetSettings(
         name=name,
         engine=engine,
@@ -981,6 +1093,10 @@ def _parse_signal_set(
         profiles=profiles,
         risk_profiles=risk_profiles,
         calibration_path=calibration_path,
+        playbook_bundle=playbook_bundle,
+        allow_watch_families=allow_watch,
+        enabled_families=enabled_families,
+        disabled_families=disabled_families,
     )
 
 
@@ -1372,6 +1488,19 @@ def _resolved_signal_settings(
     lane: AssetSettings,
     root: Path,
 ) -> SignalSettings:
+    if signal_set.engine == "price_v4":
+        return SignalSettings(
+            engine="price_v4",
+            calibration_path=None,
+            mode="v4",
+            payout_floor=signal_set.payout_floor,
+            signal_cooldown_seconds=signal_set.signal_cooldown_seconds,
+            signal_set=signal_set.name,
+            playbook_bundle=signal_set.playbook_bundle,
+            allow_watch_families=signal_set.allow_watch_families,
+            enabled_families=signal_set.enabled_families,
+            disabled_families=signal_set.disabled_families,
+        )
     if signal_set.engine == "event_driven" and signal_set.mode == "trained":
         manifest = signal_set.packages.get(lane.symbol)
         if signal_set.calibration_path is not None:
@@ -1705,6 +1834,22 @@ def load_settings(
             calibration_files.append(signal.risk_profile_path)
         if signal.calibration_path is not None:
             calibration_files.append(signal.calibration_path)
+        if signal.playbook_bundle is not None:
+            bundle_dir = (
+                signal.playbook_bundle
+                if signal.playbook_bundle.is_absolute()
+                else root / signal.playbook_bundle
+            )
+            for name in (
+                "playbook.json",
+                "scorecard.json",
+                "bands.json",
+                "manifest.json",
+                "examples/worked_example.json",
+            ):
+                candidate = bundle_dir / name
+                if candidate.is_file():
+                    calibration_files.append(candidate)
     effective_kill = selected.kill_switch_path or global_kill_switch
     trading_selected = sum(
         1 for lane in resolved_lanes if not bool(getattr(lane, "collect_only", False))

@@ -12,6 +12,17 @@ Status: Current
 
 ---
 
+## Naming note
+
+This document covers **V5 trained model packages** (schema 8, `v5_features.py`,
+`v5_dataset.py`, `v5_training.py`). The separate **V5 Playbook + Scorecard**
+iteration is documented in
+[`docs/planning/v5-playbook-scorecard-context.md`](../planning/v5-playbook-scorecard-context.md)
+and [Playbook Branching and Versioning Policy](../planning/playbook-branching-policy.md).
+Do not conflate the two v5 tracks.
+
+---
+
 ## Starting state for the next run
 
 Do not start from memory or old chat; use the current schema-5 repository

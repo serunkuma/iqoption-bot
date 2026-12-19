@@ -293,6 +293,7 @@ class PaperExecutionEngine:
                         "feature_schema_version",
                         "model_receipt",
                         "playbook_decision",
+                        "v4",
                     )
                     if key in (signal.context_snapshot or {})
                 },

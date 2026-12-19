@@ -1,0 +1,507 @@
+{
+  "created_at": "2026-12-18T16:34:13.181913+00:00",
+  "evidence_status": "validation_failed",
+  "families": [
+    {
+      "discovery": {
+        "arms": 2480,
+        "draws": 4,
+        "effective_events": 2480,
+        "ev_lower": -0.123399,
+        "ev_mean": -0.096492,
+        "ev_upper": -0.064915,
+        "events": 2480,
+        "losses": 1267,
+        "n": 2480,
+        "n_arms": 2480,
+        "win_rate": 0.488288,
+        "wins": 1209
+      },
+      "event_id": 1,
+      "family_id": "pb-e1-continuation",
+      "reading": "continuation",
+      "status": "excluded",
+      "validation": {
+        "arms": 1530,
+        "draws": 0,
+        "effective_events": 1530,
+        "ev_lower": -0.187464,
+        "ev_mean": -0.15134,
+        "ev_upper": -0.106797,
+        "events": 1530,
+        "losses": 827,
+        "n": 1530,
+        "n_arms": 1530,
+        "win_rate": 0.459477,
+        "wins": 703
+      }
+    },
+    {
+      "discovery": {
+        "arms": 2480,
+        "draws": 4,
+        "effective_events": 2480,
+        "ev_lower": -0.084302,
+        "ev_mean": -0.052472,
+        "ev_upper": -0.025113,
+        "events": 2480,
+        "losses": 1208,
+        "n": 2480,
+        "n_arms": 2480,
+        "win_rate": 0.512116,
+        "wins": 1268
+      },
+      "event_id": 1,
+      "family_id": "pb-e1-rotation",
+      "reading": "rotation",
+      "status": "excluded",
+      "validation": {
+        "arms": 1530,
+        "draws": 0,
+        "effective_events": 1530,
+        "ev_lower": -0.045039,
+        "ev_mean": -0.001529,
+        "ev_upper": 0.034778,
+        "events": 1530,
+        "losses": 703,
+        "n": 1530,
+        "n_arms": 1530,
+        "win_rate": 0.540523,
+        "wins": 827
+      }
+    },
+    {
+      "discovery": {
+        "arms": 2285,
+        "draws": 3,
+        "effective_events": 2285,
+        "ev_lower": -0.098508,
+        "ev_mean": -0.065239,
+        "ev_upper": -0.029694,
+        "events": 2285,
+        "losses": 1129,
+        "n": 2285,
+        "n_arms": 2285,
+        "win_rate": 0.505259,
+        "wins": 1153
+      },
+      "event_id": 2,
+      "family_id": "pb-e2-continuation",
+      "reading": "continuation",
+      "status": "excluded",
+      "validation": {
+        "arms": 1356,
+        "draws": 1,
+        "effective_events": 1356,
+        "ev_lower": -0.055059,
+        "ev_mean": -0.012935,
+        "ev_upper": 0.025649,
+        "events": 1356,
+        "losses": 631,
+        "n": 1356,
+        "n_arms": 1356,
+        "win_rate": 0.534317,
+        "wins": 724
+      }
+    },
+    {
+      "discovery": {
+        "arms": 2285,
+        "draws": 3,
+        "effective_events": 2285,
+        "ev_lower": -0.11095,
+        "ev_mean": -0.079803,
+        "ev_upper": -0.046626,
+        "events": 2285,
+        "losses": 1147,
+        "n": 2285,
+        "n_arms": 2285,
+        "win_rate": 0.497371,
+        "wins": 1135
+      },
+      "event_id": 2,
+      "family_id": "pb-e2-rotation",
+      "reading": "rotation",
+      "status": "excluded",
+      "validation": {
+        "arms": 1356,
+        "draws": 1,
+        "effective_events": 1356,
+        "ev_lower": -0.053872,
+        "ev_mean": -0.011556,
+        "ev_upper": 0.028547,
+        "events": 1356,
+        "losses": 630,
+        "n": 1356,
+        "n_arms": 1356,
+        "win_rate": 0.535055,
+        "wins": 725
+      }
+    },
+    {
+      "discovery": {
+        "arms": 2416,
+        "draws": 3,
+        "effective_events": 2416,
+        "ev_lower": -0.098733,
+        "ev_mean": -0.068266,
+        "ev_upper": -0.035306,
+        "events": 2416,
+        "losses": 1198,
+        "n": 2416,
+        "n_arms": 2416,
+        "win_rate": 0.503523,
+        "wins": 1215
+      },
+      "event_id": 3,
+      "family_id": "pb-e3-continuation",
+      "reading": "continuation",
+      "status": "excluded",
+      "validation": {
+        "arms": 1459,
+        "draws": 1,
+        "effective_events": 1459,
+        "ev_lower": -0.152803,
+        "ev_mean": -0.11305,
+        "ev_upper": -0.069548,
+        "events": 1459,
+        "losses": 758,
+        "n": 1459,
+        "n_arms": 1459,
+        "win_rate": 0.48011,
+        "wins": 700
+      }
+    },
+    {
+      "discovery": {
+        "arms": 2416,
+        "draws": 3,
+        "effective_events": 2416,
+        "ev_lower": -0.109454,
+        "ev_mean": -0.075906,
+        "ev_upper": -0.044702,
+        "events": 2416,
+        "losses": 1208,
+        "n": 2416,
+        "n_arms": 2416,
+        "win_rate": 0.499378,
+        "wins": 1205
+      },
+      "event_id": 3,
+      "family_id": "pb-e3-rotation",
+      "reading": "rotation",
+      "status": "excluded",
+      "validation": {
+        "arms": 1460,
+        "draws": 1,
+        "effective_events": 1460,
+        "ev_lower": -0.146589,
+        "ev_mean": -0.106068,
+        "ev_upper": -0.06687,
+        "events": 1460,
+        "losses": 753,
+        "n": 1460,
+        "n_arms": 1460,
+        "win_rate": 0.483893,
+        "wins": 706
+      }
+    },
+    {
+      "discovery": {
+        "arms": 2142,
+        "draws": 6,
+        "effective_events": 2142,
+        "ev_lower": -0.139832,
+        "ev_mean": -0.106802,
+        "ev_upper": -0.071816,
+        "events": 2142,
+        "losses": 1105,
+        "n": 2142,
+        "n_arms": 2142,
+        "win_rate": 0.482678,
+        "wins": 1031
+      },
+      "event_id": 4,
+      "family_id": "pb-e4-continuation",
+      "reading": "continuation",
+      "status": "excluded",
+      "validation": {
+        "arms": 1273,
+        "draws": 1,
+        "effective_events": 1273,
+        "ev_lower": -0.127808,
+        "ev_mean": -0.085051,
+        "ev_upper": -0.044383,
+        "events": 1273,
+        "losses": 642,
+        "n": 1273,
+        "n_arms": 1273,
+        "win_rate": 0.495283,
+        "wins": 630
+      }
+    },
+    {
+      "discovery": {
+        "arms": 2142,
+        "draws": 6,
+        "effective_events": 2142,
+        "ev_lower": -0.07726,
+        "ev_mean": -0.04274,
+        "ev_upper": -0.009463,
+        "events": 2142,
+        "losses": 1031,
+        "n": 2142,
+        "n_arms": 2142,
+        "win_rate": 0.517322,
+        "wins": 1105
+      },
+      "event_id": 4,
+      "family_id": "pb-e4-rotation",
+      "reading": "rotation",
+      "status": "excluded",
+      "validation": {
+        "arms": 1273,
+        "draws": 1,
+        "effective_events": 1273,
+        "ev_lower": -0.107604,
+        "ev_mean": -0.067745,
+        "ev_upper": -0.024187,
+        "events": 1273,
+        "losses": 630,
+        "n": 1273,
+        "n_arms": 1273,
+        "win_rate": 0.504717,
+        "wins": 642
+      }
+    },
+    {
+      "discovery": {
+        "arms": 1455,
+        "draws": 1,
+        "effective_events": 1455,
+        "ev_lower": -0.14055,
+        "ev_mean": -0.103093,
+        "ev_upper": -0.061973,
+        "events": 1455,
+        "losses": 749,
+        "n": 1455,
+        "n_arms": 1455,
+        "win_rate": 0.484869,
+        "wins": 705
+      },
+      "event_id": 5,
+      "family_id": "pb-e5-continuation",
+      "reading": "continuation",
+      "status": "excluded",
+      "validation": {
+        "arms": 902,
+        "draws": 1,
+        "effective_events": 902,
+        "ev_lower": -0.13551,
+        "ev_mean": -0.091563,
+        "ev_upper": -0.041386,
+        "events": 902,
+        "losses": 458,
+        "n": 902,
+        "n_arms": 902,
+        "win_rate": 0.491676,
+        "wins": 443
+      }
+    },
+    {
+      "discovery": {
+        "arms": 1455,
+        "draws": 1,
+        "effective_events": 1455,
+        "ev_lower": -0.08743,
+        "ev_mean": -0.04688,
+        "ev_upper": -0.008296,
+        "events": 1455,
+        "losses": 705,
+        "n": 1455,
+        "n_arms": 1455,
+        "win_rate": 0.515131,
+        "wins": 749
+      },
+      "event_id": 5,
+      "family_id": "pb-e5-rotation",
+      "reading": "rotation",
+      "status": "excluded",
+      "validation": {
+        "arms": 902,
+        "draws": 1,
+        "effective_events": 902,
+        "ev_lower": -0.111186,
+        "ev_mean": -0.061042,
+        "ev_upper": -0.017162,
+        "events": 902,
+        "losses": 443,
+        "n": 902,
+        "n_arms": 902,
+        "win_rate": 0.508324,
+        "wins": 458
+      }
+    }
+  ],
+  "feature_schema_version": "v6.0.0",
+  "label_contract_version": "v6.0.0",
+  "notes": [
+    "Families/rules/scorecard are derived from discovery outcomes and evaluated once on untouched validation.",
+    "Accessory/proxy labels are compared against broker outcomes in the dataset report; linked trades use broker truth.",
+    "No asset calibration is stored in this shared bundle; later manual/trained heads calibrate on this source of truth."
+  ],
+  "playbook_id": "iq-event-playbook-v3",
+  "production_ready": false,
+  "schema_version": "3.0.0",
+  "setup_rules": [],
+  "signal_generation": "v6",
+  "source_dataset": {
+    "dataset_path": "C:\\Users\\sirer\\Desktop\\iqoption-bot\\data\\event_datasets\\_v6\\event_level.jsonl",
+    "dataset_schema_version": 1,
+    "dataset_sha256": "0c3d43bb2725bf0f4a9164ef8e30856b2b16a3e3f346f1eb6890c80581910e94",
+    "feature_schema_version": "v6.0.0",
+    "label_contract_version": "v6.0.0",
+    "split": {
+      "discovery_days": [
+        "2026-12-17"
+      ],
+      "validation_days": [
+        "2026-12-18"
+      ]
+    }
+  },
+  "veto_rules": [
+    {
+      "condition": {
+        "feature": "walk_aligned_with_side",
+        "op": ">=",
+        "threshold": 1.0
+      },
+      "discovery": {
+        "arms": 9216,
+        "draws": 13,
+        "ev_mean": -0.112129,
+        "events": 7970,
+        "losses": 4787,
+        "win_rate": 0.479844,
+        "wins": 4416
+      },
+      "kind": "veto",
+      "rule_id": "v3-veto-1",
+      "status": "excluded",
+      "validation": {
+        "arms": 5558,
+        "draws": 3,
+        "effective_events": 4823,
+        "ev_lower": -0.121209,
+        "ev_mean": -0.097449,
+        "ev_upper": -0.074769,
+        "events": 4823,
+        "losses": 2841,
+        "n": 5558,
+        "n_arms": 5558,
+        "win_rate": 0.488569,
+        "wins": 2714
+      }
+    },
+    {
+      "condition": {
+        "feature": "walk_against_side",
+        "op": "<=",
+        "threshold": 0.0
+      },
+      "discovery": {
+        "arms": 9246,
+        "draws": 13,
+        "ev_mean": -0.111998,
+        "events": 7985,
+        "losses": 4802,
+        "win_rate": 0.479909,
+        "wins": 4431
+      },
+      "kind": "veto",
+      "rule_id": "v3-veto-2",
+      "status": "excluded",
+      "validation": {
+        "arms": 5568,
+        "draws": 3,
+        "effective_events": 4828,
+        "ev_lower": -0.12025,
+        "ev_mean": -0.097414,
+        "ev_upper": -0.075102,
+        "events": 4828,
+        "losses": 2846,
+        "n": 5568,
+        "n_arms": 5568,
+        "win_rate": 0.488589,
+        "wins": 2719
+      }
+    },
+    {
+      "condition": {
+        "feature": "walk_max_adverse_excursion_atr3",
+        "op": ">=",
+        "threshold": -0.27623318
+      },
+      "discovery": {
+        "arms": 4311,
+        "draws": 6,
+        "ev_mean": -0.111932,
+        "events": 3599,
+        "losses": 2239,
+        "win_rate": 0.479907,
+        "wins": 2066
+      },
+      "kind": "veto",
+      "rule_id": "v3-veto-3",
+      "status": "excluded",
+      "validation": {
+        "arms": 2572,
+        "draws": 1,
+        "effective_events": 2166,
+        "ev_lower": -0.106325,
+        "ev_mean": -0.072547,
+        "ev_upper": -0.039312,
+        "events": 2166,
+        "losses": 1280,
+        "n": 2572,
+        "n_arms": 2572,
+        "win_rate": 0.502139,
+        "wins": 1291
+      }
+    },
+    {
+      "condition": {
+        "feature": "cc_path_path_favorable_2_atr3",
+        "op": "<=",
+        "threshold": -0.10641201
+      },
+      "discovery": {
+        "arms": 4308,
+        "draws": 4,
+        "ev_mean": -0.109601,
+        "events": 3478,
+        "losses": 2233,
+        "win_rate": 0.48118,
+        "wins": 2071
+      },
+      "kind": "veto",
+      "rule_id": "v3-veto-4",
+      "status": "excluded",
+      "validation": {
+        "arms": 2693,
+        "draws": 3,
+        "effective_events": 2205,
+        "ev_lower": -0.097415,
+        "ev_mean": -0.062544,
+        "ev_upper": -0.028409,
+        "events": 2205,
+        "losses": 1325,
+        "n": 2693,
+        "n_arms": 2693,
+        "win_rate": 0.507435,
+        "wins": 1365
+      }
+    }
+  ]
+}

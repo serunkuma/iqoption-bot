@@ -36,6 +36,10 @@ class TradeRecord:
     payout_percent: Optional[int] = None
     raw: Dict[str, Any] = field(default_factory=dict)
     martingale_level: int = 1
+    signal_timestamp: Optional[float] = None
+    broker_created_ms: Optional[int] = None
+    broker_accepted_at: Optional[float] = None
+    fill_latency_seconds: Optional[float] = None
 
     def to_row(self) -> Dict[str, Any]:
         return {
@@ -46,6 +50,10 @@ class TradeRecord:
             "signal_entry_price": self.signal_entry_price,
             "entry_price": self.entry_price,
             "entry_time": self.entry_time,
+            "signal_timestamp": self.signal_timestamp,
+            "broker_created_ms": self.broker_created_ms,
+            "broker_accepted_at": self.broker_accepted_at,
+            "fill_latency_seconds": self.fill_latency_seconds,
             "expiry_time": self.expiry_time,
             "stake": self.stake,
             "payout": self.payout,

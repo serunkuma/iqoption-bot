@@ -7,6 +7,13 @@ Status: Planning
 
 ---
 
+> **Naming note:** this document is the handoff for **V5 trained model packages**
+> (schema 8). For the next **V5 Playbook + Scorecard** iteration and branch
+> policy, see [`v5-playbook-scorecard-context.md`](v5-playbook-scorecard-context.md)
+> and [`playbook-branching-policy.md`](playbook-branching-policy.md).
+
+---
+
 ## Current system at a glance
 
 - **Trading repo:** IQ Option Bot; **not** Pocket Auto v3. Do not import donor

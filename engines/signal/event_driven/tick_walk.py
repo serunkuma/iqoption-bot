@@ -7,6 +7,7 @@ pre-trigger walk metrics.  Everything here uses only ticks with
 
 from __future__ import annotations
 
+import bisect
 import math
 from typing import Any, Dict, Iterable, Optional, Sequence
 
@@ -57,14 +58,14 @@ def _normalize(ticks: Iterable[Any], trigger_time: float) -> list[tuple[float, f
 
 
 def _price_at(points: Sequence[tuple[float, float]], target: float) -> Optional[float]:
-    """Last price at or before target (causal lookup)."""
-    result = None
-    for timestamp, price in points:
-        if timestamp <= target:
-            result = price
-        else:
-            break
-    return result
+    """Last price at or before target (causal lookup, binary search)."""
+    if not points:
+        return None
+    times = [item[0] for item in points]
+    index = bisect.bisect_right(times, target) - 1
+    if index < 0:
+        return None
+    return points[index][1]
 
 
 def _q(value: Optional[float]) -> Optional[float]:
